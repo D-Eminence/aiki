@@ -1,1 +1,269 @@
-# SayDo
+# Aiki
+
+A workspace where you say what you need and an AI helper does it: to-dos, files, chats, routines that run on a schedule,
+and Gmail, Google Calendar and Google Drive connections. Anything that leaves the app (an email) waits for the person's OK.
+
+This repository is the whole product: the server, the web app, Docker and Render files, and the tests.
+
+```
+server/   FastAPI + PostgreSQL. Accounts, sync, files, the Claude helper, routines, Google, Paystack, email.
+web/      The web app. Plain JavaScript in src/js, built into ONE file (dist/aiki.html) by `python build.py`.
+          Opened as a plain file it still works as an offline demo; served by the server it is the real app.
+e2e/      Browser tests that drive the real server with Claude, Google and Paystack replaced by scripted fakes.
+Dockerfile, docker-compose.yml, render.yaml, .env.example
+```
+
+## What is real and what has only been tested against stand-ins
+
+Read this before you launch.
+
+| Part | Status |
+|---|---|
+| Accounts, sign-in, password reset, sessions, workspaces, invitations, roles | Built and tested (server tests and browser tests) |
+| Sync between devices, offline editing, live updates, private chats | Built and tested, including two browsers at once |
+| Files, uploads, editing, export, delete account | Built and tested |
+| Claude helper with tools (to-dos, files, routines, email drafts) | Built. Tested against a **scripted fake of the Claude API**, not the live one |
+| Routines on a schedule, results to Inbox | Built and tested (claiming, no double runs). Real scheduled runs need a Claude key |
+| Gmail, Calendar, Drive | Built. Tested against a **fake Google**, not the live one |
+| Paystack plans, webhook, cancel | Built. Tested against a **fake Paystack**, not the live one |
+| Email (SMTP) | Built. Tested with an in-memory outbox, **not a real mail server** |
+| S3 file storage | Written, **not tested against a real bucket** |
+| Docker image | Dockerfile steps were reproduced by hand (clean install, production boot, health check). **A real `docker build` was not run** |
+| Vercel + Supabase mode | Built and tested against a local stand-in for Vercel's runtime that uses Vercel's own `wait_until` and deadline code and enforces its 4.5 MB limits, with PgBouncer in transaction mode standing in for Supabase's pooler and an S3 emulator for Supabase Storage. **Not yet deployed to a real Vercel or Supabase project** |
+
+The first time you connect each live service, test it end to end yourself: connect a Google account, make a real
+Paystack test payment, send a real invitation email. Section "Connect the services" says how.
+
+## Run it on your computer
+
+Docker (easiest):
+
+```bash
+cp .env.example .env
+# edit .env: set SECRET_KEY (see "Deploy" below) and BASE_URL=http://localhost:8000. Everything else can stay empty for a try-out.
+docker compose up --build     # http://localhost:8000
+```
+
+Without Docker (needs Python 3.12+):
+
+```bash
+cd web && python build.py && cd ..                       # builds web/dist/aiki.html
+cd server && python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+export DATABASE_URL=sqlite:///./aiki.db                  # fine for trying it; use PostgreSQL for real
+uvicorn aiki.main:app --reload                           # http://localhost:8000
+```
+
+With no keys at all the app still works: sign up, to-dos, files, chat with the built-in demo helper. Google, payments and
+the AI helper show a plain "not set up yet" message until you add their keys.
+
+## Deploy
+
+**Render:** push this repo to GitHub, then New > Blueprint and pick it. `render.yaml` creates the web service, a PostgreSQL
+database and a disk for files. Fill in the secrets it asks for (at least `BASE_URL`). Use your own domain and HTTPS.
+
+**Anywhere with Docker:** build the image, run it with the variables from `.env.example`, point it at a PostgreSQL 14+
+database, and put HTTPS in front (Caddy, nginx, a cloud load balancer). The container listens on `$PORT` (8000).
+`GET /healthz` is the health check. Database migrations run by themselves on start.
+
+**Vercel + Supabase:** see the next section.
+
+Production rules the server enforces: `ENV=prod` refuses to start without a `SECRET_KEY` of 32+ characters and
+without PostgreSQL. On Vercel it also needs S3 storage and a `CRON_SECRET`.
+
+## Deploy on Vercel + Supabase
+
+Vercel runs the server as a Python Function; Supabase provides PostgreSQL and file storage. Everything the app does on
+Docker it also does here; what differs underneath:
+
+| On a normal server | On Vercel |
+|---|---|
+| Helper replies, routine runs and emails run in background threads | They run after the response inside the same invocation, through Vercel's `wait_until`, and must finish within the function's maximum duration (300 s on Hobby, up to 800 s on Pro). A reply that would run longer stops cleanly and says so |
+| A scheduler thread checks routines every 20 s | Supabase Cron calls `/api/internal/tick` every 30 s (`deploy/supabase/cron.sql`) |
+| Live updates use PostgreSQL `LISTEN` | Each instance checks the change counters of the workspaces its open streams follow, once every 1.5 s. Streams end just before the function's deadline and the browser reconnects |
+| Rate limits counted in memory | Counted in the database, shared by every instance |
+| Uploads up to `MAX_UPLOAD_MB` in one request | Vercel takes at most 4.5 MB per request, so bigger files go up in 4 MB pieces (automatic) |
+| The data export is one zip | Exports bigger than 250 MB come as several zips, each downloaded separately (`EXPORT_PART_MB`) |
+| Migrations run on start | The same, on each cold start. A database lock makes sure only one instance applies them |
+
+### 1. Supabase
+1. Create a project. Pick the region closest to your users, and put the Vercel function in the same region (step 2).
+2. **Database:** Connect > **Transaction pooler** > copy the URI (port 6543). Add `?sslmode=require` at the end. That is
+   `DATABASE_URL`. (The direct connection is IPv6 only and Vercel cannot reach it; the session pooler on port 5432 also works.)
+3. **Storage:** create a **private** bucket, for example `aiki-files`. Storage > Settings > **S3 connection**: turn it on,
+   note the endpoint and region, and create an access key. Those are `S3_ENDPOINT_URL`
+   (`https://<project-ref>.storage.supabase.co/storage/v1/s3`), `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, and the bucket
+   name is `S3_BUCKET`. Keep the keys server-side only: they give full access to storage.
+4. **Data API:** Aiki does not use Supabase's Data API (PostgREST) or Supabase Auth. Its migrations turn on row level
+   security on every table, so the Data API cannot read them; you can also switch the Data API off in the project settings.
+   `python -m aiki.check` (step 3) confirms it.
+
+### 2. Vercel
+1. Import the repository. Keep the root directory as the repository root: Vercel finds `app.py` (FastAPI) and installs
+   `requirements.txt`. `vercel.json` sets the function's maximum duration.
+2. Settings > Functions: set the **region** to the one next to your Supabase project. Keep **Fluid compute** on (the default).
+3. Environment variables (Production):
+   - `ENV=prod`, `SECRET_KEY` (see above), `BASE_URL` (your https address), `DATABASE_URL` (step 1.2)
+   - `STORAGE_BACKEND=s3`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` (step 1.3)
+   - `CRON_SECRET`: 16+ random characters (`python -c "import secrets;print(secrets.token_urlsafe(32))"`)
+   - the service keys you use: `ANTHROPIC_API_KEY`, `GOOGLE_*`, `PAYSTACK_*`, `SMTP_*`, `MAIL_FROM` (section "Connect the services")
+4. On the **Pro** plan you can give long helper runs more time: set `"maxDuration": 800` in `vercel.json` and
+   `FUNCTION_MAX_SECONDS=800`. The two must match. Note that Vercel's Hobby plan is for non-commercial use; with paid plans
+   in Aiki you will likely need Pro. Check Vercel's current terms.
+5. Add your domain. Google's redirect URI (`BASE_URL/api/apps/google/callback`) and Paystack's webhook
+   (`BASE_URL/api/billing/webhook`) use it, as on any other host.
+
+### 3. Check, deploy, schedule
+1. Before the first deploy, on your computer, with the production values in `server/.env`:
+   `cd server && python -m aiki.check --migrate`. It creates the tables, checks row level security, and writes, reads and
+   deletes a test file in the bucket. Fix anything marked FAIL.
+2. Deploy. Open `BASE_URL/healthz`: it should say `{"ok":true,...}`.
+3. In Supabase, SQL Editor: paste `deploy/supabase/cron.sql`, replace the two `CHANGE ME` values (your address and
+   `CRON_SECRET`), run it. After a minute, `select status_code from net._http_response order by created desc limit 5;`
+   should show 200s. Without this job, routines never run.
+4. Test end to end: sign up, upload a file over 5 MB, ask a helper something, run a routine now, export your data.
+
+**Live updates and cost.** With `LIVE_UPDATES=sse` (the default) every open tab keeps one streaming request open, renewed
+about every five minutes. Fluid compute lets many share one instance, but an instance stays up while any tab is open,
+and you pay for that time. `LIVE_UPDATES=poll` switches browsers to asking every 15 s (every 2.5 s while a helper is
+replying), which costs far less on a quiet app. Changes still appear; just not instantly.
+
+**`SECRET_KEY`** signs sessions and encrypts the Claude keys and Google tokens stored in the database. Generate it once
+(`python -c "import secrets;print(secrets.token_urlsafe(48))"`), keep it safe, and never change it casually: changing it
+signs everyone out and makes saved keys and Google connections unreadable (people reconnect).
+
+## Configuration
+
+All settings are environment variables (see `.env.example` for the full list with comments).
+
+| Variable | What it does |
+|---|---|
+| `ENV` | `prod` for real use. Turns on strict checks and hides the API docs |
+| `SECRET_KEY`, `DATABASE_URL`, `BASE_URL` | Required in production. `BASE_URL` is the public https address |
+| `ANTHROPIC_API_KEY` | The platform's Claude key. Optional: without it, each workspace can add its own key in Settings |
+| `DEFAULT_MODEL` | Model used when a workspace does not choose one |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Turns on Gmail, Calendar, Drive |
+| `GOOGLE_READ_ACCESS` | `false` = send-only Gmail, no Drive: avoids Google's restricted scopes (see above). Default `true` |
+| `PAYSTACK_SECRET_KEY`, `PAYSTACK_PLAN_PLUS`, `PAYSTACK_PLAN_BUSINESS` | Turns on paid plans |
+| `SMTP_*`, `MAIL_FROM` | Email for invitations, password reset, routine results. Without SMTP, the invite dialog shows the link to share by hand |
+| `REQUIRE_EMAIL_VERIFICATION` | Make people confirm their email before signing in (needs SMTP) |
+| `SIGNUPS_ENABLED` | `false` closes public sign-up (invitations still work) |
+| `STORAGE_BACKEND` | `local` (a folder or disk, `STORAGE_DIR`) or `s3` (`S3_*`) |
+| `MAX_UPLOAD_MB` | Largest single upload |
+| `RUN_SCHEDULER` | Whether this instance runs routines (see Scaling) |
+
+## Connect the services
+
+### Claude (the AI helper)
+Two ways, and you can use both:
+1. **Platform key.** Set `ANTHROPIC_API_KEY`. Every workspace gets helpers, limited by its plan's daily actions. You pay Anthropic for all of it, so the plan limits are your cost control.
+2. **Their own key.** A workspace owner pastes a Claude key in Settings > AI helper. It is stored encrypted, never sent back to the browser, and Aiki then applies no daily limit to that workspace.
+
+### Google (Gmail, Calendar, Drive)
+1. In Google Cloud Console create a project, then APIs and services > enable the Gmail API, Google Calendar API and Google Drive API.
+2. OAuth consent screen: add your app name, support email, privacy policy and terms links. Add the scopes the app asks for: `gmail.send`, `calendar.readonly`, and (when `GOOGLE_READ_ACCESS=true`) `gmail.readonly` and `drive.readonly`.
+3. Credentials > Create OAuth client ID > Web application. Authorised redirect URI: `BASE_URL/api/apps/google/callback` (exactly, with https).
+4. Put the client id and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+
+**Important: Google verification decides how you can launch.** Google sorts scopes into tiers:
+
+| What Aiki asks for | Google's tier | What it needs |
+|---|---|---|
+| `calendar.readonly` (see events) | Sensitive | Google's app verification |
+| `gmail.send` (send approved email) | Sensitive | Google's app verification |
+| `gmail.readonly` (search and read email) | **Restricted** | Verification **plus an annual third-party security assessment (CASA)** |
+| `drive.readonly` (find and read files) | **Restricted** | Verification **plus the same assessment** |
+
+Until Google verifies the app, only people you list as test users can connect (and in "Testing" mode Google expires their
+connection after about a week), and everyone else sees an "unverified app" warning. Verification needs a privacy policy, a
+public home page, and a demo video of the permissions in use. The security assessment for restricted scopes is the slow and
+costly part. Check Google's current rules and prices before you plan a launch date.
+
+That is why there is a switch. **`GOOGLE_READ_ACCESS=false`** makes Aiki ask Google only for the two sensitive scopes: Gmail
+becomes send-only (helpers still draft emails and you approve and send them), Calendar stays, and Google Drive is hidden as
+"coming soon". Helpers get no email-search or Drive tools. You can launch publicly on the lighter verification, then set it back to
+`true` (the default) once you have been through the assessment. People who connected Gmail under the old setting keep working,
+and the helpers simply stop using the reading tools while the switch is off.
+
+### Paystack (plans, in naira)
+1. In Paystack, create two **Plans** (monthly): Plus and Business. The amounts must match `server/aiki/services/plans.py` (default 5,000 and 25,000 naira).
+2. Set `PAYSTACK_SECRET_KEY`, `PAYSTACK_PLAN_PLUS` and `PAYSTACK_PLAN_BUSINESS` (the plan codes, `PLN_...`).
+3. Settings > API Keys & Webhooks: set the webhook URL to `BASE_URL/api/billing/webhook`. The server checks Paystack's signature and ignores anything unsigned.
+4. Test with Paystack's test mode and a test card before going live: buy a plan, check the plan changes, cancel it, check it stays until the period ends.
+
+Prices and limits are only **defaults**. Change them in `server/aiki/services/plans.py` (price, daily actions, routines,
+people, apps, storage, and the perk lines shown to customers), keep the Paystack plan amounts in step, and restart.
+The perks text should only promise what the code enforces.
+
+### Email
+Set the `SMTP_*` variables and `MAIL_FROM` (use an address on a domain you have set up SPF and DKIM for, or mail goes to spam).
+
+### S3 files
+Set `STORAGE_BACKEND=s3` and the `S3_*` variables. Any S3-compatible store works through `S3_ENDPOINT_URL`. This is untested against a real bucket, so try an upload, a download and a delete first.
+
+## Scaling
+
+- The web servers are stateless apart from the database and file storage, so you can run more than one.
+- Routines are claimed with `FOR UPDATE SKIP LOCKED`, so several instances never run the same routine twice. Running the scheduler on one instance is still simplest (`RUN_SCHEDULER=false` on the others).
+- Live updates travel between instances with PostgreSQL `NOTIFY`. Browsers also poll, so a missed nudge only delays an update.
+- **The rate limiter is per process** (in memory) unless `RATE_LIMIT_BACKEND=db`, which keeps the counts in the database for every instance (automatic on Vercel). Behind several instances on memory counts, add a shared limit at your proxy or CDN too. The built-in limits are in `server/aiki/routers/auth.py`: sign-up 10 an hour per IP, sign-in 30 per 5 minutes per IP, password reset 8 an hour per IP. Many people behind one shared IP (an office, a school, a mobile carrier) can hit them, so raise them if that is your audience.
+- With `local` storage, files live on one disk, which ties you to one instance. Use S3 to scale out.
+
+## Security notes
+
+Done: passwords hashed with Argon2; short-lived session cookies that are `HttpOnly`, `SameSite` and `Secure` on https, with a
+rotating refresh token and a custom header required on every write (CSRF); account lockout after repeated bad passwords;
+strict Content-Security-Policy (the page's scripts are pinned by hash); `nosniff` and HSTS headers; uploaded files are served
+with `nosniff`; only text, images and PDFs open in the browser and everything else downloads; a locked-down
+Content-Security-Policy with `sandbox` is added to everything except PDFs; Claude keys and Google tokens
+encrypted at rest; private chats and drafts visible only to their owner, enforced on the server; every workspace route
+checks membership and role on the server, never in the browser.
+
+Not done, and worth knowing:
+- No virus scanning of uploads.
+- No two-factor sign-in.
+- The rate limiter is per process (above).
+- No admin dashboard. Use SQL, or add one.
+- Back up the PostgreSQL database and the file storage yourself, and test a restore.
+
+## Legal text you must provide
+
+Aiki ships **no Terms of Service or Privacy Policy**. You need your own, written for your business and for the laws that apply
+to your users (in Nigeria, the Nigeria Data Protection Act 2023 and its regulations, among others). Google also requires a
+privacy policy to verify the app. Helpers send people's messages and, when a task needs them, their files and emails to
+Anthropic, and Google data is read only when connected; your policy has to say so. Add links to them where you need them
+(for example the sign-up screen, in `web/src/js/51-auth.js`). Get a lawyer to review them.
+
+## Tests
+
+```bash
+cd server && pip install -r requirements-dev.txt
+export DATABASE_URL=postgresql://USER@localhost:5432/aiki_test   # a throwaway database: tests wipe it
+python -m pytest                                                 # ~100 tests: auth, sync, files, helper, routines, Google, billing
+
+cd web && python build.py                                        # offline-app tests: python test/t1.py ... t11.py
+
+pip install playwright && playwright install chromium            # browser tests of the whole product
+cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
+for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile; do python $t.py; done
+# t9_bare.py needs a server with no keys at all; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false.
+# Point a test at another server with AIKI_URL=http://localhost:8766
+```
+Vercel mode: `tests/test_vercel.py` (part of `pytest`) runs the app through `tests/vercel_sim.py`, a stand-in for Vercel's
+runtime built on Vercel's own `wait_until` and deadline code that also enforces the 4.5 MB request and response limits.
+The browser tests run against it too: start the server with `VERCEL_SIM=1 python serve.py` (add `LIVE_UPDATES=poll` to
+test polling, `E2E_APP_DB=` to connect through a pooler, `STORAGE_BACKEND=s3` and `S3_*` for a bucket).
+
+`serve.py` drops and recreates the `aiki_e2e` database each time it starts (set `E2E_DB`, `PORT`). If Chrome is installed
+somewhere else, set `CHROME=/path/to/chrome`. The browser tests need the server's `web/dist/aiki.html`, so run `python build.py` first.
+
+## How it fits together
+
+- The browser keeps a full local copy of the workspace and edits it instantly. A small sync engine compares it with the last
+  copy the server confirmed and sends only the differences (`web/src/js/02-sync.js`). The server stores everything in one
+  generic `entities` table (`server/aiki/models.py`) and hands out a change counter, so each device asks "what changed since N".
+- Edits to the same item from two devices merge field by field; unsent local edits are never overwritten by a pull.
+- Chat messages are written by the server when the AI helper is on, so a helper keeps working after you close the tab.
+- The helper (`server/aiki/services/agent.py`) calls Claude with tools that act on the workspace and respects plan limits.
+  `request_email_approval` only drafts; sending is a separate action the person takes, through Gmail.
+- Migrations are in `server/migrations` (Alembic). A test fails if `models.py` and the migrations disagree.

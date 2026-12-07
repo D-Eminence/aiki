@@ -1,0 +1,12 @@
+.git
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/aiki.db
+server/data
+server/.env
+.env
+e2e/shots
+web/test/shots
+web/dist
+node_modules

@@ -1,0 +1,12 @@
+# Not needed by the Vercel Function (it builds the web app from web/src itself)
+.env
+.venv
+server/.venv
+server/data
+**/__pycache__
+*.db
+web/dist
+web/fonts/node_modules
+e2e/shots
+web/test/shots
+node_modules

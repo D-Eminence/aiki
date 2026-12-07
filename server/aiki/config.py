@@ -1,0 +1,147 @@
+"""Settings, read from environment variables (or a .env file)."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+INSECURE_KEY = "dev-insecure-change-me"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
+
+    env: str = "dev"  # dev | prod | test
+    database_url: str = "sqlite:///./aiki.db"
+    secret_key: str = INSECURE_KEY
+    base_url: str = "http://localhost:8000"  # public URL, used in emails and OAuth redirects
+    cookie_secure: bool | None = None
+    signups_enabled: bool = True
+    require_email_verification: bool = False
+    auto_migrate: bool = True
+    run_scheduler: bool = True
+    scheduler_interval: float = 20.0
+    max_upload_mb: int = 25
+
+    # Claude
+    anthropic_api_key: str = ""
+    anthropic_base_url: str = "https://api.anthropic.com"
+    default_model: str = "claude-sonnet-5-5"
+
+    # Google (Gmail, Calendar, Drive)
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    # false = ask Google only for "send" and "calendar read" (sensitive scopes). Reading Gmail and Drive are "restricted"
+    # scopes that need Google's annual security assessment, so launch with false until you have been through that.
+    google_read_access: bool = True
+
+    # Paystack
+    paystack_secret_key: str = ""
+    paystack_base_url: str = "https://api.paystack.co"
+    paystack_plan_plus: str = ""
+    paystack_plan_business: str = ""
+
+    # Email (SMTP)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_tls: bool = True
+    mail_from: str = "Aiki <no-reply@localhost>"
+
+    # Files
+    storage_backend: str = "local"  # local | s3
+    storage_dir: str = "./data/files"
+    s3_bucket: str = ""
+    s3_region: str = ""
+    s3_endpoint_url: str = ""
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+
+    s3_force_path_style: bool = True  # Supabase Storage, MinIO and most S3-compatible stores need path-style URLs
+
+    web_file: str = ""  # path to the built web app (aiki.html)
+
+    # --- Serverless (Vercel) ---
+    # Detected from Vercel's VERCEL variable; set SERVERLESS=true to force it elsewhere.
+    serverless: bool | None = None
+    # Must match "maxDuration" in vercel.json. Long jobs (helper replies, routines) wrap up before this runs out.
+    function_max_seconds: int = 300
+    # Protects /api/internal/tick, which runs due routines. Vercel Cron sends it as "Authorization: Bearer <secret>";
+    # the Supabase Cron job in deploy/supabase/cron.sql does the same.
+    cron_secret: str = ""
+    # How browsers hear about changes: "sse" (a live stream, instant) or "poll" (asks every few seconds; cheaper on Vercel).
+    live_updates: str = "sse"
+    # Where rate-limit counters live: "memory" (one process) or "db" (shared by every instance). Empty = automatic.
+    rate_limit_backend: str = ""
+    # Vercel refuses request bodies over 4.5 MB, so bigger uploads are sent in pieces of this size. 0 = one piece.
+    upload_chunk_mb: float | None = None
+    # Data exports bigger than this are split into several zip files, each downloaded in its own request. 0 = one file.
+    export_part_mb: int | None = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.cookie_secure is None:
+            self.cookie_secure = self.base_url.startswith("https://")
+        if self.serverless is None:
+            import os
+            self.serverless = bool(os.environ.get("VERCEL"))
+        if self.upload_chunk_mb is None:
+            self.upload_chunk_mb = 4.0 if self.serverless else 0.0
+        if self.export_part_mb is None:
+            self.export_part_mb = 250 if self.serverless else 0
+        if not self.rate_limit_backend:
+            self.rate_limit_backend = "db" if self.serverless else "memory"
+        if self.live_updates not in ("sse", "poll"):
+            raise ValueError("LIVE_UPDATES must be sse or poll")
+        if self.rate_limit_backend not in ("memory", "db"):
+            raise ValueError("RATE_LIMIT_BACKEND must be memory or db")
+        if self.env == "prod":
+            if self.secret_key == INSECURE_KEY or len(self.secret_key) < 32:
+                raise ValueError("SECRET_KEY must be set to a random string of 32+ characters in production")
+            if self.database_url.startswith("sqlite"):
+                raise ValueError("Use PostgreSQL in production (set DATABASE_URL)")
+            if self.serverless:
+                if self.storage_backend != "s3":
+                    raise ValueError("On Vercel, files must go to S3-compatible storage such as Supabase Storage: set STORAGE_BACKEND=s3 and the S3_* variables")
+                if len(self.cron_secret) < 16:
+                    raise ValueError("On Vercel, set CRON_SECRET (16+ random characters) and call /api/internal/tick on a schedule, or routines will never run")
+        return self
+
+    @property
+    def is_serverless(self) -> bool:
+        return bool(self.serverless)
+
+    @property
+    def google_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
+
+    @property
+    def paystack_enabled(self) -> bool:
+        return bool(self.paystack_secret_key)
+
+    @property
+    def smtp_enabled(self) -> bool:
+        return bool(self.smtp_host)
+
+    @property
+    def web_path(self) -> Path:
+        if self.web_file:
+            return Path(self.web_file)
+        here = Path(__file__).resolve().parent
+        for c in (here.parent.parent / "web" / "dist" / "aiki.html", here.parent / "web" / "aiki.html"):
+            if c.exists():
+                return c
+        return here.parent.parent / "web" / "dist" / "aiki.html"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def reset_settings() -> Settings:
+    get_settings.cache_clear()
+    return get_settings()

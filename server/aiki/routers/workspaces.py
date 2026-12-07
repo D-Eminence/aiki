@@ -1,0 +1,243 @@
+"""Workspaces, members, invitations and workspace settings."""
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from .. import ratelimit
+from ..config import get_settings
+from ..db import get_db
+from ..deps import Ctx, current_user, err, workspace_ctx
+from ..models import Connection, Entity, Invitation, Membership, StoredFile, User, Workspace, utcnow
+from ..security import encrypt, hash_token, random_token
+from ..services import mailer, plans, store
+from ..services.storage import get_storage
+from .auth import _accept, norm_email, user_out
+
+log = logging.getLogger("aiki.ws")
+router = APIRouter(prefix="/api", tags=["workspaces"])
+MAX_OWNED = 5
+ROLES = ("admin", "member", "guest")
+
+
+@router.get("/w")
+def list_workspaces(u: User = Depends(current_user), db: Session = Depends(get_db)):
+    return {"workspaces": user_out(db, u)["workspaces"]}
+
+
+class WsIn(BaseModel):
+    name: str = Field(default="My workspace", max_length=80)
+    template: str | None = Field(default=None, max_length=32)
+
+
+@router.post("/w")
+def create_ws(body: WsIn, u: User = Depends(current_user), db: Session = Depends(get_db)):
+    owned = db.scalar(select(func.count()).select_from(Workspace).where(Workspace.owner_id == u.id)) or 0
+    if owned >= MAX_OWNED:
+        raise err(402, "limit_workspaces", f"You can own up to {MAX_OWNED} workspaces.")
+    ws = store.create_workspace(db, u, body.name.strip() or "My workspace")
+    ws.template = body.template
+    db.commit()
+    return {"id": ws.id}
+
+
+@router.get("/w/{wid}/snapshot")
+def snapshot(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    return store.snapshot(db, c.ws, c.user, c.role)
+
+
+class WsPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    template: str | None = Field(default=None, max_length=32)
+
+
+@router.patch("/w/{wid}")
+def patch_ws(body: WsPatch, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    c.need("admin")
+    if body.name is not None:
+        if not body.name.strip():
+            raise err(422, "bad_name", "Give the workspace a name.")
+        c.ws.name = body.name.strip()[:80]
+    if body.template is not None:
+        c.ws.template = body.template
+    store.next_change(db, c.ws.id)
+    db.commit()
+    return {"ok": True}
+
+
+def purge_workspace(db: Session, ws: Workspace):
+    st = get_storage()
+    for sf in db.scalars(select(StoredFile).where(StoredFile.workspace_id == ws.id)):
+        try:
+            st.delete(sf.storage_key)
+        except Exception as e:  # noqa: BLE001
+            log.warning("could not delete %s: %s", sf.storage_key, e)
+    if ws.paystack_subscription:
+        from ..services import paystack
+        try:
+            paystack.cancel_subscription(ws)
+        except Exception as e:  # noqa: BLE001
+            log.warning("could not cancel subscription for %s: %s", ws.id, e)
+    db.execute(delete(Entity).where(Entity.workspace_id == ws.id))
+    db.delete(ws)
+
+
+@router.delete("/w/{wid}")
+def delete_ws(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    c.need("owner")
+    purge_workspace(db, c.ws)
+    db.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ members
+class RoleIn(BaseModel):
+    role: str
+
+
+@router.patch("/w/{wid}/members/{uid}")
+def set_role(uid: str, body: RoleIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    c.need("admin")
+    role = body.role.lower()
+    if role not in ROLES:
+        raise err(422, "bad_role", "Pick Admin, Member or Guest.")
+    m = db.get(Membership, (c.ws.id, uid))
+    if not m:
+        raise err(404, "not_found", "Member not found.")
+    if m.role == "owner":
+        raise err(403, "forbidden", "The owner's role cannot be changed.")
+    if (m.role == "admin" or role == "admin") and c.role != "owner":
+        raise err(403, "forbidden", "Only the owner can make or change admins.")
+    m.role = role
+    store.next_change(db, c.ws.id)
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/w/{wid}/members/{uid}")
+def remove_member(uid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    m = db.get(Membership, (c.ws.id, uid))
+    if not m:
+        raise err(404, "not_found", "Member not found.")
+    if m.role == "owner":
+        raise err(403, "forbidden", "The owner cannot be removed. Delete the workspace instead.")
+    if uid != c.user.id:
+        c.need("admin")
+        if m.role == "admin" and c.role != "owner":
+            raise err(403, "forbidden", "Only the owner can remove an admin.")
+    db.delete(m)
+    for conn in db.scalars(select(Connection).where(Connection.workspace_id == c.ws.id, Connection.user_id == uid)):
+        db.delete(conn)  # their connected apps leave with them
+    store.next_change(db, c.ws.id)
+    db.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ invitations
+class InviteIn(BaseModel):
+    email: str
+    role: str = "member"
+
+
+@router.post("/w/{wid}/invites")
+def invite(body: InviteIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    c.need("admin")
+    ratelimit.limit(request, "invite", 30, 3600, c.user.id)
+    email = norm_email(body.email)
+    role = body.role.lower()
+    if role not in ROLES or (role == "admin" and c.role != "owner"):
+        raise err(422, "bad_role", "Pick Member or Guest. Only the owner can invite admins.")
+    u = db.scalar(select(User).where(User.email == email))
+    if u and db.get(Membership, (c.ws.id, u.id)):
+        raise err(409, "already_member", "That person is already in this workspace.")
+    db.execute(delete(Invitation).where(Invitation.workspace_id == c.ws.id, Invitation.email == email, Invitation.accepted_at.is_(None)))
+    plans.check_seats(db, c.ws)
+    tok = random_token(32)
+    inv = Invitation(workspace_id=c.ws.id, email=email, role=role, token_hash=hash_token(tok), invited_by=c.user.id,
+                     expires_at=utcnow() + timedelta(days=7))
+    db.add(inv)
+    store.next_change(db, c.ws.id)
+    db.commit()
+    mailer.invite(email, c.user.name or c.user.email, c.ws.name, tok)
+    out = {"id": inv.id}
+    if not get_settings().smtp_enabled:
+        out["link"] = mailer.link(f"/#/invite/{tok}")  # no email service: the inviter shares the link by hand
+    return out
+
+
+@router.delete("/w/{wid}/invites/{iid}")
+def revoke_invite(iid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    c.need("admin")
+    inv = db.get(Invitation, iid)
+    if not inv or inv.workspace_id != c.ws.id:
+        raise err(404, "not_found", "Invitation not found.")
+    inv.revoked_at = utcnow()
+    store.next_change(db, c.ws.id)
+    db.commit()
+    return {"ok": True}
+
+
+def _inv(db: Session, token: str) -> Invitation:
+    inv = db.scalar(select(Invitation).where(Invitation.token_hash == hash_token(token or "")))
+    if not inv or inv.accepted_at or inv.revoked_at or inv.expires_at < utcnow():
+        raise err(404, "invite_invalid", "This invitation is no longer valid.")
+    return inv
+
+
+@router.get("/invites/{token}")
+def invite_info(token: str, request: Request, db: Session = Depends(get_db)):
+    ratelimit.limit(request, "invinfo", 60, 600)
+    inv = _inv(db, token)
+    ws = db.get(Workspace, inv.workspace_id)
+    inviter = db.get(User, inv.invited_by)
+    exists = db.scalar(select(User.id).where(User.email == inv.email)) is not None
+    return {"workspace": ws.name, "email": inv.email, "role": inv.role, "inviter": (inviter.name if inviter else ""), "hasAccount": exists}
+
+
+@router.post("/invites/{token}/accept")
+def accept_invite(token: str, u: User = Depends(current_user), db: Session = Depends(get_db)):
+    inv = _inv(db, token)
+    if inv.email.lower() != u.email.lower():
+        raise err(403, "invite_email", f"This invitation was sent to {inv.email}. Sign in with that email to accept it.")
+    _accept(db, inv, u)
+    db.commit()
+    return {"workspaceId": inv.workspace_id}
+
+
+# ------------------------------------------------------------------ AI settings
+class AiIn(BaseModel):
+    key: str | None = None  # "" removes the key
+    model: str | None = Field(default=None, max_length=60)
+    webSearch: bool | None = None
+
+
+@router.put("/w/{wid}/ai")
+def set_ai(body: AiIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    c.need("admin")
+    s = dict(c.ws.settings or {})
+    if body.key is not None:
+        k = body.key.strip()
+        if k and (not k.startswith("sk-") or len(k) < 20):
+            raise err(422, "bad_key", "That does not look like a Claude API key. It starts with sk-ant-.")
+        c.ws.ai_key_enc = encrypt(k) if k else None
+    if body.model is not None:
+        s["model"] = body.model.strip()
+    if body.webSearch is not None:
+        s["webSearch"] = bool(body.webSearch)
+    c.ws.settings = s
+    store.next_change(db, c.ws.id)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/w/{wid}/ai/test")
+def test_ai(request: Request, c: Ctx = Depends(workspace_ctx)):
+    c.need("admin")
+    ratelimit.limit(request, "aitest", 10, 600, c.user.id)
+    from ..services import agent
+    return agent.test_connection(c.ws)

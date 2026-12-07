@@ -1,0 +1,179 @@
+"""Runs the real Aiki server for browser tests, with Claude, Google and Paystack replaced by scripted fakes.
+Extra test-only routes live under /__e2e and exist only in this launcher."""
+import json, os, re, sys, threading, time, hashlib, hmac
+from pathlib import Path
+from urllib.parse import parse_qs
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "server"))
+PORT = int(os.environ.get("PORT", "8765"))
+DB = os.environ.get("E2E_DB", "postgresql://aiki@localhost:5433/aiki_e2e")
+# The app may connect through a pooler (e.g. PgBouncer in transaction mode, standing in for Supabase's) while the
+# database itself is created directly on DB.
+APP_DB = os.environ.get("E2E_APP_DB", DB)
+SECRET = "sk_test_e2e"
+# VERCEL_SIM=1: run as on Vercel. The app goes through a stand-in for Vercel's runtime (server/tests/vercel_sim.py),
+# thread pools refuse work, and a "cron" thread calls /api/internal/tick like Supabase Cron would.
+SIM = os.environ.get("VERCEL_SIM") == "1"
+CRON = "e2e-cron-secret-0123456789"
+if SIM:
+    os.environ.update(SERVERLESS="true", CRON_SECRET=CRON)
+os.environ.update(ENV="dev", DATABASE_URL=APP_DB, SECRET_KEY="e2e-secret-key-e2e-secret-key-e2e-secret-key", BASE_URL=f"http://localhost:{PORT}",
+                  STORAGE_DIR="/tmp/aiki-e2e-files", RUN_SCHEDULER="true", SCHEDULER_INTERVAL="2", ANTHROPIC_API_KEY="sk-ant-e2e",
+                  GOOGLE_CLIENT_ID="cid.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET="gsecret", PAYSTACK_SECRET_KEY=SECRET,
+                  PAYSTACK_PLAN_PLUS="PLN_plus", PAYSTACK_PLAN_BUSINESS="PLN_biz", WEB_FILE=str(ROOT / "web/dist/aiki.html"), SMTP_HOST="")
+
+import httpx, psycopg  # noqa: E402
+
+admin = DB.rsplit("/", 1)[0] + "/postgres"
+with psycopg.connect(admin, autocommit=True) as c:
+    name = DB.rsplit("/", 1)[1]
+    c.execute(f"drop database if exists {name} with (force)")
+    c.execute(f"create database {name}")
+import shutil  # noqa: E402
+shutil.rmtree("/tmp/aiki-e2e-files", ignore_errors=True)
+if os.environ.get("STORAGE_BACKEND") == "s3":  # a fresh bucket for every run
+    import boto3  # noqa: E402
+    _s3 = boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT_URL"], region_name=os.environ.get("S3_REGION") or "us-east-1",
+                       aws_access_key_id=os.environ["S3_ACCESS_KEY"], aws_secret_access_key=os.environ["S3_SECRET_KEY"])
+    try:
+        for o in _s3.list_objects_v2(Bucket=os.environ["S3_BUCKET"]).get("Contents", []):
+            _s3.delete_object(Bucket=os.environ["S3_BUCKET"], Key=o["Key"])
+    except Exception:  # noqa: BLE001
+        _s3.create_bucket(Bucket=os.environ["S3_BUCKET"])
+
+from aiki.services import agent, google, paystack, mailer  # noqa: E402
+
+CLAUDE_LOG: list[dict] = []
+DELAY = float(os.environ.get("CLAUDE_DELAY", "0.4"))
+
+
+def claude(req: httpx.Request):
+    body = json.loads(req.content)
+    CLAUDE_LOG.append(body)
+    time.sleep(DELAY)
+    msgs = body["messages"]
+    last = msgs[-1]
+    if last["role"] == "user" and isinstance(last["content"], list) and last["content"] and last["content"][0].get("type") == "tool_result":
+        return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "All done. I took care of that for you."}]})
+    txt = last["content"] if isinstance(last["content"], str) else " ".join(b.get("text", "") for b in last["content"] if isinstance(b, dict))
+    low = txt.lower()
+    def tu(name, inp, pre=None):
+        return httpx.Response(200, json={"stop_reason": "tool_use", "content": ([{"type": "text", "text": pre}] if pre else []) + [{"type": "tool_use", "id": "tu_1", "name": name, "input": inp}]})
+    if "add a to-do" in low or "add a todo" in low:
+        return tu("create_todo", {"title": "Call the supplier about rice", "priority": "high"}, "Adding that now.")
+    if "routine" in low:
+        return tu("create_routine", {"name": "Morning brief", "instruction": "Summarise my open to-dos", "frequency": "daily", "time": "08:00"})
+    if "email" in low:
+        return tu("request_email_approval", {"to": "tunde@example.com", "to_name": "Tunde", "subject": "Rice order", "body": "Hi Tunde,\n\nPlease confirm the rice order.\n\nThanks"})
+    if "document" in low:
+        return tu("create_file", {"name": "Plan.md", "content": "# Plan\n\n- Order rice\n- Call Tunde\n"})
+    if "summarise my open" in low or "routine run" in low:
+        return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "You have open to-dos to work through today."}]})
+    return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "Hello! I am your Aiki helper. Tell me what to do."}]})
+
+
+agent.http_client = lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(claude), timeout=30)
+
+GOOGLE_CALLS: list[str] = []
+
+
+def fgoogle(req: httpx.Request):
+    u = str(req.url)
+    GOOGLE_CALLS.append(req.method + " " + u.split("?")[0])
+    if u.startswith("https://oauth2.googleapis.com/token"):
+        form = parse_qs(req.content.decode())
+        if form.get("grant_type") == ["refresh_token"]:
+            return httpx.Response(200, json={"access_token": "ya29.refreshed", "expires_in": 3600})
+        return httpx.Response(200, json={"access_token": "ya29.first", "refresh_token": "1//r", "expires_in": 3600,
+                                         "scope": "openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/drive.readonly"})
+    if "openidconnect" in u:
+        return httpx.Response(200, json={"email": "e2e.user@gmail.com"})
+    if u.startswith("https://oauth2.googleapis.com/revoke"):
+        return httpx.Response(200, json={})
+    if u.endswith("/messages/send"):
+        return httpx.Response(200, json={"id": "sent1"})
+    return httpx.Response(404, json={})
+
+
+google.http = lambda: httpx.Client(transport=httpx.MockTransport(fgoogle), timeout=30)
+
+REFS: dict[str, dict] = {}
+
+
+def fpaystack(req: httpx.Request):
+    body = json.loads(req.content) if req.content else None
+    if req.url.path == "/transaction/initialize":
+        REFS[body["reference"]] = body
+        return httpx.Response(200, json={"status": True, "data": {"authorization_url": "https://checkout.paystack.com/e2e?ref=" + body["reference"], "reference": body["reference"]}})
+    if req.url.path.startswith("/transaction/verify/"):
+        ref = req.url.path.rsplit("/", 1)[1]
+        b = REFS.get(ref)
+        if not b:
+            return httpx.Response(404, json={"status": False, "message": "Transaction not found"})
+        return httpx.Response(200, json={"status": True, "data": {"id": 91, "reference": ref, "status": "success", "amount": b["amount"], "currency": "NGN",
+                                                                   "customer": {"customer_code": "CUS_e2e"}, "metadata": b["metadata"]}})
+    if req.url.path == "/subscription/disable":
+        return httpx.Response(200, json={"status": True})
+    if req.url.path.endswith("/manage/link"):
+        return httpx.Response(200, json={"status": True, "data": {"link": "https://paystack.com/manage/e2e"}})
+    return httpx.Response(404, json={"status": False})
+
+
+paystack.http = lambda: httpx.Client(base_url="https://api.paystack.co", transport=httpx.MockTransport(fpaystack), headers={"Authorization": f"Bearer {SECRET}"}, timeout=30)
+
+from aiki.main import app  # noqa: E402
+
+
+@app.get("/__e2e/outbox")
+def outbox():
+    return mailer.OUTBOX
+
+
+@app.get("/__e2e/claude")
+def claude_log():
+    return CLAUDE_LOG
+
+
+@app.get("/__e2e/google")
+def google_log():
+    return GOOGLE_CALLS
+
+
+@app.post("/__e2e/webhook")
+def webhook(payload: dict):
+    """Signs an event like Paystack would and delivers it to the real webhook route (sync so it runs off the event loop)."""
+    raw = json.dumps(payload).encode()
+    sig = hmac.new(SECRET.encode(), raw, hashlib.sha512).hexdigest()
+    with httpx.Client(base_url=f"http://localhost:{PORT}") as c:
+        r = c.post("/api/billing/webhook", content=raw, headers={"x-paystack-signature": sig, "content-type": "application/json"})
+    return {"status": r.status_code}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    served = app
+    if SIM:
+        sys.path.insert(0, str(ROOT / "server" / "tests"))
+        from vercel_sim import RefusingPool, VercelSim
+        agent.POOL = RefusingPool()
+        from aiki.services import scheduler
+        scheduler.POOL = RefusingPool()
+        mailer._POOL = RefusingPool()
+        served = VercelSim(app, max_seconds=float(os.environ.get("SIM_MAX_SECONDS", "300")))
+
+        @app.get("/__e2e/sim")
+        def sim_stats():
+            return served.stats
+
+        def cron():  # Supabase Cron stand-in (every 2 s here so tests do not wait)
+            time.sleep(3)
+            while True:
+                try:
+                    httpx.post(f"http://127.0.0.1:{PORT}/api/internal/tick", headers={"Authorization": f"Bearer {CRON}"}, timeout=30)
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(2)
+        threading.Thread(target=cron, daemon=True).start()
+        print(f"Vercel simulation on :{PORT} (live={os.environ.get('LIVE_UPDATES', 'sse')}, storage={os.environ.get('STORAGE_BACKEND', 'local')}, db={APP_DB})", flush=True)
+    uvicorn.run(served, host="127.0.0.1", port=PORT, log_level="warning")

@@ -1,0 +1,181 @@
+"""The Aiki server."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import base64
+import logging
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from . import __version__
+from .config import get_settings
+from .db import engine, init_engine
+
+log = logging.getLogger("aiki")
+
+
+def run_migrations():
+    from alembic import command
+    from alembic.config import Config
+    root = Path(__file__).resolve().parent.parent
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    cfg.attributes["configure_logger"] = False
+    command.upgrade(cfg, "head")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    s = get_settings()
+    init_engine()
+    if s.auto_migrate:
+        await asyncio.get_running_loop().run_in_executor(None, run_migrations)
+    from .services import bus
+    bus.set_loop(asyncio.get_running_loop())
+    bus.start_listener()
+    from .services import scheduler
+    scheduler.recover_stuck()
+    # On Vercel a background thread would be frozen between requests: routines run from /api/internal/tick instead.
+    if s.run_scheduler and s.env != "test" and not s.is_serverless:
+        scheduler.start()
+    yield
+    scheduler.stop()
+
+
+class StreamLargeResponses:
+    """ASGI middleware for Vercel, which refuses buffered responses over 4.5 MB but accepts streamed ones. Responses
+    bigger than LIMIT (a large first sync, a big file) are sent as a stream: no Content-Length, body in pieces."""
+    LIMIT = 4 * 1024 * 1024
+    PIECE = 1024 * 1024
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await self.app(scope, receive, send)
+        chunked = False
+
+        async def wrapped(message):
+            nonlocal chunked
+            if message["type"] == "http.response.start":
+                headers = message.get("headers") or []
+                size = next((int(v) for k, v in headers if k.lower() == b"content-length" and v.isdigit()), 0)
+                if size > self.LIMIT:
+                    chunked = True
+                    message = dict(message, headers=[(k, v) for k, v in headers if k.lower() != b"content-length"])
+                return await send(message)
+            if message["type"] == "http.response.body" and chunked:
+                body = message.get("body", b"")
+                more = message.get("more_body", False)
+                for i in range(0, max(len(body), 1), self.PIECE):
+                    piece = body[i:i + self.PIECE]
+                    last = i + self.PIECE >= len(body)
+                    await send({"type": "http.response.body", "body": piece, "more_body": more or not last})
+                return
+            return await send(message)
+
+        await self.app(scope, receive, wrapped)
+
+
+def _web_version(s) -> float | None:
+    """Version stamp of the web app: web/dist/aiki.html when it exists, otherwise web/src, which is then built in
+    memory (Vercel deploys from git, where web/dist is not committed). None when neither is there."""
+    p = s.web_path
+    if p.exists():
+        return p.stat().st_mtime
+    web = Path(__file__).resolve().parent.parent.parent / "web"
+    src = web / "src"
+    if not (web / "build.py").exists() or not src.is_dir():
+        return None
+    return max(f.stat().st_mtime for f in src.rglob("*") if f.is_file())
+
+
+def _build_from_src() -> str:
+    import importlib.util
+    web = Path(__file__).resolve().parent.parent.parent / "web"
+    spec = importlib.util.spec_from_file_location("aiki_web_build", web / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod.build(web / "src")
+
+
+def _csp(html: str) -> str:
+    hashes = []
+    for m in re.finditer(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S):
+        hashes.append("'sha256-" + base64.b64encode(hashlib.sha256(m.group(1).encode()).digest()).decode() + "'")
+    return ("default-src 'self'; script-src " + " ".join(hashes or ["'self'"]) + "; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; "
+            "base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+
+
+def create_app() -> FastAPI:
+    s = get_settings()
+    app = FastAPI(title="Aiki", version=__version__, lifespan=lifespan, docs_url="/api/docs" if s.env != "prod" else None,
+                  redoc_url=None, openapi_url="/api/openapi.json" if s.env != "prod" else None)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exc(request: Request, exc: StarletteHTTPException):
+        d = exc.detail
+        body = d if isinstance(d, dict) and "code" in d else {"code": "error", "message": str(d)}
+        return JSONResponse({"error": body}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+
+    @app.exception_handler(RequestValidationError)
+    async def val_exc(request: Request, exc: RequestValidationError):
+        return JSONResponse({"error": {"code": "invalid", "message": "Some of that was not valid. Check what you entered."}}, status_code=422)
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        resp: Response = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), payment=()")
+        if s.cookie_secure:
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        if request.url.path.startswith("/api/") and "cache-control" not in resp.headers:
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    from .routers import apps, auth, billing, chat, files, internal, meta, sync, workspaces, account
+    for r in (auth.router, workspaces.router, sync.router, files.router, chat.router, apps.router, billing.router, meta.router, account.router,
+              internal.router):
+        app.include_router(r)
+
+    @app.get("/healthz")
+    def healthz():
+        with engine().connect() as c:
+            c.exec_driver_sql("select 1")
+        return {"ok": True, "version": __version__}
+
+    _page: dict = {}
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        m = _web_version(s)
+        if m is None:
+            return HTMLResponse("<h1>Aiki server is running</h1><p>The web app has not been built. Run <code>python build.py</code> in the web folder.</p>", status_code=200)
+        if _page.get("m") != m:
+            html = s.web_path.read_text(encoding="utf-8") if s.web_path.exists() else _build_from_src()
+            _page.update(m=m, html=html, csp=_csp(html))
+        return HTMLResponse(_page["html"], headers={"Content-Security-Policy": _page["csp"], "Cache-Control": "no-cache"})
+
+    @app.get("/api/{rest:path}")
+    def api_404(rest: str):
+        raise HTTPException(404, detail={"code": "not_found", "message": "Not found."})
+
+    from .runtime import RequestClock
+    if s.is_serverless:
+        app.add_middleware(StreamLargeResponses)
+    app.add_middleware(RequestClock)
+    return app
+
+
+app = create_app()

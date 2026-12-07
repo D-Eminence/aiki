@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest>=8
+# For testing the Vercel mode locally: the real wait_until and deadline code Vercel runs
+vercel-cache>=0.8,<1
+vercel-runtime>=0.26

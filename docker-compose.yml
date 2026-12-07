@@ -1,0 +1,28 @@
+# Local or single-server run:  cp .env.example .env  (fill it in)  &&  docker compose up --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aiki
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aiki}
+      POSTGRES_DB: aiki
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aiki -d aiki"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://aiki:${POSTGRES_PASSWORD:-aiki}@db:5432/aiki
+    ports: ["8000:8000"]
+    volumes: [files:/data/files]
+volumes:
+  pgdata:
+  files:

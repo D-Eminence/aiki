@@ -1,0 +1,18 @@
+# Vercel installs from this file. Keep it in step with server/requirements.txt (a test checks).
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+alembic>=1.13
+psycopg[binary]>=3.2
+pydantic>=2.7
+pydantic-settings>=2.3
+argon2-cffi>=23.1
+cryptography>=42
+itsdangerous>=2.2
+httpx>=0.27
+python-multipart>=0.0.9
+pypdf>=4.2
+tzdata>=2024.1
+boto3>=1.34
+# Lets background work (helper replies, routines, emails) finish after the response on Vercel (wait_until).
+vercel-cache>=0.8,<1
