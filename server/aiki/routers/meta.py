@@ -11,7 +11,7 @@ router = APIRouter(prefix="/api", tags=["meta"])
 def config():
     s = get_settings()
     return {"server": True, "signups": s.signups_enabled, "emailVerification": s.require_email_verification,
-            "google": s.google_enabled, "googleApps": sorted(google.live_apps()) if s.google_enabled else [], "googleReading": google.reading_enabled(), "paystack": s.paystack_enabled, "email": s.smtp_enabled,
+            "google": s.google_enabled, "googleSignin": s.google_signin_enabled, "freeForAll": s.free_for_all, "ownKey": s.allow_own_key, "googleApps": sorted(google.live_apps()) if s.google_enabled else [], "googleReading": google.reading_enabled(), "paystack": s.paystack_enabled, "email": s.smtp_enabled,
             "ai": bool(s.anthropic_api_key), "defaultModel": s.default_model, "plans": plans.public_plans(),
             "maxUploadMb": s.max_upload_mb,
             # how this server wants to be talked to (Vercel: uploads in pieces, exports in parts, maybe polling)

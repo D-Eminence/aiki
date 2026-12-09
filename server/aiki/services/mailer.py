@@ -75,10 +75,21 @@ def link(path: str) -> str:
     return get_settings().base_url.rstrip("/") + path
 
 
-def verify_email(to: str, name: str, token: str):
+def verify_email(to: str, name: str, token: str, code: str | None = None):
+    """Confirmation email. With a code, the person can type it into the sign-in screen or just click the link."""
     url = link(f"/#/verify/{token}")
-    send(to, "Confirm your email for Aiki", f"Hi {name or 'there'},\n\nConfirm your email to finish setting up Aiki:\n{url}\n\nThis link works for 48 hours.",
-         _wrap("Confirm your email", f"<p>Hi {html.escape(name or 'there')}, confirm your email to finish setting up Aiki.</p>", ("Confirm email", url)))
+    hi = f"Hi {name or 'there'},"
+    if not code:
+        send(to, "Confirm your email for Aiki", f"{hi}\n\nConfirm your email to finish setting up Aiki:\n{url}\n\nThis link works for 48 hours.",
+             _wrap("Confirm your email", f"<p>Hi {html.escape(name or 'there')}, confirm your email to finish setting up Aiki.</p>", ("Confirm email", url)))
+        return
+    box = ('<p style="font-size:32px;letter-spacing:8px;font-weight:700;background:#f1f2f9;border-radius:10px;padding:14px 18px;'
+           f'display:inline-block;margin:8px 0">{html.escape(code)}</p>')
+    send(to, f"{code} is your Aiki confirmation code",
+         f"{hi}\n\nYour Aiki confirmation code is {code}\nIt works for 15 minutes. Type it into the Aiki sign-in screen.\n\n"
+         f"Or confirm with one click (works for 48 hours):\n{url}\n\nIf you did not create an Aiki account, ignore this email.",
+         _wrap("Confirm your email", f"<p>Hi {html.escape(name or 'there')}, type this code into Aiki. It works for 15 minutes.</p>{box}"
+               "<p>Or confirm with one click:</p>", ("Confirm email", url)))
 
 
 def reset_password(to: str, name: str, token: str):

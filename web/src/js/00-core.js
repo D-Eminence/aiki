@@ -79,6 +79,8 @@ const STATUS=[['todo','To do'],['progress','In progress'],['review','In review']
 const PRIO=[['urgent','Urgent'],['high','High'],['medium','Medium'],['low','Low']];
 const SN=Object.fromEntries(STATUS), PN=Object.fromEntries(PRIO), PRANK={urgent:0,high:1,medium:2,low:3};
 const BOARD_COLS=['todo','progress','review','done'];
+/* what to tell someone when the AI helper is off. On the hosted app nobody enters a key: the person who runs Aiki sets the AI up. */
+function aiOffHint(){return SRV.on?'ask the person who runs Aiki to turn on the AI helper':'add a Claude API key in [Settings](#/settings/developer)'}
 const ABIL=[
  {id:'write_doc',name:'Write a document',desc:'Drafts reports, letters, proposals and checklists in Files.',icon:'doc'},
  {id:'plan',name:'Plan my week',desc:'Turns your to-dos and due dates into a clear order of work.',icon:'clock'},
@@ -87,8 +89,8 @@ const ABIL=[
  {id:'sheet',name:'Analyse a sheet',desc:'Reads CSV files in Files and reports totals, averages and top items.',icon:'table'},
  {id:'notes',name:'Summarise notes',desc:'Reads text files and gives the main points.',icon:'book'},
  {id:'email',name:'Send email',desc:'Drafts an email and sends only after your OK.',icon:'mail',needs:'gmail',asks:true},
- {id:'followup',name:'Follow up',desc:'Chases overdue items politely, after your OK.',icon:'refresh',asks:true},
- {id:'research',name:'Research',desc:'Searches the web and cites sources. Needs a connected Claude API key.',icon:'search',needsKey:true},
+ {id:'followup',name:'Follow up',desc:'Finds overdue to-dos and writes polite reminders. Nothing is sent until you say OK.',icon:'refresh',asks:true},
+ {id:'research',name:'Research',desc:'Searches the web and cites sources. Needs web search to be allowed in Settings.',icon:'search',needsKey:true},
  {id:'whatsapp',name:'Reply on WhatsApp',desc:'Answers customer messages and asks before sending.',icon:'whatsapp',needs:'whatsapp',asks:true},
  {id:'payments',name:'Check payments',desc:'Looks up payments and unpaid invoices. Never moves money without asking.',icon:'card',needs:'paystack',asks:true}
 ];

@@ -4,7 +4,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -48,6 +48,9 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(80), default="")
     password_hash: Mapped[str] = mapped_column(String(255))
+    # false for accounts made with "Continue with Google": password_hash then holds a hash of a random value nobody knows
+    has_password: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    google_sub: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)  # Google's stable id for the person
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     tz: Mapped[str] = mapped_column(String(64), default="Africa/Lagos")
     lang: Mapped[str] = mapped_column(String(8), default="en")
@@ -78,10 +81,11 @@ class EmailToken(Base):
     __tablename__ = "email_tokens"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("et"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(16))  # verify | reset
+    kind: Mapped[str] = mapped_column(String(16))  # verify | reset | vcode (6-digit confirmation code)
     token_hash: Mapped[str] = mapped_column(String(64), index=True)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
     used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # wrong guesses against a 6-digit code
 
 
 class Workspace(Base):

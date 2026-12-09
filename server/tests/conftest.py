@@ -41,6 +41,13 @@ def _db():
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
+    # The server ships with FREE_FOR_ALL on (no Free plan limits). Most tests check those limits, so they run with it off;
+    # test_free_for_all.py turns it on.
+    from aiki.config import get_settings
+    monkeypatch.setattr(get_settings(), "free_for_all", False)
+    # The server ships with ALLOW_OWN_API_KEY off. The older tests exercise workspaces that bring their own key, so they run with it on;
+    # test_own_key_off.py turns it off.
+    monkeypatch.setattr(get_settings(), "allow_own_key", True)
     # A helper started by the previous test may still be finishing its last database write. Let it end before the tables
     # are wiped, otherwise TRUNCATE can deadlock with it (that was a rare test-only flake).
     from concurrent.futures import ThreadPoolExecutor

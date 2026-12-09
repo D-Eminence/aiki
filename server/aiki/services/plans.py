@@ -21,10 +21,18 @@ PLANS: dict[str, dict] = {
                  "perks": ["1,000 helper actions a day", "Unlimited routines and apps", "Up to 25 people", "20 GB of files"]},
 }
 PAID = ("plus", "business")
+# What "Free" means while FREE_FOR_ALL is on: nothing is limited. (The platform's Claude key pays for it, so keep an eye on spend.)
+FREE_FOR_ALL_PLAN: dict = {"name": "Free", "price": 0, "actions_per_day": None, "routines": None, "members": None, "apps": None, "storage_mb": None,
+                           "perks": ["Unlimited helper actions", "Unlimited routines", "All apps", "Unlimited people", "Unlimited files"]}
+
+
+def free_for_all() -> bool:
+    return bool(get_settings().free_for_all)
 
 
 def plan_of(ws: Workspace) -> dict:
-    return PLANS.get(ws.plan, PLANS["free"])
+    p = PLANS.get(ws.plan, PLANS["free"])
+    return FREE_FOR_ALL_PLAN if p is PLANS["free"] and free_for_all() else p
 
 
 def today_key(ws: Workspace) -> str:
@@ -39,12 +47,17 @@ def used_today(db: Session, ws: Workspace) -> int:
     return row.used if row else 0
 
 
+def has_own_key(ws: Workspace) -> bool:
+    """The workspace has its own Claude key AND the server lets workspaces use one (ALLOW_OWN_API_KEY)."""
+    return bool(ws.ai_key_enc) and get_settings().allow_own_key
+
+
 def uses_platform_key(ws: Workspace) -> bool:
-    return not ws.ai_key_enc
+    return not has_own_key(ws)
 
 
 def ai_available(ws: Workspace) -> bool:
-    return bool(ws.ai_key_enc or get_settings().anthropic_api_key)
+    return has_own_key(ws) or bool(get_settings().anthropic_api_key)
 
 
 def check_actions(db: Session, ws: Workspace):
@@ -105,6 +118,8 @@ def public_plans() -> dict:
     s = get_settings()
     out = {}
     for pid, p in PLANS.items():
+        if pid == "free" and free_for_all():
+            p = FREE_FOR_ALL_PLAN
         out[pid] = {"name": p["name"], "price": p["price"], "limit": p["actions_per_day"], "perks": p["perks"],
                     "purchasable": pid == "free" or bool(s.paystack_enabled and (s.paystack_plan_plus if pid == "plus" else s.paystack_plan_business))}
     return out

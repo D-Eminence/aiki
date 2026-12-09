@@ -216,7 +216,7 @@ def meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
             "seq": ws.todo_seq, "tz": ws.tz, "members": members_list(db, ws, user.id), "apps": apps_map(db, ws, user.id),
             "usage": {"day": plans.today_key(ws), "used": plans.used_today(db, ws), "limit": p["actions_per_day"],
                       "platformKey": plans.uses_platform_key(ws)},
-            "ai": {"enabled": plans.ai_available(ws), "ownKey": bool(ws.ai_key_enc), "model": (ws.settings or {}).get("model") or "",
+            "ai": {"enabled": plans.ai_available(ws), "ownKey": plans.has_own_key(ws), "model": (ws.settings or {}).get("model") or "",
                    "webSearch": bool((ws.settings or {}).get("webSearch"))},
             "created": int(ws.created_at.timestamp() * 1000)}
 

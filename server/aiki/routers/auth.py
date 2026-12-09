@@ -15,7 +15,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import ACCESS_COOKIE, ACCESS_TTL, REFRESH_COOKIE, current_user, err
 from ..models import AuthSession, EmailToken, Invitation, Membership, User, Workspace, utcnow
-from ..security import (hash_password, hash_token, needs_rehash, password_problem, random_token, safe_eq, sign,
+from ..security import (hash_password, hash_token, needs_rehash, new_code, password_problem, random_token, safe_eq, sign,
                         verify_password)
 from ..services import mailer, store
 
@@ -24,6 +24,9 @@ EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s.]{2,}$")
 REFRESH_DAYS = 30
 LOCK_AFTER = 5
 LOCK_MINUTES = 15
+CODE_MINUTES = 15  # how long a 6-digit confirmation code works
+CODE_TRIES = 5  # wrong guesses before the code is burned
+FRESH_MINUTES = 30  # accounts without a password must have signed in this recently for sensitive steps
 PREF_KEYS = {"notif", "onboarded", "theme", "noteDismissed", "chatNoteDismissed", "twofa", "mode"}
 
 
@@ -73,7 +76,7 @@ def user_out(db: Session, u: User) -> dict:
                       .where(Membership.user_id == u.id).order_by(Membership.created_at)).all()
     prefs = u.prefs or {}
     return {"id": u.id, "name": u.name, "email": u.email, "emailVerified": u.email_verified, "tz": u.tz, "lang": u.lang,
-            "prefs": prefs, "onboarded": bool(prefs.get("onboarded")),
+            "prefs": prefs, "onboarded": bool(prefs.get("onboarded")), "hasPassword": bool(u.has_password), "google": bool(u.google_sub),
             "workspaces": [{"id": w.id, "name": w.name, "role": m.role, "plan": w.plan} for m, w in rows]}
 
 
@@ -89,6 +92,39 @@ def issue_email_token(db: Session, u: User, kind: str, hours: int) -> str:
     tok = random_token(32)
     db.add(EmailToken(user_id=u.id, kind=kind, token_hash=hash_token(tok), expires_at=utcnow() + timedelta(hours=hours)))
     return tok
+
+
+def issue_verify_code(db: Session, u: User) -> str:
+    """A fresh 6-digit code. Any older unused code stops working."""
+    now = utcnow()
+    for t in db.scalars(select(EmailToken).where(EmailToken.user_id == u.id, EmailToken.kind == "vcode", EmailToken.used_at.is_(None))):
+        t.used_at = now
+    code = new_code()
+    db.add(EmailToken(user_id=u.id, kind="vcode", token_hash=hash_token(f"{u.id}:{code}"), expires_at=now + timedelta(minutes=CODE_MINUTES)))
+    return code
+
+
+def code_sent_recently(db: Session, u: User, seconds: int = 45) -> bool:
+    """True if a code went out in the last few seconds, so repeated clicks do not send a pile of emails."""
+    newest = utcnow() + timedelta(minutes=CODE_MINUTES) - timedelta(seconds=seconds)
+    return db.scalar(select(EmailToken.id).where(EmailToken.user_id == u.id, EmailToken.kind == "vcode", EmailToken.used_at.is_(None),
+                                                 EmailToken.expires_at > newest).limit(1)) is not None
+
+
+def send_verification(db: Session, u: User) -> None:
+    """One email with the 6-digit code and the one-click link. Saved before it is sent."""
+    tok = issue_email_token(db, u, "verify", 48)
+    code = issue_verify_code(db, u)
+    db.commit()
+    mailer.verify_email(u.email, u.name, tok, code)
+
+
+def need_fresh_session(request: Request, db: Session, what: str) -> None:
+    """A Google-only account has no password to type again, so for sensitive steps the sign-in itself must be recent."""
+    sid = getattr(request.state, "session_id", None)
+    sess = db.get(AuthSession, sid) if sid else None
+    if not sess or sess.created_at < utcnow() - timedelta(minutes=FRESH_MINUTES):
+        raise err(403, "stale_session", f"For your safety, sign in with Google again, then {what}.")
 
 
 @router.post("/signup")
@@ -119,15 +155,16 @@ def signup(body: SignupIn, request: Request, response: Response, db: Session = D
     else:
         first = (u.name.split() or ["My"])[0]
         store.create_workspace(db, u, f"{first}'s workspace")
-    verify_tok = None
+    verify_tok = code = None
     if st.require_email_verification and not inv:
         verify_tok = issue_email_token(db, u, "verify", 48)
+        code = issue_verify_code(db, u)
     s, secret = new_session(db, u, request)
     u.last_login_at = utcnow()
     out = {"user": user_out(db, u), "verificationRequired": bool(verify_tok)}
     db.commit()
     if verify_tok:
-        mailer.verify_email(u.email, u.name, verify_tok)
+        mailer.verify_email(u.email, u.name, verify_tok, code)
         # no session until the email is confirmed
         return out
     set_cookies(response, s, secret, u.id)
@@ -151,7 +188,9 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
             db.commit()
         raise err(401, "bad_credentials", "That email and password do not match.")
     if get_settings().require_email_verification and not u.email_verified:
-        raise err(403, "email_unverified", "Confirm your email first. We sent you a link.")
+        if not code_sent_recently(db, u):  # the password was right: send a fresh code, so the message below is true
+            send_verification(db, u)
+        raise err(403, "email_unverified", "Confirm your email first. We sent a 6-digit code to your inbox.")
     u.failed_logins = 0
     u.locked_until = None
     if needs_rehash(u.password_hash):
@@ -237,7 +276,10 @@ def update_me(body: ProfileIn, u: User = Depends(current_user), db: Session = De
             if k in PREF_KEYS:
                 p[k] = v
         u.prefs = p
+    resend_verify = False
     if body.email and body.email.strip().lower() != u.email:
+        if not u.has_password:
+            raise err(403, "no_password", "Set a password in Settings > Security first, then you can change your email.")
         if not verify_password(body.password or "", u.password_hash):
             raise err(403, "bad_password", "Enter your current password to change your email.")
         new = norm_email(body.email)
@@ -245,26 +287,31 @@ def update_me(body: ProfileIn, u: User = Depends(current_user), db: Session = De
             raise err(409, "email_taken", "Another account already uses that email.")
         u.email = new
         u.email_verified = False
-        if get_settings().require_email_verification:
-            mailer.verify_email(u.email, u.name, issue_email_token(db, u, "verify", 48))
+        resend_verify = get_settings().require_email_verification
     db.commit()
+    if resend_verify:
+        send_verification(db, u)
     return {"user": user_out(db, u)}
 
 
 class PasswordIn(BaseModel):
-    current: str
+    current: str = ""  # not needed for an account that has no password yet (made with Google)
     new: str
 
 
 @router.post("/password")
 def change_password(body: PasswordIn, request: Request, u: User = Depends(current_user), db: Session = Depends(get_db)):
     ratelimit.limit(request, "pw", 10, 600, u.id)
-    if not verify_password(body.current, u.password_hash):
-        raise err(403, "bad_password", "Your current password is not right.")
+    if u.has_password:
+        if not verify_password(body.current, u.password_hash):
+            raise err(403, "bad_password", "Your current password is not right.")
+    else:
+        need_fresh_session(request, db, "set a password")
     prob = password_problem(body.new, u.email, u.name)
     if prob:
         raise err(422, "weak_password", prob)
     u.password_hash = hash_password(body.new)
+    u.has_password = True
     for s in db.scalars(select(AuthSession).where(AuthSession.user_id == u.id, AuthSession.revoked_at.is_(None))):
         if s.id != getattr(request.state, "session_id", None):
             s.revoked_at = utcnow()
@@ -311,6 +358,7 @@ def reset(body: ResetIn, request: Request, db: Session = Depends(get_db)):
     if prob:
         raise err(422, "weak_password", prob)
     u.password_hash = hash_password(body.password)
+    u.has_password = True
     u.failed_logins, u.locked_until = 0, None
     t.used_at = utcnow()
     for s in db.scalars(select(AuthSession).where(AuthSession.user_id == u.id, AuthSession.revoked_at.is_(None))):
@@ -339,10 +387,42 @@ def verify(body: TokenIn, db: Session = Depends(get_db)):
 def resend(body: EmailIn, request: Request, db: Session = Depends(get_db)):
     ratelimit.limit(request, "resend", 5, 3600)
     u = db.scalar(select(User).where(User.email == (body.email or "").strip().lower()))
-    if u and not u.email_verified and get_settings().require_email_verification:
-        tok = issue_email_token(db, u, "verify", 48)
+    if u and not u.email_verified and get_settings().require_email_verification and not code_sent_recently(db, u, 30):
+        send_verification(db, u)
+    return {"ok": True}
+
+
+class CodeIn(BaseModel):
+    email: str
+    code: str
+
+
+@router.post("/verify-code")
+def verify_code(body: CodeIn, request: Request, db: Session = Depends(get_db)):
+    """Confirm an email with the 6-digit code from the confirmation email. Guessing is limited three ways: per address,
+    per network, and the code itself is burned after a few wrong tries."""
+    ratelimit.limit(request, "vcode", 30, 900)
+    email = (body.email or "").strip().lower()
+    ratelimit.limit(request, "vcode_e", 10, 900, email)
+    code = re.sub(r"\s+", "", body.code or "")
+    generic = err(400, "bad_code", "That code did not work. Check it, or ask for a new one.")
+    u = db.scalar(select(User).where(User.email == email))
+    t = None
+    if u:
+        t = db.scalar(select(EmailToken).where(EmailToken.user_id == u.id, EmailToken.kind == "vcode", EmailToken.used_at.is_(None),
+                                               EmailToken.expires_at > utcnow()).order_by(EmailToken.expires_at.desc()).limit(1).with_for_update())
+    if not u or not t or not re.fullmatch(r"\d{6}", code):
+        raise generic
+    if not safe_eq(hash_token(f"{u.id}:{code}"), t.token_hash):
+        t.attempts = (t.attempts or 0) + 1
+        burned = t.attempts >= CODE_TRIES
+        if burned:
+            t.used_at = utcnow()
         db.commit()
-        mailer.verify_email(u.email, u.name, tok)
+        raise err(400, "bad_code", "Too many wrong tries. Ask for a new code." if burned else "That code did not work. Check it, or ask for a new one.")
+    t.used_at = utcnow()
+    u.email_verified = True
+    db.commit()
     return {"ok": True}
 
 

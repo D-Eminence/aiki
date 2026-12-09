@@ -154,7 +154,12 @@ def test_concurrent_cold_starts_migrate_once():
         results = [p.communicate(timeout=120) + (p.returncode,) for p in procs]
         assert all(rc == 0 for _, _, rc in results), [err for _, err, rc in results if rc]
         with psycopg.connect(fresh) as c:
-            assert c.execute("select version_num from alembic_version").fetchall() == [("0002",)]
+            from alembic.script import ScriptDirectory
+            from alembic.config import Config
+            cfg = Config()
+            cfg.set_main_option("script_location", str(ROOT / "server" / "migrations"))
+            head = ScriptDirectory.from_config(cfg).get_current_head()
+            assert c.execute("select version_num from alembic_version").fetchall() == [(head,)]
     finally:
         with psycopg.connect(admin, autocommit=True) as c:
             c.execute("drop database if exists aiki_migrate_race with (force)")

@@ -222,6 +222,8 @@ def set_ai(body: AiIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(ge
     s = dict(c.ws.settings or {})
     if body.key is not None:
         k = body.key.strip()
+        if k and not get_settings().allow_own_key:
+            raise err(403, "own_key_off", "Aiki provides the AI for everyone, so adding your own Claude key is not available.")
         if k and (not k.startswith("sk-") or len(k) < 20):
             raise err(422, "bad_key", "That does not look like a Claude API key. It starts with sk-ant-.")
         c.ws.ai_key_enc = encrypt(k) if k else None

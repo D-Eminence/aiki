@@ -43,8 +43,14 @@ def app_scopes(app_id: str) -> list[str]:
     return full if reading_enabled() else [x for x in full if x not in READ_SCOPES]
 
 
+def allowed_apps() -> set[str]:
+    """The apps the person running Aiki has switched on (GOOGLE_APPS)."""
+    return {x.strip().lower() for x in (get_settings().google_apps or "").split(",") if x.strip()}
+
+
 def live_apps() -> set[str]:
-    return {a for a in GOOGLE_APPS if app_scopes(a)}
+    allowed = allowed_apps()
+    return {a for a in GOOGLE_APPS if a in allowed and app_scopes(a)}
 
 
 class GoogleError(Exception):
@@ -74,14 +80,48 @@ def read_state(state: str) -> dict | None:
     return unsign(state, "oauth", 600)
 
 
-def exchange_code(code: str) -> dict:
+def exchange_code(code: str, redirect: str | None = None) -> dict:
     s = get_settings()
     with http() as c:
         r = c.post(TOKEN_URL, data={"code": code, "client_id": s.google_client_id, "client_secret": s.google_client_secret,
-                                    "redirect_uri": redirect_uri(), "grant_type": "authorization_code"})
+                                    "redirect_uri": redirect or redirect_uri(), "grant_type": "authorization_code"})
     if r.status_code != 200:
         raise GoogleError("Google did not accept the sign-in. Try connecting again.")
     return r.json()
+
+
+# ---------- "Continue with Google": signing in to Aiki itself (basic profile only, no Gmail/Calendar/Drive) ----------
+SIGNIN_SCOPES = ["openid", "email", "profile"]
+
+
+def signin_redirect_uri() -> str:
+    return get_settings().base_url.rstrip("/") + "/api/auth/google/callback"
+
+
+def signin_url(state: str) -> str:
+    s = get_settings()
+    q = {"client_id": s.google_client_id, "redirect_uri": signin_redirect_uri(), "response_type": "code", "scope": " ".join(SIGNIN_SCOPES),
+         "state": state, "prompt": "select_account"}
+    return AUTH_URL + "?" + urlencode(q)
+
+
+def signin_identity(code: str) -> dict:
+    """Trade the code for who the person is: {"sub", "email", "email_verified", "name"}. Raises GoogleError."""
+    tok = exchange_code(code, signin_redirect_uri())
+    at = tok.get("access_token")
+    if not at:
+        raise GoogleError("Google did not accept the sign-in.")
+    try:
+        with http() as c:
+            r = c.get(USERINFO, headers={"Authorization": f"Bearer {at}"})
+    except httpx.HTTPError as e:
+        raise GoogleError("Google could not be reached.") from e
+    if r.status_code != 200:
+        raise GoogleError("Google did not share who you are.")
+    j = r.json()
+    ev = j.get("email_verified")
+    return {"sub": str(j.get("sub") or ""), "email": (j.get("email") or "").strip().lower(), "name": (j.get("name") or "").strip(),
+            "email_verified": ev is True or ev == "true"}
 
 
 def account_email(access_token: str) -> str:

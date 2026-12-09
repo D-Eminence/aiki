@@ -24,7 +24,8 @@ def _info(db: Session, ws) -> dict:
             "price": p["price"], "limits": {k: p[k] for k in ("actions_per_day", "routines", "members", "apps", "storage_mb")},
             "usage": {"actionsToday": plans.used_today(db, ws), "storageBytes": plans.storage_used(db, ws.id), "routines": plans.count_routines(db, ws.id),
                       "seats": plans.count_seats(db, ws.id)},
-            "plans": plans.public_plans(), "canManage": bool(ws.paystack_subscription), "paystack": get_settings().paystack_enabled}
+            "plans": plans.public_plans(), "canManage": bool(ws.paystack_subscription), "paystack": get_settings().paystack_enabled,
+            "freeForAll": plans.free_for_all()}
 
 
 @router.get("/api/w/{wid}/billing")

@@ -61,6 +61,11 @@ def random_token(n: int = 32) -> str:
     return secrets.token_urlsafe(n)
 
 
+def new_code() -> str:
+    """A 6-digit confirmation code. Only guessable within the few tries the server allows, then it is burned."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
 def hash_token(tok: str) -> str:
     return hashlib.sha256(tok.encode()).hexdigest()
 

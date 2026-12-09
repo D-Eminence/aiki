@@ -21,7 +21,7 @@ if SIM:
 os.environ.update(ENV="dev", DATABASE_URL=APP_DB, SECRET_KEY="e2e-secret-key-e2e-secret-key-e2e-secret-key", BASE_URL=f"http://localhost:{PORT}",
                   STORAGE_DIR="/tmp/aiki-e2e-files", RUN_SCHEDULER="true", SCHEDULER_INTERVAL="2", ANTHROPIC_API_KEY="sk-ant-e2e",
                   GOOGLE_CLIENT_ID="cid.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET="gsecret", PAYSTACK_SECRET_KEY=SECRET,
-                  PAYSTACK_PLAN_PLUS="PLN_plus", PAYSTACK_PLAN_BUSINESS="PLN_biz", WEB_FILE=str(ROOT / "web/dist/aiki.html"), SMTP_HOST="")
+                  PAYSTACK_PLAN_PLUS="PLN_plus", PAYSTACK_PLAN_BUSINESS="PLN_biz", WEB_FILE=str(ROOT / "web/dist/aiki.html"), SMTP_HOST="", FREE_FOR_ALL=os.environ.get("FREE_FOR_ALL", "false"), REQUIRE_EMAIL_VERIFICATION=os.environ.get("REQUIRE_EMAIL_VERIFICATION", "false"))
 
 import httpx, psycopg  # noqa: E402
 
@@ -76,6 +76,8 @@ def claude(req: httpx.Request):
 agent.http_client = lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(claude), timeout=30)
 
 GOOGLE_CALLS: list[str] = []
+# Who Google says is signing in (for "Continue with Google"); tests change it through /__e2e/gsign.
+GSIGN: dict = {"sub": "g-e2e-1", "email": "e2e.user@gmail.com", "email_verified": True, "name": "Gina Google"}
 
 
 def fgoogle(req: httpx.Request):
@@ -88,7 +90,7 @@ def fgoogle(req: httpx.Request):
         return httpx.Response(200, json={"access_token": "ya29.first", "refresh_token": "1//r", "expires_in": 3600,
                                          "scope": "openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/drive.readonly"})
     if "openidconnect" in u:
-        return httpx.Response(200, json={"email": "e2e.user@gmail.com"})
+        return httpx.Response(200, json={"email": GSIGN["email"], "sub": GSIGN["sub"], "email_verified": GSIGN["email_verified"], "name": GSIGN["name"]})
     if u.startswith("https://oauth2.googleapis.com/revoke"):
         return httpx.Response(200, json={})
     if u.endswith("/messages/send"):
@@ -138,6 +140,12 @@ def claude_log():
 @app.get("/__e2e/google")
 def google_log():
     return GOOGLE_CALLS
+
+
+@app.post("/__e2e/gsign")
+def gsign(payload: dict):
+    GSIGN.update(payload)
+    return GSIGN
 
 
 @app.post("/__e2e/webhook")

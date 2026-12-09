@@ -262,3 +262,20 @@ def test_without_read_access_the_helper_gets_no_reading_tools(me, g, monkeypatch
     send(me, "hello again", chat="c_2")
     wait_done(me, chat="c_2")
     assert "search_email" not in names() and "request_email_approval" in names()
+
+
+def test_google_apps_switch(me, g, monkeypatch):
+    """GOOGLE_APPS decides which apps can be connected; the rest show as "Coming soon" instead of failing at Google."""
+    from aiki.config import get_settings
+    assert google.live_apps() == {"gmail", "gcal", "gdrive"}  # the default
+    monkeypatch.setattr(get_settings(), "google_apps", " Gmail ")
+    assert google.live_apps() == {"gmail"}
+    assert me.c.get("/api/config").json()["googleApps"] == ["gmail"]
+    for app in ("gcal", "gdrive"):
+        r = me.c.post(me.url(f"/apps/{app}/connect"), json={"scope": "personal"})
+        assert r.status_code == 400 and r.json()["error"]["code"] == "coming_soon"
+    assert me.c.post(me.url("/apps/gmail/connect"), json={"scope": "personal"}).status_code == 200
+    monkeypatch.setattr(get_settings(), "google_apps", "")
+    assert google.live_apps() == set() and me.c.get("/api/config").json()["googleApps"] == []
+    monkeypatch.setattr(get_settings(), "google_apps", "gmail,gcal,nonsense")
+    assert google.live_apps() == {"gmail", "gcal"}

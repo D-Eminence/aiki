@@ -20,10 +20,16 @@ class Settings(BaseSettings):
     cookie_secure: bool | None = None
     signups_enabled: bool = True
     require_email_verification: bool = False
+    # true = the Free plan has no limits at all (helper actions, routines, people, apps, files). Paid plans keep their own limits.
+    # Set false to bring the Free plan limits (see services/plans.py) back.
+    free_for_all: bool = True
     auto_migrate: bool = True
     run_scheduler: bool = True
     scheduler_interval: float = 20.0
     max_upload_mb: int = 25
+    # false (default) = people cannot add their own Claude API key. The platform key (ANTHROPIC_API_KEY) does all the work, nobody sees
+    # a key field, and a key that was saved earlier is ignored. true = workspace owners and admins may add their own key.
+    allow_own_key: bool = False
 
     # Claude
     anthropic_api_key: str = ""
@@ -36,6 +42,12 @@ class Settings(BaseSettings):
     # false = ask Google only for "send" and "calendar read" (sensitive scopes). Reading Gmail and Drive are "restricted"
     # scopes that need Google's annual security assessment, so launch with false until you have been through that.
     google_read_access: bool = True
+    # Which Google apps people may connect: any of gmail, gcal, gdrive (comma separated). An app that is left out shows as "Coming soon".
+    # Each one also needs its own API switched on in Google Cloud (Gmail API, Google Calendar API, Google Drive API) before it can work.
+    google_apps: str = "gmail,gcal,gdrive"
+    # "Continue with Google" on the sign-in and sign-up screens. Uses the same Google client as the apps above, but only asks
+    # for the basic profile scopes (openid, email, profile). Needs BASE_URL + /api/auth/google/callback registered in Google Cloud.
+    google_signin: bool = True
 
     # Paystack
     paystack_secret_key: str = ""
@@ -117,6 +129,10 @@ class Settings(BaseSettings):
     @property
     def google_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret)
+
+    @property
+    def google_signin_enabled(self) -> bool:
+        return self.google_enabled and self.google_signin
 
     @property
     def paystack_enabled(self) -> bool:

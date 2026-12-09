@@ -142,11 +142,15 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `SECRET_KEY`, `DATABASE_URL`, `BASE_URL` | Required in production. `BASE_URL` is the public https address |
 | `ANTHROPIC_API_KEY` | The platform's Claude key. Optional: without it, each workspace can add its own key in Settings |
 | `DEFAULT_MODEL` | Model used when a workspace does not choose one |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Turns on Gmail, Calendar, Drive |
+| `ALLOW_OWN_API_KEY` | `false` (default) = people cannot add their own Claude key; the platform key does everything. `true` = workspace owners may add one |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Turns on Gmail, Calendar, Drive and "Continue with Google" |
+| `GOOGLE_SIGNIN` | `false` hides "Continue with Google" on the sign-in and sign-up screens. Default `true` |
+| `GOOGLE_APPS` | Which Google apps can be connected: any of `gmail`, `gcal`, `gdrive`. Default all three. An app left out shows as "Coming soon" |
+| `FREE_FOR_ALL` | `true` (default) = the Free plan has no limits. `false` = the Free limits in `plans.py` apply. Paid plans always keep theirs |
 | `GOOGLE_READ_ACCESS` | `false` = send-only Gmail, no Drive: avoids Google's restricted scopes (see above). Default `true` |
 | `PAYSTACK_SECRET_KEY`, `PAYSTACK_PLAN_PLUS`, `PAYSTACK_PLAN_BUSINESS` | Turns on paid plans |
 | `SMTP_*`, `MAIL_FROM` | Email for invitations, password reset, routine results. Without SMTP, the invite dialog shows the link to share by hand |
-| `REQUIRE_EMAIL_VERIFICATION` | Make people confirm their email before signing in (needs SMTP) |
+| `REQUIRE_EMAIL_VERIFICATION` | Make people confirm their email before signing in (needs SMTP). They type a 6-digit code (15 minutes, 5 tries) or click the link in the same email |
 | `SIGNUPS_ENABLED` | `false` closes public sign-up (invitations still work) |
 | `STORAGE_BACKEND` | `local` (a folder or disk, `STORAGE_DIR`) or `s3` (`S3_*`) |
 | `MAX_UPLOAD_MB` | Largest single upload |
@@ -156,14 +160,18 @@ All settings are environment variables (see `.env.example` for the full list wit
 
 ### Claude (the AI helper)
 Two ways, and you can use both:
-1. **Platform key.** Set `ANTHROPIC_API_KEY`. Every workspace gets helpers, limited by its plan's daily actions. You pay Anthropic for all of it, so the plan limits are your cost control.
-2. **Their own key.** A workspace owner pastes a Claude key in Settings > AI helper. It is stored encrypted, never sent back to the browser, and Aiki then applies no daily limit to that workspace.
+1. **Platform key.** Set `ANTHROPIC_API_KEY`. Every workspace gets helpers, limited by its plan's daily actions. You pay Anthropic for all of it, so the plan limits are your cost control. With `FREE_FOR_ALL=true` (the default) the Free plan has **no** limit, so set a monthly spend limit in the Anthropic Console and consider `DEFAULT_MODEL=claude-haiku-5-5`.
+2. **Their own key (off by default).** With `ALLOW_OWN_API_KEY=true`, a workspace owner can paste a Claude key in Settings > AI helper. It is stored encrypted, never sent back to the browser, and Aiki then applies no daily limit to that workspace. With the default `false`, nobody sees a key field, the server refuses any key it is sent, and a key saved earlier is ignored, so only your platform key is used.
 
 ### Google (Gmail, Calendar, Drive)
 1. In Google Cloud Console create a project, then APIs and services > enable the Gmail API, Google Calendar API and Google Drive API.
 2. OAuth consent screen: add your app name, support email, privacy policy and terms links. Add the scopes the app asks for: `gmail.send`, `calendar.readonly`, and (when `GOOGLE_READ_ACCESS=true`) `gmail.readonly` and `drive.readonly`.
-3. Credentials > Create OAuth client ID > Web application. Authorised redirect URI: `BASE_URL/api/apps/google/callback` (exactly, with https).
+3. Credentials > Create OAuth client ID > Web application. Add **both** authorised redirect URIs (exactly, with https): `BASE_URL/api/apps/google/callback` (connecting Gmail, Calendar, Drive) and `BASE_URL/api/auth/google/callback` ("Continue with Google").
 4. Put the client id and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+5. Set `GOOGLE_APPS` to the apps whose API you enabled in step 1 (for example `gmail`). The others show as "Coming soon" instead of failing at Google.
+6. OAuth consent screen > Audience: **Publish app** (move it from Testing to In production). In Testing mode only the test users you list can sign in or connect, and connections expire after about a week.
+
+**Continue with Google** asks only for `openid email profile`, which need no Google review. It signs people in by their Google account id, and links to an existing Aiki account with the same email only when Google says the email is verified. If that account was never confirmed by email, Aiki removes its password and signs out its other sessions first, so nobody who pre-registered someone else's email keeps access. A person who joined with Google has no password until they set one in Settings > Security.
 
 **Important: Google verification decides how you can launch.** Google sorts scopes into tiers:
 
@@ -239,14 +247,15 @@ Anthropic, and Google data is read only when connected; your policy has to say s
 ```bash
 cd server && pip install -r requirements-dev.txt
 export DATABASE_URL=postgresql://USER@localhost:5432/aiki_test   # a throwaway database: tests wipe it
-python -m pytest                                                 # ~100 tests: auth, sync, files, helper, routines, Google, billing
+python -m pytest                                                 # ~160 tests: auth, sync, files, helper, follow-up, routines, Google, Google sign-in, email codes, billing
 
 cd web && python build.py                                        # offline-app tests: python test/t1.py ... t11.py
 
 pip install playwright && playwright install chromium            # browser tests of the whole product
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
 for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile; do python $t.py; done
-# t9_bare.py needs a server with no keys at all; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false.
+# t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
+# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)
 # Point a test at another server with AIKI_URL=http://localhost:8766
 ```
 Vercel mode: `tests/test_vercel.py` (part of `pytest`) runs the app through `tests/vercel_sim.py`, a stand-in for Vercel's

@@ -19,7 +19,7 @@ from ..models import AuthSession, Connection, Entity, Membership, StoredFile, Us
 from ..security import verify_password
 from ..services import store
 from ..services.storage import get_storage
-from .auth import clear_cookies
+from .auth import clear_cookies, need_fresh_session
 from .workspaces import purge_workspace
 
 router = APIRouter(prefix="/api/account", tags=["account"])
@@ -119,14 +119,20 @@ def export(request: Request, part: int = 1, u: User = Depends(current_user), db:
 
 
 class DeleteIn(BaseModel):
-    password: str
+    password: str = ""  # not needed for an account that has no password (made with Google); it types DELETE instead
+    confirm: str = ""
 
 
 @router.post("/delete")
 def delete_account(body: DeleteIn, request: Request, response_: None = None, u: User = Depends(current_user), db: Session = Depends(get_db)):
     ratelimit.limit(request, "delacct", 5, 3600, u.id)
-    if not verify_password(body.password, u.password_hash):
-        raise err(403, "bad_password", "That password is not right.")
+    if u.has_password:
+        if not verify_password(body.password, u.password_hash):
+            raise err(403, "bad_password", "That password is not right.")
+    else:
+        if body.confirm != "DELETE":
+            raise err(422, "confirm", "Type DELETE to confirm.")
+        need_fresh_session(request, db, "delete your account")
     for ws in db.scalars(select(Workspace).where(Workspace.owner_id == u.id)).all():
         purge_workspace(db, ws)
     db.flush()
