@@ -144,9 +144,9 @@ def create_app() -> FastAPI:
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
-    from .routers import apps, auth, billing, chat, files, google_signin, internal, meta, sync, workspaces, account
+    from .routers import apps, auth, billing, chat, files, google_signin, internal, legal, meta, sync, workspaces, account
     for r in (auth.router, workspaces.router, sync.router, files.router, chat.router, apps.router, billing.router, meta.router, account.router,
-              internal.router, google_signin.router):
+              internal.router, google_signin.router, legal.router):
         app.include_router(r)
 
     @app.get("/healthz")

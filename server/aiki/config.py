@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     run_scheduler: bool = True
     scheduler_interval: float = 20.0
     max_upload_mb: int = 25
+    # Shown on the /privacy and /terms pages.
+    legal_name: str = "Aiki"
+    legal_contact_email: str = ""
     # false (default) = people cannot add their own Claude API key. The platform key (ANTHROPIC_API_KEY) does all the work, nobody sees
     # a key field, and a key that was saved earlier is ignored. true = workspace owners and admins may add their own key.
     allow_own_key: bool = False

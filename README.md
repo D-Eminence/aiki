@@ -142,6 +142,7 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `SECRET_KEY`, `DATABASE_URL`, `BASE_URL` | Required in production. `BASE_URL` is the public https address |
 | `ANTHROPIC_API_KEY` | The platform's Claude key. Optional: without it, each workspace can add its own key in Settings |
 | `DEFAULT_MODEL` | Model used when a workspace does not choose one |
+| `LEGAL_NAME`, `LEGAL_CONTACT_EMAIL` | Who runs the service, and the contact address, shown on the `/privacy` and `/terms` pages |
 | `ALLOW_OWN_API_KEY` | `false` (default) = people cannot add their own Claude key; the platform key does everything. `true` = workspace owners may add one |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Turns on Gmail, Calendar, Drive and "Continue with Google" |
 | `GOOGLE_SIGNIN` | `false` hides "Continue with Google" on the sign-in and sign-up screens. Default `true` |
@@ -236,11 +237,13 @@ Not done, and worth knowing:
 
 ## Legal text you must provide
 
-Aiki ships **no Terms of Service or Privacy Policy**. You need your own, written for your business and for the laws that apply
-to your users (in Nigeria, the Nigeria Data Protection Act 2023 and its regulations, among others). Google also requires a
-privacy policy to verify the app. Helpers send people's messages and, when a task needs them, their files and emails to
-Anthropic, and Google data is read only when connected; your policy has to say so. Add links to them where you need them
-(for example the sign-up screen, in `web/src/js/51-auth.js`). Get a lawyer to review them.
+Aiki serves **draft** Terms of Service and Privacy Policy at `/terms` and `/privacy` (source: `server/aiki/routers/legal.py`),
+written from what the code does: Anthropic, Google, Supabase, Vercel, Brevo and Paystack as service providers, Google data used
+only for the features people ask for (with the Google "Limited Use" statement), account deletion, and the Nigeria Data Protection
+Act 2023. They are linked from the sign-in and sign-up screens and from Settings > About. Set `LEGAL_NAME` and
+`LEGAL_CONTACT_EMAIL` so they show who runs the service and how to reach you. Google needs these two links on the OAuth consent
+screen (Branding page) before it lets you publish the app. They are drafts: read them, change anything that is not true for your
+business (the governing law is Nigeria), and get a lawyer to review them.
 
 ## Tests
 
