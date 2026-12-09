@@ -194,3 +194,45 @@ def terms():
 def google_site_verification():
     """Proves to Google Search Console that this site is ours. Google needs it to review the app. Do not remove it."""
     return HTMLResponse("google-site-verification: googleec0d90162cabcb34.html", headers={"Cache-Control": "public, max-age=300"})
+
+
+@router.get("/about", response_class=HTMLResponse)
+def about():
+    """The public home page that Google's app verification asks for: what Aiki is, what it does with Google data, and links to the policies."""
+    s = get_settings()
+    c = _contact(s)
+    html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aiki: a workspace where AI helpers do the work</title>
+<meta name="description" content="Aiki is a workspace where you say what you need and an AI helper does it: to-dos, files, chats and routines. Optional Gmail, Google Calendar and Google Drive connections. Email is only sent after you approve it.">
+<meta name="robots" content="index,follow"><style>{CSS}.btn{{display:inline-block;padding:10px 18px;border-radius:8px;background:LinkText;color:Canvas;text-decoration:none;font-weight:600}}.lead{{font-size:19px;line-height:1.55}}</style></head><body><main>
+<header><strong><a href="/about">Aiki</a></strong><nav><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav></header>
+<h1>Aiki: a workspace where AI helpers do the work</h1>
+<p class="lead">Say what you need, and an AI helper does it. Aiki keeps your to-dos, files, chats and routines in one workspace, and helpers work on them for you. Anything that leaves the app, such as an email, waits for your OK first.</p>
+<p><a class="btn" href="/">Open Aiki</a></p>
+
+<h2>What you can do with Aiki</h2>
+<ul>
+<li><strong>To-dos and files:</strong> ask a helper to add, update or write them for you.</li>
+<li><strong>Chats:</strong> talk to a helper in plain language, privately or with your team.</li>
+<li><strong>Routines:</strong> set up work that runs on a schedule, such as a morning summary, and get the results in your Inbox.</li>
+<li><strong>Teams:</strong> invite people into a shared workspace with roles.</li>
+<li><strong>Google, if you choose:</strong> connect Gmail, Google Calendar and Google Drive so helpers can work with your email, schedule and documents.</li>
+</ul>
+
+<h2>How Aiki uses your Google account</h2>
+<p>Aiki asks for Google access only for features you turn on, and Google shows you each permission before you agree.</p>
+<ul>
+<li><strong>Continue with Google:</strong> Aiki receives your name and email address to create your account or sign you in.</li>
+<li><strong>Gmail:</strong> a helper can search and read your email when you ask it to, and can send an email from your account only after you approve it.</li>
+<li><strong>Google Calendar:</strong> a helper can see your events (read only) when you ask what is coming up.</li>
+<li><strong>Google Drive:</strong> a helper can search and read your files (read only) when you ask it to.</li>
+</ul>
+<p>Aiki uses this information only to do what you asked. It does not sell it, does not use it for advertising, and does not use it to train AI models. You can disconnect any Google app in Aiki under Apps, or remove Aiki in your Google Account settings, at any time.</p>
+<p>Aiki's use and transfer to any other app of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. Read the full <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Service</a>.</p>
+
+<h2>Contact</h2>
+<p>Questions: {c}.</p>
+<p><a class="btn" href="/">Open Aiki</a></p>
+<p class="muted"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p>
+</main></body></html>"""
+    return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "Cache-Control": "public, max-age=300"})
