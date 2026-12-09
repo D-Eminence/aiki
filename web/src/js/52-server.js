@@ -7,8 +7,10 @@ const errToast=(e,upgrade)=>toast((e&&e.message)||'Something went wrong. Try aga
 
 /* ---------- state ---------- */
 function serverFresh(){return {v:1,user:{id:'',name:'',email:'',lang:'en',tz:guessTz(),onboarded:false,signedOut:false},settings:{apiKey:'',webSearch:false,model:'claude-sonnet-5-5',mode:'default',notif:{push:true,email:false,whatsapp:false,quiet:false},twofa:false,plan:'free',noteDismissed:false,chatNoteDismissed:false},cur:'',ws:{}}}
+/* a plain cookie that tells the server this browser has signed in, so the home page opens the app instead of the welcome page */
+function markIn(on){try{document.cookie='aiki_in='+(on?'1':'')+'; Path=/; SameSite=Lax; Max-Age='+(on?2592000:0)+(location.protocol==='https:'?'; Secure':'')}catch(e){}}
 function setUser(u){
-  SRV.user=u;SRV.workspaces=u.workspaces||[];const p=u.prefs||{};
+  markIn(true);SRV.user=u;SRV.workspaces=u.workspaces||[];const p=u.prefs||{};
   db.user=Object.assign(db.user||{},{id:u.id,name:u.name,email:u.email,lang:u.lang||'en',tz:u.tz||guessTz(),onboarded:!!u.onboarded,signedOut:false,emailVerified:!!u.emailVerified,hasPassword:u.hasPassword!==false,google:!!u.google});
   const s=db.settings;s.notif=Object.assign({push:true,email:false,whatsapp:false,quiet:false},p.notif||{});s.mode=p.mode||'default';s.noteDismissed=!!p.noteDismissed;s.chatNoteDismissed=!!p.chatNoteDismissed;s.twofa=false}
 function wsFromSnapshot(s){
@@ -279,7 +281,7 @@ A.srvExport=async el=>{
       Array.from({length:parts},(_,i)=>`<a class="ak-btn ak-btn--secondary" style="align-self:flex-start" href="/api/account/export?part=${i+1}" download>${ic('download','ak-ic--sm')} Part ${i+1} of ${parts}</a>`).join('')
   }catch(e){errToast(e)}finally{el.disabled=false}};
 A.srvDelAccount=()=>{const hp=db.user.hasPassword!==false;return dialog({title:'Delete your account?',body:`<p style="margin:0">This permanently deletes your account and the workspaces you own. It cannot be undone.</p>${hp?'<div class="ak-field"><label for="da1">Your password</label><input id="da1" name="p" type="password" class="ak-input" autocomplete="current-password" data-autofocus></div>':''}<div class="ak-field"><label for="da2">Type DELETE to confirm</label><input id="da2" name="c" class="ak-input" autocomplete="off"></div>`,actions:[{label:'Cancel',kind:'ghost'},{label:'Delete my account',kind:'danger',fn:async d=>{if(d.val('c').trim()!=='DELETE'){toast('Type DELETE in capital letters to confirm.','err');return false}
-  try{Sync.stop();await POST('/api/account/delete',{password:hp?d.val('p'):'',confirm:d.val('c').trim()});SRV.ready=false;SRV.user=null;db=serverFresh();Sync.reset();ui.auth={mode:'login',msg:'Your account was deleted.'};ui.authKey='';history.replaceState(null,'',location.pathname+'#/');route=parseHash();renderGate()}
+  try{Sync.stop();await POST('/api/account/delete',{password:hp?d.val('p'):'',confirm:d.val('c').trim()});markIn(false);SRV.ready=false;SRV.user=null;db=serverFresh();Sync.reset();ui.auth={mode:'login',msg:'Your account was deleted.'};ui.authKey='';history.replaceState(null,'',location.pathname+'#/');route=parseHash();renderGate()}
   catch(e){Sync.start();errToast(e);return false}}}]})};
 TS.developer=()=>{
   /* On the hosted app Aiki provides the AI: nobody types a Claude key. The key field only exists when the server allows it (ALLOW_OWN_API_KEY). */

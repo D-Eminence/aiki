@@ -37,5 +37,5 @@ addEventListener('offline',()=>setOnline(false));
 let _lostShown=false;
 function sessionLost(){
   if(!SRV.on||!SRV.user||_lostShown)return;_lostShown=true;
-  Sync.stop();SRV.user=null;SRV.ready=false;SRV.authMsg='Your session ended, so please sign in again. Changes you made while signed out are kept and will sync after you sign in.';
+  Sync.stop();if(typeof markIn==='function')markIn(false);SRV.user=null;SRV.ready=false;SRV.authMsg='Your session ended, so please sign in again. Changes you made while signed out are kept and will sync after you sign in.';
   setTimeout(()=>{_lostShown=false;renderGate()},0)}

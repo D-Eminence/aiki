@@ -143,6 +143,7 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `ANTHROPIC_API_KEY` | The platform's Claude key. Optional: without it, each workspace can add its own key in Settings |
 | `DEFAULT_MODEL` | Model used when a workspace does not choose one |
 | `LEGAL_NAME`, `LEGAL_CONTACT_EMAIL` | Who runs the service, and the contact address, shown on the `/privacy` and `/terms` pages |
+| `LANDING_PAGE` | `true` (default) = people who are not signed in see a welcome page at `/`; `/?app=1` always opens the app. `false` = `/` opens the app, as before |
 | `ALLOW_OWN_API_KEY` | `false` (default) = people cannot add their own Claude key; the platform key does everything. `true` = workspace owners may add one |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Turns on Gmail, Calendar, Drive and "Continue with Google" |
 | `GOOGLE_SIGNIN` | `false` hides "Continue with Google" on the sign-in and sign-up screens. Default `true` |

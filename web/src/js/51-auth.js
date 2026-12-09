@@ -111,6 +111,7 @@ async function serverSignOut(){
   const go=async()=>{
     Sync.stop();try{await POST('/api/auth/logout',{})}catch(e){}
     try{localStorage.removeItem(Sync.cacheKey())}catch(e){}
+    markIn(false);
     SRV.ready=false;SRV.user=null;db=serverFresh();Sync.reset();ui.auth={mode:'login'};ui.authKey='';ui.chatId=null;
     history.replaceState(null,'',location.pathname+'#/');route=parseHash();renderGate()};
   if(pending)confirmDlg({title:'Sign out with unsent changes?',text:`${plural(pending,'change')} could not be sent to the server yet because you seem to be offline. If you sign out now they are lost.`,label:'Sign out anyway',danger:true,fn:go});

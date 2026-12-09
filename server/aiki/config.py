@@ -4,14 +4,14 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 INSECURE_KEY = "dev-insecure-change-me"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False, populate_by_name=True)
 
     env: str = "dev"  # dev | prod | test
     database_url: str = "sqlite:///./aiki.db"
@@ -29,10 +29,12 @@ class Settings(BaseSettings):
     max_upload_mb: int = 25
     # Shown on the /privacy and /terms pages.
     legal_name: str = "Aiki"
+    landing_page: bool = True  # LANDING_PAGE: show the welcome page at "/" to people who have not signed in
     legal_contact_email: str = ""
     # false (default) = people cannot add their own Claude API key. The platform key (ANTHROPIC_API_KEY) does all the work, nobody sees
     # a key field, and a key that was saved earlier is ignored. true = workspace owners and admins may add their own key.
-    allow_own_key: bool = False
+    # Set it with ALLOW_OWN_API_KEY (the name the README uses); ALLOW_OWN_KEY works too.
+    allow_own_key: bool = Field(False, validation_alias=AliasChoices("ALLOW_OWN_API_KEY", "ALLOW_OWN_KEY"))
 
     # Claude
     anthropic_api_key: str = ""

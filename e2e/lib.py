@@ -28,7 +28,7 @@ class T:
         pg.on('pageerror', lambda e: s.errs.append('PAGEERROR ' + str(e)))
         pg.on('console', lambda m: s.errs.append('CONSOLE ' + m.type + ' ' + m.text) if m.type in ('error', 'warning') else None)
         return c, pg
-    def open(s, path='/'): s.pg.goto(BASE + path); s.pg.wait_for_timeout(500)
+    def open(s, path='/'): s.pg.goto(BASE + ('/?app=1' if path == '/' else path)); s.pg.wait_for_timeout(500)
     def ok(s, cond, label):
         print(('PASS ' if cond else 'FAIL ') + label)
         if not cond: s.fails.append(label)

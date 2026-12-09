@@ -38,10 +38,10 @@ sign = f'late{tag}@example.com'
 pg.evaluate("fetch('/api/auth/logout',{method:'POST',headers:{'X-Requested-With':'aiki-web'}})"); pg.wait_for_timeout(300)
 r = jpost('/api/auth/signup', {"name": "Late", "email": sign, "password": "correct horse 42"}) if False else None
 c2, p2 = t.ctx2()
-p2.goto(BASE); p2.wait_for_timeout(500)
+p2.goto(BASE + '/?app=1'); p2.wait_for_timeout(500)
 p2.click('text=Create an account'); p2.fill('#au_n', 'Late One'); p2.fill('#au_e', sign); p2.fill('#au_p', 'correct horse 42'); p2.click('button[type=submit]'); p2.wait_for_timeout(1200)
 c3, p3 = t.ctx2()
-p3.goto(BASE); p3.wait_for_timeout(500)
+p3.goto(BASE + '/?app=1'); p3.wait_for_timeout(500)
 before = len([m for m in outbox() if m['to'] == sign])
 p3.fill('#au_e', sign); p3.fill('#au_p', 'correct horse 42'); p3.click('button[type=submit]'); p3.wait_for_timeout(1500)
 body = p3.inner_text('body')

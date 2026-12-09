@@ -122,7 +122,7 @@ def test_web_app_is_built_from_source_when_not_prebuilt(monkeypatch):
     from aiki.main import create_app
     monkeypatch.setattr(get_settings(), "web_file", "/nonexistent/aiki.html")
     c = TestClient(VercelSim(create_app()))
-    r = c.get("/")
+    r = c.get("/?app=1")
     assert r.status_code == 200 and "<script>" in r.text and "script-src 'sha256-" in r.headers["content-security-policy"]
 
 

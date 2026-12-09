@@ -12,7 +12,7 @@ t.ok('Password changed' in t.text(), 'password changed')
 t.ok(pg.evaluate('SRV.ready'), 'still signed in on this device after changing password')
 
 # --- second device, then sign it out from the first
-cB, B = t.ctx2(); B.goto(BASE); B.wait_for_timeout(700)
+cB, B = t.ctx2(); B.goto(BASE + '/?app=1'); B.wait_for_timeout(700)
 B.fill('#au_e', email); B.fill('#au_p', pw2); B.click('button[type=submit]'); B.wait_for_timeout(2000)
 t.ok(B.evaluate('SRV.ready'), 'signed in on a second device with the new password')
 pg.reload(); pg.wait_for_timeout(1500); pg.evaluate("location.hash='#/settings/security'"); pg.wait_for_timeout(1200)
@@ -67,7 +67,7 @@ if 'Welcome back' in t.text():
     pg.fill('#au_e', email); pg.fill('#au_p', pw3); pg.click('button[type=submit]'); pg.wait_for_timeout(2000)
 t.ok(pg.evaluate('SRV.ready'), 'signed in with the reset password')
 # old password no longer works
-c3, C = t.ctx2(); C.goto(BASE); C.wait_for_timeout(600)
+c3, C = t.ctx2(); C.goto(BASE + '/?app=1'); C.wait_for_timeout(600)
 C.fill('#au_e', email); C.fill('#au_p', pw2); C.click('button[type=submit]'); C.wait_for_timeout(1500)
 t.ok('do not match' in C.inner_text('body'), 'old password rejected after reset')
 

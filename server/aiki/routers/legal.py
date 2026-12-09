@@ -43,7 +43,7 @@ def _contact(s) -> str:
 def _page(title: str, body: str, other: tuple[str, str]) -> HTMLResponse:
     html = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{escape(title)} · Aiki</title><meta name="robots" content="index,follow"><style>{CSS}</style></head><body><main>'
-            f'<header><strong><a href="/">Aiki</a></strong><nav><a href="/">Open the app</a><a href="{other[0]}">{escape(other[1])}</a></nav></header>'
+            f'<header><strong><a href="/">Aiki</a></strong><nav><a href="/?app=1">Open the app</a><a href="{other[0]}">{escape(other[1])}</a></nav></header>'
             f'<h1>{escape(title)}</h1><p class="muted">Last updated {UPDATED}</p>{body}</main></body></html>')
     return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "Cache-Control": "public, max-age=300"})
 

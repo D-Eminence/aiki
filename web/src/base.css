@@ -97,7 +97,7 @@
 .ak-usercard:hover { background: var(--surface-card); }
 .ak-main { flex: 1; min-width: 0; padding: var(--space-5); }
 .ak-tabbar { display: flex; height: var(--bottom-nav-h); background: var(--surface-card); border-top: 1px solid var(--border-hairline); }
-.ak-tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--ink-muted); font: 500 11px/14px var(--font-sans); cursor: pointer; }
+.ak-tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--ink-muted); font: 500 11px/14px var(--font-sans); cursor: pointer; text-decoration: none; }
 .ak-tab[aria-current="page"] { color: var(--primary); font-weight: 600; }
 .ak-phone { width: 360px; border: 1px solid var(--border-hairline); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface-page); display: flex; flex-direction: column; }
 

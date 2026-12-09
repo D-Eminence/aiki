@@ -40,3 +40,16 @@ def test_without_a_platform_key_a_saved_key_does_not_turn_the_ai_on(me, monkeypa
     assert me.snap()["ai"]["enabled"] is False
     r = send(me)
     assert r.status_code == 409 and r.json()["error"]["code"] == "no_ai"
+
+
+def test_switch_is_read_from_the_documented_env_name(monkeypatch):
+    """The README and .env.example call it ALLOW_OWN_API_KEY; the shorter ALLOW_OWN_KEY works too."""
+    from aiki.config import Settings
+    monkeypatch.delenv("ALLOW_OWN_API_KEY", raising=False)
+    monkeypatch.delenv("ALLOW_OWN_KEY", raising=False)
+    assert Settings(_env_file=None).allow_own_key is False
+    monkeypatch.setenv("ALLOW_OWN_API_KEY", "true")
+    assert Settings(_env_file=None).allow_own_key is True
+    monkeypatch.delenv("ALLOW_OWN_API_KEY")
+    monkeypatch.setenv("ALLOW_OWN_KEY", "true")
+    assert Settings(_env_file=None).allow_own_key is True

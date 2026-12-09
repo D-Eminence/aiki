@@ -47,7 +47,7 @@ t.ok('a private question' not in B.evaluate('JSON.stringify(W().chats)'), "membe
 
 # --- same user, second device
 cC, C = t.ctx2()
-C.goto(BASE); C.wait_for_timeout(800)
+C.goto(BASE + '/?app=1'); C.wait_for_timeout(800)
 C.fill('#au_e', oe); C.fill('#au_p', 'correct horse 42'); C.click('button[type=submit]'); C.wait_for_timeout(2000)
 t.ok(C.evaluate('SRV.ready') and 'a private question' in C.evaluate('JSON.stringify(W().chats)'), 'second device sees chats after sign-in')
 A.evaluate("(()=>{mut(()=>{W().todos.find(x=>x.title==='Live sync check').title='Renamed on A'},{silent:true})})()")

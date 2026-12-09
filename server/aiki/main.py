@@ -144,6 +144,7 @@ def create_app() -> FastAPI:
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
+    from .landing import landing_response, wants_app
     from .routers import apps, auth, billing, chat, files, google_signin, internal, legal, meta, sync, workspaces, account
     for r in (auth.router, workspaces.router, sync.router, files.router, chat.router, apps.router, billing.router, meta.router, account.router,
               internal.router, google_signin.router, legal.router):
@@ -158,7 +159,9 @@ def create_app() -> FastAPI:
     _page: dict = {}
 
     @app.get("/", response_class=HTMLResponse)
-    def index():
+    def index(request: Request):
+        if not wants_app(request):
+            return landing_response()
         m = _web_version(s)
         if m is None:
             return HTMLResponse("<h1>Aiki server is running</h1><p>The web app has not been built. Run <code>python build.py</code> in the web folder.</p>", status_code=200)
