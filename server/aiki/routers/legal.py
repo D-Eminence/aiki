@@ -188,3 +188,9 @@ def terms():
 <p>{n}. Email: {c}.</p>
 """
     return _page("Terms of Service", body, ("/privacy", "Privacy Policy"))
+
+
+@router.get("/googleec0d90162cabcb34.html", response_class=HTMLResponse)
+def google_site_verification():
+    """Proves to Google Search Console that this site is ours. Google needs it to review the app. Do not remove it."""
+    return HTMLResponse("google-site-verification: googleec0d90162cabcb34.html", headers={"Cache-Control": "public, max-age=300"})

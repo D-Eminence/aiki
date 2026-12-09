@@ -25,3 +25,9 @@ def test_terms_page_and_links(client, monkeypatch):
 def test_pages_need_no_sign_in_and_are_not_api(client):
     assert client.get("/privacy").status_code == 200 and client.get("/terms").status_code == 200
     assert client.get("/api/privacy").status_code == 404
+
+
+def test_google_site_verification_file(client):
+    """Google Search Console checks this file to prove the site is ours. Keep it."""
+    r = client.get("/googleec0d90162cabcb34.html")
+    assert r.status_code == 200 and r.text == "google-site-verification: googleec0d90162cabcb34.html"
