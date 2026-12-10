@@ -1,8 +1,8 @@
 /* ================= Aiki: UI primitives, router, shell, palette ================= */
 const A={}, IN={}, CH={}, V={}, DR={}, ui={drawer:null,todoView:'board',todoFilter:{q:'',pri:'',who:''},fileFilter:'all',appTab:'personal',appCat:'All',appQ:'',inboxFilter:'all',settingsTab:'profile',draft:'',attach:[]};
-const NAV=[['today','Today','home'],['chat','Chat','chat'],['todos','To-dos','todo'],['files','Files','files'],['inbox','Inbox','inbox'],['routines','Routines','bolt'],['helpers','Helpers','helper'],['abilities','Abilities','book'],['apps','Apps','plug'],['spaces','Spaces','users'],['scores','Scores','star'],['policies','Policies','shield']];
+const NAV=[['today','Today','home'],['chat','Chat','chat'],['todos','To-dos','todo'],['files','Files','files'],['inbox','Inbox','inbox'],['routines','Routines','bolt'],['helpers','Helpers','helper'],['abilities','Abilities','book'],['apps','Apps','plug'],['spaces','Spaces','users'],['polls','Polls','poll'],['docs','Documents','library'],['scores','Scores','star'],['policies','Policies','shield']];
 /* Scores and Policies are for teams on the server: the single-person offline app has no use for them */
-const navItems=()=>NAV.filter(n=>SRV.on||!['scores','policies'].includes(n[0]));
+const navItems=()=>NAV.filter(n=>SRV.on||!['scores','policies','polls','docs'].includes(n[0]));
 const go=p=>{if(location.hash==='#'+p)renderCurrent();else location.hash='#'+p};
 
 /* ---------- toast ---------- */
@@ -94,12 +94,12 @@ function refreshChrome(){
   if(!$('.app'))return;const ws=W(),cur=route.name;
   const top=`<button type="button" class="ak-ws" data-act="wsMenu" aria-haspopup="menu" aria-label="Workspace: ${esc(ws.name)}">${LOGO()}<span class="nm">${esc(ws.name)}</span>${ic('chev','ak-ic--sm')}</button>`;if(top!==topCache){$('#sbtop').innerHTML=top;topCache=top}
   const open=openTodos().length,unread=unreadCount();
-  const nav=navItems().map(([id,l,i])=>`<a class="ak-nav" href="#/${id}"${cur===id?' aria-current="page"':''}>${ic(i)}<span>${l}</span>${id==='todos'&&open?`<span class="ak-chip ak-chip--count" aria-label="${open} open">${open}</span>`:''}${id==='policies'&&policiesToAgree().length?`<span class="ak-chip ak-chip--count" aria-label="${policiesToAgree().length} to agree to">${policiesToAgree().length}</span>`:''}${id==='inbox'&&unread?`<span class="ak-chip ak-chip--count" aria-label="${unread} unread">${unread}</span>`:''}</a>`).join('');
+  const nav=navItems().map(([id,l,i])=>`<a class="ak-nav" href="#/${id}"${cur===id?' aria-current="page"':''}>${ic(i)}<span>${l}</span>${id==='todos'&&open?`<span class="ak-chip ak-chip--count" aria-label="${open} open">${open}</span>`:''}${id==='policies'&&policiesToAgree().length?`<span class="ak-chip ak-chip--count" aria-label="${policiesToAgree().length} to agree to">${policiesToAgree().length}</span>`:''}${id==='polls'&&pollsToVote().length?`<span class="ak-chip ak-chip--count" aria-label="${pollsToVote().length} to vote on">${pollsToVote().length}</span>`:''}${id==='inbox'&&unread?`<span class="ak-chip ak-chip--count" aria-label="${unread} unread">${unread}</span>`:''}</a>`).join('');
   if(nav!==navCache){$('#navlinks').innerHTML=nav;navCache=nav}
   const pa=pendingApprovals().length;$('#needsok').innerHTML=(SRV.on&&!SRV.online?`<div class="needs-ok" role="status">${ic('wifi','ak-ic--sm')}Offline. Changes are kept here and sync when you are back.</div>`:'')+(pa?`<a class="needs-ok" href="#/inbox">${ic('alert','ak-ic--sm')}${plural(pa,'thing')} need${pa===1?'s':''} your OK</a>`:'')+teamStrip();
   $('#usercard').innerHTML=`<span class="ak-avatar">${esc(initials(db.user.name))}</span><span class="grow clip">${esc(db.user.name||'You')}</span>${ic('chev','ak-ic--sm')}`;
   const tabs=[['today','Today','home'],['chat','Chat','chat'],['todos','To-dos','todo'],['files','Files','files']];const more=!tabs.some(t=>t[0]===cur);
-  const tb=tabs.map(([id,l,i])=>`<a class="ak-tab" href="#/${id}"${cur===id?' aria-current="page"':''}>${ic(i)}${l}${id==='todos'&&open?`<span class="ak-chip ak-chip--count">${open}</span>`:''}</a>`).join('')+`<button type="button" class="ak-tab" data-act="moreSheet"${more?' aria-current="page"':''}>${ic('more')}More${(unread+pa+policiesToAgree().length)?`<span class="ak-chip ak-chip--count">${unread+pa+policiesToAgree().length}</span>`:''}</button>`;
+  const tb=tabs.map(([id,l,i])=>`<a class="ak-tab" href="#/${id}"${cur===id?' aria-current="page"':''}>${ic(i)}${l}${id==='todos'&&open?`<span class="ak-chip ak-chip--count">${open}</span>`:''}</a>`).join('')+`<button type="button" class="ak-tab" data-act="moreSheet"${more?' aria-current="page"':''}>${ic('more')}More${(unread+pa+policiesToAgree().length+pollsToVote().length)?`<span class="ak-chip ak-chip--count">${unread+pa+policiesToAgree().length+pollsToVote().length}</span>`:''}</button>`;
   if(tb!==tabCache){$('#tabbar').innerHTML=tb;tabCache=tb}
 }
 /* true while the sign-in or welcome screens should show instead of the app */

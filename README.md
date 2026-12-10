@@ -232,13 +232,14 @@ on iPhone and iPad they explain Share > Add to Home Screen. Installed, it opens 
   worker, the saved app files and the saved workspace copy from that device (a device that stays offline keeps them until it connects).
 - The icons are in `web/src/icons`; `python web/make_icons.py` redraws them if the logo changes.
 
-## Teams: reviews, scores and policies
+## Teams: reviews, scores, policies, polls and documents
 
-These work in the online (signed-in) app. The offline single-user mode hides Scores and Policies.
+These work in the online (signed-in) app. The offline single-user mode hides Scores, Policies, Polls and Documents.
 
 - **Assigning.** When someone gives a to-do to another person, the server records who gave it (`assignedBy`). Anyone involved can
   edit it at any stage, with no need to mark it done. Only the person who assigned it, or an admin, can change the assignee, the
-  deadline, cancel it or delete it. To-dos you keep for yourself, give to a helper or leave unassigned need no review and do not score.
+  deadline, cancel it or delete it. To-dos you give to a helper or leave unassigned need no review and do not score. To-dos you keep for
+  yourself have their own, lighter streak (below).
 - **Hand in and review.** The assignee presses **Submit for review** (status *In review*). Only the person who assigned it can finish
   it: they give 1 to 5 stars and a comment (a comment is required below the "done well" rating, or when sending it back for rework).
   If that person has left the workspace, an admin can review. A finished, reviewed to-do is closed; comments and files can still be added.
@@ -248,6 +249,10 @@ These work in the online (signed-in) app. The offline single-user mode hides Sco
 - **Streaks and points.** A to-do handed in on time (before the end of its due day in the workspace time zone) and rated at or above
   `goodStars` (default 3) earns points equal to the stars and adds 1 to the streak. Agreeing to a policy on time earns 1 point and adds 1.
   A missed deadline, a low rating or a policy not agreed by its deadline sets the streak to 0.
+- **Your own to-dos.** A to-do you assigned to yourself, with a due date, counts too: finishing it by the end of its due day gives 1 point
+  and adds 1 to the streak (at most 5 points a day, so nobody farms it with throwaway to-dos). If the due day ends with it still open the
+  streak goes back to 0 and the record says why. There is no penalty amount, because nobody else is involved, and the workspace penalty
+  rules never apply to it. Finishing late changes nothing; a to-do made after its own due date, or reopened after it was done, is never punished.
 - **Penalties.** An admin switches each rule on or off in Scores > Penalty rules and sets points off and a naira amount (all off by default;
   a miss still ends the streak). The server applies it by itself (`scoring.run_deadlines`, called by the scheduler tick every minute),
   records it for the person and for whoever assigned the work or published the policy, and tells both in their Inbox. Points never go
@@ -259,6 +264,31 @@ These work in the online (signed-in) app. The offline single-user mode hides Sco
 - **Data.** Tables `member_stats`, `score_events`, `policy_acks` (migration `0004_team_reviews`; runs at start-up like the others),
   with row-level security on for Supabase. API: `POST /api/w/{id}/todos/{tid}/review`, `POST /policies/{pid}/agree`,
   `POST /policies/{pid}/renew`, `PUT /rules`, `POST /ledger/{eid}/waive`.
+
+### Polls
+
+Anyone who is not a guest can start a poll: a question, an optional description, 2 to 10 options, one choice or several, **named** or
+**anonymous**, and an optional closing date. Everyone else in the workspace gets an Inbox item and a "polls to vote on" nudge.
+
+- Votes live in their own table (`poll_votes`, migration `0005_polls`), never in the poll itself, and the server writes them
+  (`POST /api/w/{id}/polls/{pid}/vote` with `{"choices": [...]}`; an empty list withdraws), so nobody can vote for somebody else or twice.
+  People can change their vote while the poll is open. Guests can read polls but not vote.
+- **Results are hidden until you have voted** (so people are not swayed), unless the poll is closed. The person who made the poll and
+  admins always see them. An anonymous poll never sends names to anyone, not even the maker.
+- Only the maker or an admin can edit, close, reopen or delete a poll. Once votes exist the options, the one-or-several setting and the
+  anonymous setting are locked, so a result cannot be changed under people's feet. Deleting a poll deletes its votes.
+- A poll closes itself after its closing date (the server checks the date on every read).
+
+### Documents library
+
+A shared shelf for product and project documentation, in **Documents**. Any non-guest member can add a document: a title, an optional
+description, a product or project name to group it under, and a file (`pdf docx doc xlsx xls csv pptx ppt txt md` and pictures, checked by
+file signature, up to the usual upload size). Everyone in the workspace can open or download it; PDFs and pictures preview in the app.
+
+- **Versions.** The maker (or an admin) can upload a new version. The old file is kept in the document's history and can still be opened
+  or downloaded from **Versions**; the last 50 versions are listed.
+- Only the maker or an admin can edit, replace or delete a document; deleting it deletes every version. A file belongs to one document, and
+  document files stay out of the general Files page. The files use the same storage and the same chunked upload as everything else.
 
 ## Scaling
 
@@ -300,15 +330,15 @@ business (the governing law is Nigeria), and get a lawyer to review them.
 ```bash
 cd server && pip install -r requirements-dev.txt
 export DATABASE_URL=postgresql://USER@localhost:5432/aiki_test   # a throwaway database: tests wipe it
-python -m pytest                                                 # ~200 tests: auth, sync, files, helper, follow-up, routines, Google, Google sign-in, email codes, billing, team reviews and policies
+python -m pytest                                                 # ~230 tests: auth, sync, files, helper, follow-up, routines, Google, Google sign-in, email codes, billing, team reviews, policies, polls and documents
 
 cd web && python build.py                                        # offline-app tests: python test/t1.py ... t11.py
 
 pip install playwright && playwright install chromium            # browser tests of the whole product
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
-for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team; do python $t.py; done
+for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs; do python $t.py; done
 # t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
-# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies;
+# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library;
 # fit_audit.py opens every screen at ten device sizes and reports anything cut off or too small to tap (add `quick` for four sizes). (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)
 # Point a test at another server with AIKI_URL=http://localhost:8766
 ```

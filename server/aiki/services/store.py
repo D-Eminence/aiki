@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from ..models import Connection, Entity, Membership, PolicyAck, StoredFile, User, Workspace, new_id, utcnow
+from ..models import Connection, Entity, Membership, PolicyAck, PollVote, StoredFile, User, Workspace, new_id, utcnow
 from . import bus
 from . import plans
 
@@ -39,17 +39,22 @@ KINDS: dict[str, tuple[str | None, str, bool]] = {
     "approval": ("approvals", "member", True),
     "activity": ("activity", "member", True),
     "policy": ("policies", "admin", True),
+    "poll": ("polls", "member", True),
+    "doc": ("docs", "member", True),
 }
 PRIVATE_KINDS = {"chat", "msg", "inbox", "approval"}  # visible only to their owner
 SERVER_ONLY: dict[str, set[str]] = {
     "routine": {"runs", "next", "last", "lastError", "running"},
-    "file": {"size", "mime", "blob", "text", "sha", "kind_locked", "todo", "policy"},
+    "file": {"size", "mime", "blob", "text", "sha", "kind_locked", "todo", "policy", "doc", "docOf"},
     "todo": {"assignedBy", "submittedAt", "firstSubmitted", "review", "doneAt", "penLate", "reworks"},
     "policy": {"penAt", "ver", "by", "at"},
+    "poll": {"by", "at"},
+    "doc": {"by", "at", "ver", "history", "upAt", "upBy"},
     "approval": {"sentAt", "sentTo", "sentError"},
     "msg": set(),
 }
 MAX_ENTITY_BYTES = 200_000
+MAX_POLL_OPTIONS = 10
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,48}$")
 PERSON_KEYS = {"assignee", "who", "from", "assignedBy"}
 APPEND_FIELDS = {"comments", "log", "thread", "steps", "runs"}
@@ -85,8 +90,9 @@ def to_client(kind: str, data: dict, uid: str) -> dict:
             p = o.get(k)
             if isinstance(p, dict) and p.get("type") == "person" and p.get("id") == uid:
                 p["id"] = "me"
-        if o.get("by") == uid:
-            o["by"] = "me"
+        for k in ("by", "upBy"):
+            if o.get(k) == uid:
+                o[k] = "me"
         if kind == "activity" and o.get("helper") == uid:
             o["helper"] = "me"
 
@@ -102,8 +108,9 @@ def from_client(kind: str, data: dict, uid: str) -> dict:
             p = o.get(k)
             if isinstance(p, dict) and p.get("type") == "person" and p.get("id") == "me":
                 p["id"] = uid
-        if o.get("by") == "me":
-            o["by"] = uid
+        for k in ("by", "upBy"):
+            if o.get(k) == "me":
+                o[k] = uid
         if kind == "activity" and o.get("helper") == "me":
             o["helper"] = uid
 
@@ -179,6 +186,17 @@ def needs_review(d: dict) -> bool:
     return bool(a and b and a != b)
 
 
+def personal(d: dict) -> bool:
+    """A to-do you keep for yourself: given to a person, and not by somebody else. It has no reviewer."""
+    return bool(person_id(d.get("assignee"))) and not needs_review(d)
+
+
+def day_start_ms(ws: Workspace) -> int:
+    """00:00 today in the workspace's time zone."""
+    t = datetime.now(_zone(ws.tz)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(t.timestamp() * 1000)
+
+
 def deadline_ms(ws: Workspace, due: str | None) -> int | None:
     """The end of the due day in the workspace's time zone (a to-do due on the 12th is late from the 13th, 00:00)."""
     if not due or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(due)):
@@ -199,8 +217,12 @@ def track(e: Entity, ws: Workspace):
     if e.deleted:
         nxt = None
     elif e.kind == "todo":
-        if needs_review(d) and d.get("status") in ("todo", "progress", "blocked") and not d.get("penLate"):
-            nxt = deadline_ms(ws, d.get("due"))
+        if d.get("status") in ("todo", "progress", "blocked") and not d.get("penLate"):
+            if needs_review(d):
+                nxt = deadline_ms(ws, d.get("due"))
+            elif personal(d):  # only a deadline that was still ahead when it was set: a to-do made after its date is not punished
+                dl = deadline_ms(ws, d.get("due"))
+                nxt = dl if dl and dl > now_ms() else None
     elif e.kind == "policy":
         if d.get("penAt") != d.get("ver", 1):
             nxt = deadline_ms(ws, d.get("due"))
@@ -314,9 +336,10 @@ def meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
 
 
 def _team_meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
-    from . import scoring
+    from . import polls, scoring
     return {"rules": scoring.get_rules(ws), "scores": scoring.scores_for(db, ws, user.id, role),
-            "ledger": scoring.ledger_for(db, ws, user.id, role), "policyAcks": scoring.acks_for(db, ws, user.id, role)}
+            "ledger": scoring.ledger_for(db, ws, user.id, role), "policyAcks": scoring.acks_for(db, ws, user.id, role),
+            "pollVotes": polls.results_for(db, ws, user.id, role)}
 
 
 def _entity_out(e: Entity, uid: str) -> dict:
@@ -389,7 +412,7 @@ def create_entity(db: Session, ws: Workspace, kind: str, data: dict, user_id: st
     """Create an entity from server code (agent, scheduler, routers). `data` uses canonical user ids."""
     change = change or next_change(db, ws.id)
     prefix = {"todo": "t", "folder": "d", "file": "f", "inbox": "i", "routine": "r", "chat": "c", "msg": "m", "approval": "a",
-              "activity": "l", "helper": "h", "ability": "x", "space": "s", "policy": "p"}[kind]
+              "activity": "l", "helper": "h", "ability": "x", "space": "s", "policy": "p", "poll": "q", "doc": "g"}[kind]
     id = id or new_id(prefix)
     d = _clean(kind, dict(data))
     d["id"] = id
@@ -461,6 +484,11 @@ def delete_entity(db: Session, ws: Workspace, id: str, change: int | None = None
                                                     Entity.data["todo"].as_string() == e.id)).scalars())
     if e.kind == "policy":
         db.execute(delete(PolicyAck).where(PolicyAck.workspace_id == ws.id, PolicyAck.policy_id == e.id))
+    if e.kind == "poll":
+        db.execute(delete(PollVote).where(PollVote.workspace_id == ws.id, PollVote.poll_id == e.id))
+    if e.kind == "doc":  # every version of the document goes with it
+        ids += list(db.execute(select(Entity).where(Entity.workspace_id == ws.id, Entity.kind == "file", Entity.deleted.is_(False),
+                                                    Entity.data["docOf"].as_string() == e.id)).scalars())
     for x in ids:
         x.deleted = True
         x.data = {"id": x.id}
@@ -536,6 +564,62 @@ def _policy_fields(db: Session, ws: Workspace, d: dict):
     d["fileId"] = fid
 
 
+_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _poll_fields(d: dict, old: dict | None = None, voted: bool = False):
+    """Checks and tidies a poll. Once somebody has voted, the options and the way votes are counted can no longer change."""
+    title = str(d.get("title") or "").strip()[:200]
+    if not title:
+        raise OpError("bad_data", "Write the question for the poll.")
+    d["title"] = title
+    d["desc"] = str(d.get("desc") or "")[:1000]
+    raw = d.get("options")
+    if not isinstance(raw, list):
+        raise OpError("bad_data", "Add at least two options.")
+    opts, seen = [], set()
+    for o in raw[:MAX_POLL_OPTIONS + 1]:
+        text = str((o.get("text") if isinstance(o, dict) else o) or "").strip()[:100]
+        if not text:
+            continue
+        oid = str(o.get("id") or "") if isinstance(o, dict) else ""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,24}", oid) or oid in seen:
+            oid = new_id("o")[:12]
+        seen.add(oid)
+        opts.append({"id": oid, "text": text})
+    if len(opts) < 2:
+        raise OpError("bad_data", "Add at least two options.")
+    if len(opts) > MAX_POLL_OPTIONS:
+        raise OpError("bad_data", f"A poll can have up to {MAX_POLL_OPTIONS} options.")
+    d["options"] = opts
+    d["multi"], d["anon"], d["closed"] = bool(d.get("multi")), bool(d.get("anon")), bool(d.get("closed"))
+    closes = d.get("closes") or None
+    if closes is not None and not _DAY_RE.fullmatch(str(closes)):
+        raise OpError("bad_data", "That date is not valid.")
+    d["closes"] = closes
+    if voted and old is not None and (old.get("options") != opts or bool(old.get("multi")) != d["multi"] or bool(old.get("anon")) != d["anon"]):
+        raise OpError("locked", "Votes have been cast, so the options and how votes count can no longer change.")
+
+
+def _doc_fields(db: Session, ws: Workspace, d: dict, uid: str, rank: int, doc_id: str):
+    """Checks and tidies a document in the workspace library and returns the file id that is new to it (or None)."""
+    title = str(d.get("title") or "").strip()[:120]
+    if not title:
+        raise OpError("bad_data", "Give the document a title.")
+    d["title"] = title
+    d["desc"] = str(d.get("desc") or "")[:2000]
+    d["group"] = str(d.get("group") or "").strip()[:60]
+    fid = str(d.get("fileId") or "")
+    f = db.get(Entity, (ws.id, fid)) if fid else None
+    if not f or f.kind != "file" or f.deleted or not (f.data or {}).get("doc"):
+        raise OpError("bad_data", "Upload the document first, then save it.")
+    if (f.data or {}).get("docOf") not in (None, doc_id):
+        raise OpError("bad_data", "That file already belongs to another document.")
+    if f.created_by != uid and rank < 2:
+        raise OpError("forbidden", "You can only add files you uploaded yourself.")
+    return fid
+
+
 # ---------------------------------------------------------------- applying client ops
 def _can_see(e: Entity, uid: str) -> bool:
     return e.owner_id is None or e.owner_id == uid
@@ -589,6 +673,8 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
                 raise OpError("forbidden", "The main helper cannot be deleted.")
             if row.owner_id is None and k in ("file", "folder") and row.created_by not in (uid, None) and rank < 2:
                 raise OpError("forbidden", "Only the owner or an admin can delete that.")
+            if k in ("poll", "doc") and row.created_by not in (uid, None) and rank < 2:
+                raise OpError("forbidden", "Only the person who added this, or an admin, can delete it.")
             if k == "todo":
                 check_todo_change(row.data or {}, {}, uid, rank, deleting=True)
             out["purge"] += delete_entity(db, ws, id_, change)
@@ -627,12 +713,24 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
         if k == "policy":
             _policy_fields(db, ws, data)
             data.update(ver=1, by=uid, at=now_ms())
+        new_file = None
+        if k == "poll":
+            _poll_fields(data)
+            data.update(by=uid, at=now_ms())
+        if k == "doc":
+            new_file = _doc_fields(db, ws, data, uid, rank, id_)
+            data.update(ver=1, by=uid, at=now_ms(), upAt=now_ms(), upBy=uid, history=[])
         if k == "msg":
             parent_owner = db.get(Entity, (ws.id, parent)).owner_id
             create_entity(db, ws, k, data, uid, id=id_, parent=parent, owner=parent_owner, change=change)
         else:
             before = data.get("key")
             e = create_entity(db, ws, k, data, uid, id=id_, change=change)
+            if k == "poll":
+                from . import polls
+                polls.notify_new(db, ws, e, uid)
+            if new_file:
+                update_entity(db, ws, new_file, set={"docOf": id_}, user_id=uid, change=change)
             if k == "todo" and e.data.get("key") != before:
                 out["patches"].append({"k": k, "id": id_, "set": {"key": e.data["key"]}})
             if k == "routine":
@@ -640,7 +738,10 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
         return k == "activity"
     if row.deleted:
         raise OpError("gone", "That item was deleted")
+    if k in ("poll", "doc") and row.created_by not in (uid, None) and rank < 2:
+        raise OpError("forbidden", "Only the person who added this, or an admin, can change it.")
     # existing: apply field changes
+    old_d = dict(row.data or {})
     d = dict(row.data or {})
     st = from_client(k, copy.deepcopy(op.get("set") or {}), uid)
     ap = from_client(k, copy.deepcopy(op.get("app") or {}), uid)
@@ -672,6 +773,21 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
             d[f] = v
     if k == "policy":
         _policy_fields(db, ws, d)
+    new_file = None
+    if k == "poll":
+        from . import polls
+        _poll_fields(d, old=old_d, voted=polls.count_votes(db, ws.id, id_) > 0)
+    if k == "doc":
+        new_file = _doc_fields(db, ws, d, uid, rank, id_)
+        if new_file != old_d.get("fileId"):  # a new version: the one it replaces is kept in the history
+            prev = db.get(Entity, (ws.id, old_d.get("fileId") or ""))
+            d["history"] = (old_d.get("history") or [])[-49:] + [{"fileId": old_d.get("fileId"), "ver": old_d.get("ver", 1), "at": old_d.get("upAt") or old_d.get("at"),
+                                                                    "by": old_d.get("upBy") or old_d.get("by"), "name": ((prev.data or {}).get("name") if prev else "") or ""}]
+            d["ver"], d["upAt"], d["upBy"] = int(old_d.get("ver", 1)) + 1, now_ms(), uid
+        else:
+            new_file = None
+        for f in ("by", "at", "ver", "history", "upAt", "upBy"):  # kept as the server has them, whatever was sent
+            d.setdefault(f, old_d.get(f))
     for f, items in ap.items():
         cur = list(d.get(f) or [])
         for it in items if isinstance(items, list) else []:
@@ -693,9 +809,14 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
     row.updated_at = utcnow()
     if k in ("todo", "policy"):
         track(row, ws)
+    if new_file:
+        update_entity(db, ws, new_file, set={"docOf": id_}, user_id=uid, change=change)
     if submitted:
         from . import scoring
         scoring.notify_submitted(db, ws, row, uid)
+    if k == "todo" and d.get("status") == "done" and (old_d or {}).get("status") != "done":
+        from . import scoring
+        scoring.personal_done(db, ws, row, uid)
     return created_activity
 
 
@@ -723,6 +844,11 @@ def default_helper() -> dict:
     return {"id": "aiki", "name": "Aiki", "job": "Your main helper. Reads across your workspace and can suggest new helpers for special jobs.",
             "abilities": ["write_doc", "plan", "todo", "routine", "sheet", "notes", "email", "followup", "research"],
             "scope": "Workspace", "builtin": True, "conc": 1, "instr": ""}
+
+
+def display_name(db: Session, uid: str | None) -> str:
+    u = db.get(User, uid) if uid else None
+    return ((u.name or u.email.split("@")[0]) if u else "Someone")
 
 
 def log_activity(db: Session, ws: Workspace, text: str, helper: str = "aiki", user_id: str | None = None):

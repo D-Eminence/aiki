@@ -271,3 +271,14 @@ class PolicyAck(Base):
     ver: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     name: Mapped[str] = mapped_column(String(80), default="")
     at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class PollVote(Base):
+    """One person's vote in a workspace poll. `choices` lists the option ids they picked (one, or several in a multiple-choice poll).
+    Kept in its own table so nobody can write somebody else's vote through the sync engine."""
+    __tablename__ = "poll_votes"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    poll_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    choices: Mapped[list] = mapped_column(JSONType, default=list)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)

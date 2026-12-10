@@ -334,3 +334,21 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .attlink:hover .t{text-decoration:underline;text-underline-offset:2px}
 .attlink:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px;border-radius:var(--radius-sm,6px)}
 .needs-ok{min-height:44px}
+
+/* polls and documents */
+.popt{display:flex;align-items:center;gap:var(--space-3);width:100%;min-height:48px;padding:10px var(--space-3);border:1px solid var(--border-hairline);border-radius:var(--radius-md);background:var(--surface-card);color:var(--ink);text-align:left;font:500 15px/22px var(--font-sans);cursor:pointer}
+.popt.static{cursor:default}
+.popt:not(.static):hover{border-color:var(--border-strong)}
+.popt.on{border-color:var(--primary);background:var(--status-progress-bg)}
+.popt:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.popt .mark{flex:none;width:22px;height:22px;border:2px solid var(--border-strong);border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--on-primary,#fff)}
+[role=checkbox].popt .mark,.popt[role=checkbox] .mark{border-radius:6px}
+.popt.on .mark{border-color:var(--primary);background:var(--primary)}
+.popt .mark i{width:8px;height:8px;border-radius:50%;background:var(--on-primary,#fff)}
+.popt .grow{flex:1;min-width:0}
+.popt .otext{display:block;overflow-wrap:anywhere}
+.popt .obar{display:block;height:6px;margin-top:6px;border-radius:var(--radius-pill);background:var(--surface-sunken);overflow:hidden}
+.popt .obar span{display:block;height:100%;background:var(--primary);border-radius:var(--radius-pill)}
+.popt .onum{flex:none;font:600 13px/18px var(--font-sans);color:var(--ink-muted);white-space:nowrap}
+.pwho{font-size:14px}.pwho summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}.pwho div{padding:2px 0;overflow-wrap:anywhere}
+.ak-row[data-orow]{flex-wrap:nowrap}.ak-row[data-orow] .ak-input{flex:1;min-width:0}

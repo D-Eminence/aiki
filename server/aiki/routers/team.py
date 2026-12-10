@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import Ctx, err, workspace_ctx
 from ..models import Entity, PolicyAck, ScoreEvent, utcnow
-from ..services import scoring, store
+from ..services import polls, scoring, store
 
 router = APIRouter(prefix="/api/w/{wid}", tags=["team"])
 
@@ -157,3 +157,21 @@ def waive(eid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_d
     store.next_change(db, c.ws.id)
     db.commit()
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ polls
+class VoteIn(BaseModel):
+    choices: list[str] = Field(default_factory=list, max_length=10)  # an empty list withdraws the vote
+
+
+@router.post("/polls/{pid}/vote")
+def vote(pid: str, body: VoteIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """Vote in a poll, change the vote, or withdraw it (until the poll closes). Guests can read polls but not vote."""
+    c.need("member")
+    p = _entity(db, c, pid, "poll")
+    try:
+        picked = polls.vote(db, c.ws, p, c.user.id, body.choices)
+    except store.OpError as ex:
+        raise err(409 if ex.code == "closed" else 422, ex.code, ex.message) from ex
+    db.commit()
+    return {"ok": True, "mine": picked, "results": polls.results_for(db, c.ws, c.user.id, store.role_of(db, c.ws.id, c.user.id) or "member").get(pid)}

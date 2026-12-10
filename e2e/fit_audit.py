@@ -15,7 +15,7 @@ if QUICK:
     DEVICES = [d for d in DEVICES if d[0] in ('phone-320', 'iphone-14-pro-max', 'ipad-portrait', 'laptop-1366')]
 PUBLIC = ['/', '/about', '/privacy', '/terms']
 APP = ['today', 'chat', 'todos', 'files', 'inbox', 'routines', 'helpers', 'abilities', 'apps', 'spaces', 'settings/profile', 'settings/appearance',
-       'scores', 'policies', 'settings/workspace', 'settings/members', 'settings/billing', 'settings/notifications', 'settings/security', 'settings/data', 'settings/developer', 'settings/about']
+       'scores', 'policies', 'polls', 'docs', 'settings/workspace', 'settings/members', 'settings/billing', 'settings/notifications', 'settings/security', 'settings/data', 'settings/developer', 'settings/about']
 
 PROBE = r"""(()=>{
  const vw=innerWidth, out=[], small=[], zoom=[], clipped=[];
@@ -86,6 +86,18 @@ with sync_playwright() as p:
         check(f'{name} policy card', pg, touch, w)
         pg.evaluate("A.newPolicy()"); check(f'{name} add policy dialog', pg, touch, w); pg.keyboard.press('Escape')
         pg.evaluate("W().policies=[];W().policyAcks={};rerender()")
+        # polls: an open poll with results and a long option, a multiple-choice one, the dialogs; documents: a long title and file name, versions
+        pg.evaluate("location.hash='#/polls'"); pg.wait_for_timeout(300)
+        pg.evaluate("W().polls=[{id:'q_fit1',title:'Which of these long-winded options should the whole team vote for at the next quarterly planning meeting?',desc:'Pick the one you can live with.',options:[{id:'a',text:'The first option has a really quite long description that has to wrap'},{id:'b',text:'Short'},{id:'c',text:'Supercalifragilisticexpialidocious_without_any_spaces_at_all_for_wrapping'}],multi:false,anon:false,closed:false,closes:'2031-01-31',by:'x',at:Date.now()},{id:'q_fit2',title:'Days',desc:'',options:[{id:'a',text:'Mon'},{id:'b',text:'Tue'}],multi:true,anon:true,closed:false,closes:null,by:'me',at:Date.now()}];W().pollVotes={q_fit1:{total:7,mine:['a'],open:true,counts:{a:4,b:2,c:1},who:{a:['me'],b:[],c:[]}},q_fit2:{total:0,mine:[],open:true,counts:{a:0,b:0}}};rerender()")
+        check(f'{name} polls list', pg, touch, w)
+        pg.evaluate("A.newPoll()"); check(f'{name} new poll dialog', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("W().polls=[];W().pollVotes={};rerender()")
+        pg.evaluate("location.hash='#/docs'"); pg.wait_for_timeout(300)
+        pg.evaluate("W().files.push({id:'f_fitd',name:'Payments-app-product-requirements-document-final-final-v7.docx',kind:'doc',size:2048000,by:'me',at:Date.now(),doc:true,text:''});W().docs=[{id:'g_fit',title:'Product requirements document for the new payments application',desc:'Scope, goals and what we are not building in the first release of the app.',group:'Payments application and checkout',fileId:'f_fitd',by:'x',ver:3,at:Date.now(),upAt:Date.now(),upBy:'x',history:[{fileId:'f_fitd',ver:1,at:Date.now(),by:'x',name:'old.docx'},{fileId:'f_fitd',ver:2,at:Date.now(),by:'x',name:'old2.docx'}]}];rerender()")
+        check(f'{name} documents list', pg, touch, w)
+        pg.evaluate("A.addLibDoc()"); check(f'{name} add document dialog', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("A.docHistory({dataset:{id:'g_fit'}})"); check(f'{name} document versions', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("W().docs=[];W().files=W().files.filter(f=>!f.doc);rerender()")
         pg.evaluate("location.hash='#/todos'"); pg.wait_for_timeout(300)
         pg.evaluate("(()=>{const t=W().todos[0];t.assignedBy={type:'person',id:'x'};t.assignee={type:'person',id:'me'};t.status='progress';W().files.push({id:'f_fit1',name:'quarterly-sales-report-final-version-2.xlsx',kind:'sheet',size:20480,by:'me',at:Date.now(),todo:t.id,text:''});showTodo(t.id)})()")
         pg.wait_for_timeout(500); check(f'{name} to-do panel with files', pg, touch, w)

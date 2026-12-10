@@ -18,7 +18,7 @@ function wsFromSnapshot(s){
   for(const c of Object.values(COLL))w[c]=s[c]||[];
   w.chats.forEach(c=>{c.msgs=c.msgs||[]});
   w.files.forEach(f=>{f.text=''});
-  Object.assign(w,{members:s.members||[],apps:s.apps||{},usage:s.usage||{},ai:s.ai||{enabled:false},role:s.role,plan:s.plan,planStatus:s.planStatus,planRenews:s.planRenews,tz:s.tz,rules:s.rules,scores:s.scores,ledger:s.ledger,policyAcks:s.policyAcks});
+  Object.assign(w,{members:s.members||[],apps:s.apps||{},usage:s.usage||{},ai:s.ai||{enabled:false},role:s.role,plan:s.plan,planStatus:s.planStatus,planRenews:s.planRenews,tz:s.tz,rules:s.rules,scores:s.scores,ledger:s.ledger,policyAcks:s.policyAcks,pollVotes:s.pollVotes});
   return ensureWs(w)}
 function applyAppsConfig(){
   // Say exactly what the server really does with each Google app; the offline catalog promises more.
@@ -167,13 +167,13 @@ async function chunkedUpload(blob,meta){
 async function serverIngest(file,o={}){
   const maxMb=(SRV.cfg&&SRV.cfg.maxUploadMb)||25;
   if(file.size>maxMb*1048576){toast(`${file.name} is bigger than ${maxMb} MB, so I skipped it.`,'err');return null}
-  const fd=new FormData(),id=uid('f');fd.append('file',file,file.name);fd.append('id',id);if(o.folder&&!o.todo&&!o.policy)fd.append('folder',o.folder);fd.append('vis',o.todo||o.policy?'shared':'private');if(o.todo)fd.append('todo',o.todo);if(o.policy)fd.append('policy','1');
+  const lk=o.todo||o.policy||o.doc,fd=new FormData(),id=uid('f');fd.append('file',file,file.name);fd.append('id',id);if(o.folder&&!lk)fd.append('folder',o.folder);fd.append('vis',lk?'shared':'private');if(o.todo)fd.append('todo',o.todo);if(o.policy)fd.append('policy','1');if(o.doc)fd.append('doc','1');
   try{
     const cb=chunkBytes();
-    const j=cb&&file.size>cb?await chunkedUpload(file,{name:file.name,id,folder:o.todo||o.policy?null:(o.folder||null),vis:o.todo||o.policy?'shared':'private',todo:o.todo||null,policy:!!o.policy}):await api('POST',WU('/files'),fd);
+    const j=cb&&file.size>cb?await chunkedUpload(file,{name:file.name,id,folder:lk?null:(o.folder||null),vis:lk?'shared':'private',todo:o.todo||null,policy:!!o.policy,doc:!!o.doc}):await api('POST',WU('/files'),fd);
     let rec=W().files.find(x=>x.id===j.file.id);
     if(!rec){rec=Object.assign({id:j.file.id},j.file.data,{text:''});W().files.unshift(rec);Sync.sh.file.set(rec.id,{f:fieldsOf('file',rec)})}
-    if(!o.todo&&!o.policy)mut(()=>{logActivity(`You added ${rec.name}`,'me')},{silent:true});
+    if(!lk)mut(()=>{logActivity(`You added ${rec.name}`,'me')},{silent:true});
     return rec
   }catch(e){errToast(e,true);return null}}
 const _saving={};

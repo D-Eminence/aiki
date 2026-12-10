@@ -291,8 +291,12 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
                 extra, submitted = store.check_todo_change(row.data or {}, st, uid, store.ROLE_RANK[store.role_of(db, ws.id, uid) or "member"])
             except store.OpError as ex:
                 return _jr({"error": ex.message})
+            was_done = (row.data or {}).get("status") == "done"
             store.update_entity(db, ws, row.id, set={**st, **{k: v for k, v in extra.items() if v is not None}}, append=ap,
                                 unset=[k for k, v in extra.items() if v is None], user_id=uid)
+            if st.get("status") == "done" and not was_done:
+                from . import scoring
+                scoring.personal_done(db, ws, row, uid)
             if submitted:
                 from . import scoring
                 scoring.notify_submitted(db, ws, row, uid)

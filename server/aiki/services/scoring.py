@@ -8,6 +8,9 @@ What counts:
   - a to-do someone gave you, handed in on time and rated at least the workspace's "done well" stars: you earn that many
     points and the streak goes up by one;
   - a policy you agree to by its deadline: 1 point, streak up by one;
+  - your own to-do (not given to anybody else, and with a due date): finished by its due day is 1 point and a streak step (at
+    most PERSONAL_PER_DAY a day, so the streak cannot be padded with trivial to-dos); a due day that passes without it being
+    done ends the streak, with no penalty amount, because there is nobody on the other side;
   - a missed deadline, a rating below "done well", or a policy not agreed to in time: the streak goes back to 0, and if the
     admin switched that rule on, its penalty (points and an optional naira amount) is taken off and recorded.
 The server never moves money. The naira amount is a record of what the workspace's rules say is owed.
@@ -16,7 +19,9 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import select
+from datetime import datetime, timezone
+
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Entity, MemberStat, Membership, PolicyAck, ScoreEvent, User, Workspace, utcnow
@@ -32,7 +37,9 @@ DEFAULT_RULES = {
     "goodStars": 3,
 }
 LABEL = {"late": "Missed the deadline", "low": "Not done well", "rework": "Sent back for rework", "policy": "Policy not agreed in time",
-         "on_time": "Done well and on time", "policy_ok": "Agreed to a policy on time"}
+         "on_time": "Done well and on time", "policy_ok": "Agreed to a policy on time",
+         "self_ok": "Finished your own to-do on time", "self_late": "Missed the deadline on your own to-do"}
+PERSONAL_PER_DAY = 5
 MAX_POINTS = 1000
 MAX_NAIRA = 100_000_000
 
@@ -137,7 +144,7 @@ def earn(db: Session, ws: Workspace, uid: str, points: int, reason: str, ref_typ
 def miss(db: Session, ws: Workspace, uid: str, reason: str, ref_type: str, ref_id: str, title: str, other: str | None, note: str = "") -> ScoreEvent | None:
     """Ends the streak and, if the admin switched this rule on, takes off its penalty. Recorded for the person and for
     whoever is on the other side, and both are told. A rework request only counts when its rule is on."""
-    rule = get_rules(ws)[reason]
+    rule = get_rules(ws).get(reason) or {"on": False, "points": 0, "naira": 0}  # your own deadline has no penalty amount
     if reason == "rework" and not rule["on"]:
         return None
     if reason != "rework" and _seen(db, ws.id, uid, reason, ref_id):
@@ -222,6 +229,27 @@ def finish_review(db: Session, ws: Workspace, row: Entity, reviewer: str, stars:
     return {"review": {"stars": stars, "comment": comment, "by": reviewer, "at": now, "late": late}, "doneAt": now, "status": "done", "updated": now}
 
 
+# ---------------------------------------------------------------- your own to-dos
+def personal_done(db: Session, ws: Workspace, row: Entity, uid: str):
+    """You finished a to-do you keep for yourself. With a due date, doing it by the end of that day counts. Only the person
+    it belongs to is scored, not somebody else who ticks it off for them."""
+    d = row.data or {}
+    if not store.personal(d) or store.person_id(d.get("assignee")) != uid:
+        return
+    dl = store.deadline_ms(ws, d.get("due"))
+    if not dl:
+        return
+    title = todo_title(d)
+    if store.now_ms() > dl:  # finished after its day: nothing is earned. The streak only ends if it was still open when the day ended.
+        return
+    start = store.day_start_ms(ws)
+    today = db.scalar(select(func.count()).select_from(ScoreEvent).where(
+        ScoreEvent.workspace_id == ws.id, ScoreEvent.user_id == uid, ScoreEvent.reason == "self_ok",
+        ScoreEvent.created_at >= datetime.fromtimestamp(start / 1000, timezone.utc))) or 0
+    if today < PERSONAL_PER_DAY:
+        earn(db, ws, uid, 1, "self_ok", "todo", row.id, title, None)
+
+
 # ---------------------------------------------------------------- deadlines (run by the scheduler every minute)
 def _applicable(db: Session, ws: Workspace, p: Entity, penalty: bool = False) -> list[str]:
     """Who must agree to a policy: everyone except guests and the person who published it. For penalties, only people who
@@ -240,8 +268,13 @@ def _applicable(db: Session, ws: Workspace, p: Entity, penalty: bool = False) ->
 def _todo_deadline(db: Session, ws: Workspace, e: Entity):
     d = e.data or {}
     who = store.person_id(d.get("assignee"))
-    if store.needs_review(d) and d.get("status") in ("todo", "progress", "blocked") and not d.get("penLate") and _member(db, ws.id, who):
+    open_ = d.get("status") in ("todo", "progress", "blocked") and not d.get("penLate") and _member(db, ws.id, who)
+    if store.needs_review(d) and open_:
         miss(db, ws, who, "late", "todo", e.id, todo_title(d), store.person_id(d.get("assignedBy")))
+        store.update_entity(db, ws, e.id, set={"penLate": True})
+    elif store.personal(d) and open_:
+        if not _seen(db, ws.id, who, "self_ok", e.id):  # done on time once and reopened: that earlier success stands
+            miss(db, ws, who, "self_late", "todo", e.id, todo_title(d), None)
         store.update_entity(db, ws, e.id, set={"penLate": True})
     else:
         store.track(e, ws)

@@ -23,10 +23,10 @@ const reviewQueue=()=>SRV.on?W().todos.filter(t=>t.status==='review'&&canReview(
 const policiesToAgree=()=>(SRV.on&&W()&&W().role!=='guest')?(W().policies||[]).filter(p=>p.by!=='me'&&!((W().policyAcks||{})[p.id]||{}).mine):[];
 /* "2 to-dos waiting for your review" and "1 policy to agree to", shown above the page like the "needs your OK" strip */
 function teamStrip(sheet){
-  if(!SRV.on||!W())return '';const rq=reviewQueue().length,pp=policiesToAgree().length,d=sheet?' data-dclose':'';
-  return (rq?`<a class="needs-ok" href="#/todos?f=review"${d}>${ic('star','ak-ic--sm')}${plural(rq,'to-do')} waiting for your review</a>`:'')+(pp?`<a class="needs-ok" href="#/policies"${d}>${ic('shield','ak-ic--sm')}${plural(pp,'policy','policies')} to agree to</a>`:'')}
+  if(!SRV.on||!W())return '';const rq=reviewQueue().length,pp=policiesToAgree().length,pv=pollsToVote().length,d=sheet?' data-dclose':'';
+  return (rq?`<a class="needs-ok" href="#/todos?f=review"${d}>${ic('star','ak-ic--sm')}${plural(rq,'to-do')} waiting for your review</a>`:'')+(pp?`<a class="needs-ok" href="#/policies"${d}>${ic('shield','ak-ic--sm')}${plural(pp,'policy','policies')} to agree to</a>`:'')+(pv?`<a class="needs-ok" href="#/polls"${d}>${ic('poll','ak-ic--sm')}${plural(pv,'poll')} to vote on</a>`:'')}
 const starsHtml=n=>`<span class="stars" role="img" aria-label="${n} out of 5 stars">${'★'.repeat(n)}<i>${'★'.repeat(5-n)}</i></span>`;
-const REASON_TEXT={late:'Missed the deadline',low:'Not done well',rework:'Sent back for rework',policy:'Policy not agreed in time',on_time:'Done well and on time',policy_ok:'Agreed to a policy on time'};
+const REASON_TEXT={late:'Missed the deadline',low:'Not done well',rework:'Sent back for rework',policy:'Policy not agreed in time',on_time:'Done well and on time',policy_ok:'Agreed to a policy on time',self_ok:'Finished your own to-do on time',self_late:'Missed the deadline on your own to-do'};
 
 /* ---------- what the person doing the work, and the person who gave it, may do ---------- */
 /* returns false when the change is fine, a message when it is not, and true when it was handled by opening the review */
@@ -71,8 +71,20 @@ function openReview(id){
     }catch(e){errToast(e);return false}}}
 
 /* ---------- the to-do panel: who gave it, the review, and files ---------- */
+const isPersonalTodo=t=>SRV.on&&personIdOf(t.assignee)==='me'&&!needsReview(t);
+/* a to-do you keep for yourself also counts toward your streak when it has a due date */
+function personalNote(t){
+  if(!isPersonalTodo(t)||!t.due)return '';
+  if(t.penLate)return `<div class="ak-banner ak-banner--warn">${ic('alert','ak-ic--sm')}<span>The due day ended with this still open, so your streak went back to 0.</span></div>`;
+  if(t.status==='done'||t.status==='cancelled')return '';
+  return `<p class="ak-help" style="margin:0">Finish it by ${esc(dayLabel(t.due))} to add to your streak.</p>`}
+/* after you finish one of your own to-dos, tell the person if their streak grew */
+function streakWatch(t,status){
+  if(!isPersonalTodo(t)||!t.due||status!=='done')return;
+  const before=((W().scores||[]).find(s=>s.id==='me')||{}).streak||0;
+  setTimeout(async()=>{try{await Sync.flush();await Sync.pull();const now_=((W().scores||[]).find(s=>s.id==='me')||{}).streak||0;if(now_>before)toast(`Streak: ${now_} in a row`);rerender()}catch(_){}},300)}
 function reviewPanel(t){
-  if(!needsReview(t))return '';
+  if(!needsReview(t))return personalNote(t);
   const b=assignerOf(t),bn=b?(b.id==='me'?'you':b.name):'the person who assigned it',a=assigneeOf(t.assignee),mineWork=personIdOf(t.assignee)==='me';
   let h=`<p class="ak-help" style="margin:0">Given by ${esc(b?(b.id==='me'?'you':b.name):'someone who has left')}. ${t.penLate?'The deadline passed, and that is recorded in Scores.':''}</p>`;
   if(t.review){
@@ -110,7 +122,8 @@ function ruleLines(){
    `Missing the deadline: streak back to 0, ${amt(R.late)}.`,
    `A review under ${g} star${g>1?'s':''}: streak back to 0, ${amt(R.low)}.`,
    `Not agreeing to a policy by its deadline: streak back to 0, ${amt(R.policy)}. Agreeing on time earns 1 point and adds to the streak.`,
-   R.rework.on?`Work sent back for rework: streak back to 0, ${amt(R.rework)}.`:null].filter(Boolean)}
+   R.rework.on?`Work sent back for rework: streak back to 0, ${amt(R.rework)}.`:null,
+   `Your own to-dos with a due date count too: finish by the due day for 1 point and a streak step (up to 5 a day). If the due day ends with it still open, the streak goes back to 0. There is no penalty amount, because nobody else is involved.`].filter(Boolean)}
 function ledgerRow(e,admin){
   const bad=e.kind!=='earn',who=e.who==='me'?'You':whoName(e.who),oth=e.other&&e.other!==e.who?whoName(e.other):'',byTxt=oth?` · ${e.ref.type==='policy'?'published by':'assigned by'} ${esc(oth)}`:'';
   const amt=e.kind==='earn'?`<strong class="run-ok">+${plural(e.points,'point')}</strong>`:(e.points||e.naira)?`<strong class="run-bad">${e.points?'−'+plural(e.points,'point'):''}${e.points&&e.naira?' · ':''}${e.naira?moneyN(e.naira):''}</strong>`:`<span class="ak-muted">Streak ended</span>`;
@@ -135,7 +148,7 @@ V.scores={title:()=>'Scores',render(el){
   el.innerHTML=`<div class="page">${pageHead('Scores','Streaks, reviews and penalties on assigned work and policies')}
    <div class="ak-stats three" style="margin-bottom:var(--space-4)">${tile(mine.streak,'Your streak','on time and done well, in a row')}${tile(mine.points,'Your points','Best streak: '+mine.best)}${tile(moneyN(mine.naira),'Penalties recorded',mine.naira?'Recorded against you':'None')}</div>
    ${admin?`<div class="ak-card flush" style="margin-bottom:var(--space-4)"><div class="ak-row" style="padding:var(--space-3) var(--space-4)"><h2 class="ak-h3" style="margin:0">Team</h2></div>${team.length?team.map(s=>{const m=s.id==='me'?{type:'person',...personOf('me')}:{type:'person',...(memberOf(s.id)||{name:'Someone'})};return `<div class="lrow">${avatarHtml(m,'ak-avatar--sm')}<div class="grow"><div class="t clip">${esc(m.name)}${s.id==='me'?' (you)':''}</div><div class="s clip">${plural(s.points,'point')} · best streak ${s.best}${s.naira?' · '+moneyN(s.naira)+' recorded':''}</div></div><span class="ak-chip ak-chip--${s.streak?'done':'todo'}" title="Streak">${s.streak} in a row</span></div>`}).join(''):'<div class="lrow ak-muted">No team members yet.</div>'}</div>`:''}
-   <div class="ak-card ak-stack" style="margin-bottom:var(--space-4)"><h2 class="ak-h3" style="margin:0">How scores work</h2><ul style="margin:0;padding-left:1.2em;font-size:14px" class="ak-stack">${ruleLines().map(l=>`<li>${esc(l)}</li>`).join('')}</ul><span class="ak-help">Only to-dos that someone gave to somebody else count. Your own to-dos do not.</span></div>
+   <div class="ak-card ak-stack" style="margin-bottom:var(--space-4)"><h2 class="ak-h3" style="margin:0">How scores work</h2><ul style="margin:0;padding-left:1.2em;font-size:14px" class="ak-stack">${ruleLines().map(l=>`<li>${esc(l)}</li>`).join('')}</ul><span class="ak-help">To-dos you give to helpers, or leave unassigned, do not count.</span></div>
    <div class="ak-card flush" style="margin-bottom:var(--space-4)"><div class="ak-row" style="padding:var(--space-3) var(--space-4)"><h2 class="ak-h3" style="margin:0">${admin?'Record':'Your record'}</h2></div>${led.length?led.map(e=>ledgerRow(e,admin)).join(''):`<div class="lrow ak-muted">${admin?'Nothing recorded yet.':'Nothing recorded yet. Finish work someone gave you, on time and well, to start a streak.'}</div>`}</div>
    ${admin?rulesCard():''}</div>`}};
 
