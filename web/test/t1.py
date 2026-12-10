@@ -1,7 +1,9 @@
 import sys, json
+import os
+TD=os.path.dirname(os.path.abspath(__file__))
 from playwright.sync_api import sync_playwright
-URL='file:///home/claude/aiki/web/dist/aiki.html'
-SH='/home/claude/aiki/web/test/shots/'
+URL='file://'+os.path.dirname(TD)+'/dist/aiki.html'
+SH=TD+'/shots/'
 errs=[]
 def state(pg): return pg.evaluate('JSON.parse(localStorage.getItem("aiki.v1"))')
 def wsd(pg): s=state(pg); return s['ws'][s['cur']]

@@ -106,9 +106,14 @@ def test_new_person_gets_an_account_and_a_workspace(app, gs):
     assert me["name"] == "Kemi Ade" and me["email"] == "kemi@gmail.com" and me["emailVerified"] is True
     assert me["hasPassword"] is False and me["google"] is True and me["tz"] == "Europe/London"
     assert [w["name"] for w in me["workspaces"]] == ["Kemi's workspace"]
-    # the state cookie is gone, so the same callback cannot be played again
+    # the state cookie is gone, so the same callback cannot be played again: it signs nobody in. This browser is already signed in,
+    # so it is simply sent on to the workspace instead of being shown an "expired" error
+    with session_scope() as db:
+        sessions = db.scalar(select(func.count()).select_from(AuthSession))
     again = finish(c, state_of(start(make_client(app))))
-    assert again.headers["location"] == "/#/login?g=state"
+    assert again.headers["location"] == "/#/today"
+    with session_scope() as db:
+        assert db.scalar(select(func.count()).select_from(AuthSession)) == sessions
 
 
 def test_signing_in_again_finds_the_same_person_and_no_password_guesses_work(app, gs):
@@ -159,6 +164,33 @@ def test_state_must_match_this_browser(app, gs):
     assert finish(other, st).headers["location"] == "/#/login?g=state"
     assert finish(c, st[:-3] + "xyz").headers["location"] == "/#/login?g=state"
     assert finish(make_client(app), "").headers["location"] == "/#/login?g=state"
+
+
+def test_the_back_button_after_signing_in_is_harmless(app, gs):
+    """Back from the app returns to Google, which sends the already-used link here again. Someone who is signed in just goes on to the
+    workspace (no "expired" error); someone who is not still gets the reason."""
+    c = make_client(app)
+    st = state_of(start(c))
+    first = finish(c, st)
+    assert first.status_code == 303 and first.headers["location"].startswith("/#/today")
+    again = finish(c, st)  # the same link, a second time, in the browser that is now signed in
+    assert again.status_code == 303 and again.headers["location"] == "/#/today"
+    assert c.get("/api/auth/me").status_code == 200
+    stranger = make_client(app)
+    assert finish(stranger, st).headers["location"] == "/#/login?g=state"
+
+
+def test_home_page_link_always_shows_the_welcome_page(app, monkeypatch):
+    """"Back to home page" must work even for a browser that has signed in before, where "/" opens the app."""
+    c = make_client(app)
+    c.cookies.set("aiki_in", "1")
+    assert c.get("/", follow_redirects=False).headers.get("x-aiki-page") == "app"
+    r = c.get("/home", follow_redirects=False)
+    assert r.status_code == 200 and r.headers.get("x-aiki-page") == "landing"
+    assert c.get("/api/config").json()["landing"] is True
+    monkeypatch.setattr(get_settings(), "landing_page", False)
+    assert c.get("/api/config").json()["landing"] is False
+    assert c.get("/home", follow_redirects=False).status_code == 307
 
 
 def test_denied_and_failed(app, gs):

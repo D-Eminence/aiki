@@ -1,4 +1,4 @@
-import sys; sys.path.insert(0,'/home/claude/aiki/web/test')
+import sys; sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 from lib import *
 t=T(); t.open(); t.onboard(); pg=t.pg
 # ---- HELPERS

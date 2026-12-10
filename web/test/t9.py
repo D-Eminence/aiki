@@ -1,4 +1,4 @@
-import sys,json; sys.path.insert(0,'/home/claude/aiki/web/test')
+import sys,json; sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 from lib import *
 t=T(); pg=t.pg; t.open(); t.onboard()
 # skip link

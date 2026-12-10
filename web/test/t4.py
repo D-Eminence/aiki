@@ -1,8 +1,10 @@
-import sys; sys.path.insert(0,'/home/claude/aiki/web/test')
+import sys; sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
+import os
+TD=os.path.dirname(os.path.abspath(__file__))
 from lib import *
 t=T(); t.open(); t.onboard(); pg=t.pg
 pg.set_input_files('input#fileinp',[]) if pg.query_selector('input#fileinp') else None
-pg.evaluate('location.hash="#/files"'); pg.wait_for_timeout(300); pg.set_input_files('#fileinp',['/home/claude/aiki/web/test/notes.txt']); pg.wait_for_timeout(500)
+pg.evaluate('location.hash="#/files"'); pg.wait_for_timeout(300); pg.set_input_files('#fileinp',[TD+'/notes.txt']); pg.wait_for_timeout(500)
 pg.evaluate('location.hash="#/chat"'); pg.wait_for_timeout(250); t.chat('Summarise notes.txt'); lh=t.last_helper(); t.ok('words' in lh and 'market stall' in lh,'helper reads uploaded txt: '+lh.replace('\n',' ')[:200])
 # attach via + menu from Files list
 pg.click('[data-act=newChat]'); pg.wait_for_timeout(200); pg.click('[data-act=addMenu]'); pg.wait_for_timeout(150); t.ok('notes.txt' in pg.inner_text('.pop'),'add menu lists files'); pg.click('.pop >> text=notes.txt'); pg.wait_for_timeout(100)

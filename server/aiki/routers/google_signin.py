@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from .. import ratelimit
 from ..config import get_settings
 from ..db import get_db
+from ..deps import current_user
 from ..models import AuthSession, EmailToken, Invitation, User, utcnow
 from ..security import hash_password, hash_token, random_token, safe_eq, sign, unsign
 from ..services import google, store
@@ -77,7 +78,15 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "",
     st = unsign(state, "gsignin", 600) if state else None
     cookie = request.cookies.get(STATE_COOKIE) or ""
     if not st or not cookie or not safe_eq(str(st.get("n", "")), cookie):
-        return _back("state")
+        # A link that was already used or has expired. The usual cause is the Back button after signing in: it returns to Google's page,
+        # which sends the browser here again. If this browser is already signed in there is nothing to say, so carry on to the workspace.
+        try:
+            current_user(request, db)
+            r = RedirectResponse("/#/today", status_code=303)
+            r.delete_cookie(STATE_COOKIE, path=COOKIE_PATH)
+            return r
+        except HTTPException:
+            return _back("state")
     if error or not code:
         return _back("denied")
     try:

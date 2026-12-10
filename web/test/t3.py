@@ -1,4 +1,6 @@
-import sys; sys.path.insert(0,'/home/claude/aiki/web/test')
+import sys; sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
+import os
+TD=os.path.dirname(os.path.abspath(__file__))
 from lib import *
 t=T(); t.open(); t.onboard(); pg=t.pg
 # ---- TODOS
@@ -35,7 +37,7 @@ pg.click('[data-act=toggleDone] >> nth=0'); pg.wait_for_timeout(200)
 pg.evaluate('location.hash="#/todos?f=late"'); pg.wait_for_timeout(250); t.ok('late' in pg.inner_text('.toolbar').lower(),'late filter chip')
 # ---- FILES
 pg.evaluate('location.hash="#/files"'); pg.wait_for_timeout(300)
-pg.set_input_files('#fileinp',['/home/claude/aiki/web/test/stock.csv','/home/claude/aiki/web/test/pic.png','/home/claude/aiki/web/test/notes.txt']); pg.wait_for_timeout(600)
+pg.set_input_files('#fileinp',[TD+'/stock.csv',TD+'/pic.png',TD+'/notes.txt']); pg.wait_for_timeout(600)
 names=[f['name'] for f in t.ws()['files']]; t.ok(all(n in names for n in ['stock.csv','pic.png','notes.txt']),'3 files uploaded '+str(names))
 pg.wait_for_timeout(300); t.ok(pg.query_selector('.ak-filetile [data-thumb] img') is not None,'image thumbnail rendered'); t.shot('files_after')
 pg.click('.tile-main[aria-label="Open stock.csv"]'); pg.wait_for_timeout(300); t.ok('Rice' in pg.inner_text('.csv-wrap'),'csv table preview'); t.shot('csv_open')

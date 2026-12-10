@@ -1,4 +1,4 @@
-import sys; sys.path.insert(0,'/home/claude/aiki/web/test')
+import sys; sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 from lib import *
 t=T(390,844,mobile=True); t.open(); pg=t.pg
 pg.fill('#ob_n','Amina Bello'); pg.tap('text=Continue'); pg.tap('button[data-v=school]'); pg.tap('text=Continue'); t.shot('m_onb3'); pg.tap('text=Open my workspace'); pg.wait_for_timeout(500)

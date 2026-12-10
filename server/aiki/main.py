@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
@@ -171,6 +171,13 @@ def create_app() -> FastAPI:
             html = s.web_path.read_text(encoding="utf-8") if s.web_path.exists() else _build_from_src()
             _page.update(m=m, html=html, csp=_csp(html))
         return HTMLResponse(_page["html"], headers={"Content-Security-Policy": _page["csp"], "Cache-Control": "no-cache", "X-Aiki-Page": "app"})
+
+    @app.get("/home", response_class=HTMLResponse)
+    def home():
+        """The welcome page, for anyone: "Back to home page" links point here. ("/" opens the app for people who have signed in before.)"""
+        if not s.landing_page:
+            return RedirectResponse("/", status_code=307)
+        return landing_response()
 
     @app.get("/api/{rest:path}")
     def api_404(rest: str):
