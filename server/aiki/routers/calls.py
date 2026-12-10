@@ -279,21 +279,65 @@ class StateIn(BaseModel):
     mic: bool = True
     cam: bool = False
     hand: bool = False
+    share: bool | None = None   # screen sharing: left out = leave it as it is
 
 
 @router.post("/{cid}/state")
 def state(cid: str, body: StateIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
     c.need("member")
-    call = _call(db, c, cid)
+    call = _call(db, c, cid, lock=body.share is True)   # starting a share is checked under a lock, so two people cannot both start at once
     me = _mine(db, call, c.user.id)
     if me and me.joined_at and me.left_at is None:
-        was = bool((me.state or {}).get("hand"))
+        old = me.state or {}
+        was = bool(old.get("hand"))
         st = {"mic": body.mic, "cam": body.cam, "hand": body.hand}
         if body.hand:   # the order hands went up in: keep the time of the first raise
-            st["handAt"] = (me.state or {}).get("handAt") if was else calls.ms(utcnow())
+            st["handAt"] = old.get("handAt") if was else calls.ms(utcnow())
+        if old.get("share"):
+            st["share"], st["shareAt"] = True, old.get("shareAt")
         me.state = st
+        now = utcnow()
+        if body.share is True and not st.get("share"):
+            if call.status != "live":
+                raise err(409, "not_live", "This call is not running.")
+            busy = next((p for p in calls.present_of(db, call, now) if p.user_id != c.user.id and (p.state or {}).get("share")), None)
+            if busy:
+                db.rollback()
+                raise err(409, "share_busy", f"{busy.name} is already sharing their screen. They need to stop first.")
+            me.state = {**st, "share": True, "shareAt": calls.ms(now)}
+            calls.note(db, call, None, "Aiki", f"{me.name} started sharing their screen.")
+        elif body.share is False:
+            calls.share_end(db, call, me, now)
         db.commit()
     return {"ok": True}
+
+
+class StopShareIn(BaseModel):
+    uid: str = Field(max_length=32)
+
+
+@router.post("/{cid}/stop-share")
+def stop_share(cid: str, body: StopShareIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """The host or an admin can stop someone else's screen share."""
+    c.need("member")
+    call = _call(db, c, cid, lock=True)
+    if not _is_host(c, call):
+        raise err(403, "host_only", "Only the host or an admin can stop someone else's screen share.")
+    p = _mine(db, call, body.uid)
+    if p and p.joined_at and p.left_at is None and (p.state or {}).get("share"):
+        calls.share_end(db, call, p, utcnow(), f"by {calls.name_of(c.user)}")
+        db.commit()
+    return {"ok": True}
+
+
+@router.get("/{cid}/calendar.ics")
+def calendar_file(cid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """A calendar file for a meeting (Google Calendar, Apple, Outlook can all import it). No Google permission is involved."""
+    c.need("member")
+    call = _call(db, c, cid)
+    from fastapi.responses import Response
+    return Response(calls.ics(call, get_settings().base_url), media_type="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="meeting.ics"', "Cache-Control": "no-store"})
 
 
 class LowerIn(BaseModel):

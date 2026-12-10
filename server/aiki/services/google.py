@@ -29,7 +29,7 @@ DRIVE_ALL = "https://www.googleapis.com/auth/drive.readonly"
 DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
 APP_SCOPES = {
     "gmail": ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.readonly"],
-    "gcal": ["https://www.googleapis.com/auth/calendar.readonly"],
+    "gcal": ["https://www.googleapis.com/auth/calendar.events.readonly"],  # only the events, not the list of calendars or their settings; a connection made earlier with calendar.readonly keeps working
     "gdrive": [DRIVE_ALL],  # what "all" mode asks for; "picked" mode asks for DRIVE_FILE instead (see app_scopes)
 }
 GOOGLE_APPS = set(APP_SCOPES)

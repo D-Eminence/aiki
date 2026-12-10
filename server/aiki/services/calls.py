@@ -84,10 +84,24 @@ def present_of(db: Session, call: Call, now: datetime | None = None) -> list[Cal
     return [p for p in people_of(db, call) if _alive(p, now)]
 
 
-def _close_visit(p: CallPerson, at: datetime) -> None:
+def _close_visit(p: CallPerson, at: datetime, db: Session | None = None, call: Call | None = None) -> None:
     if p.joined_at and p.left_at is None:
+        if db is not None and call is not None:
+            share_end(db, call, p, at, "when they left")
         p.seconds += max(0, int((at - p.joined_at).total_seconds()))
         p.left_at = at
+
+
+def share_end(db: Session, call: Call, p: CallPerson, at: datetime, how: str = "") -> None:
+    """Records that a screen share ended (who, how long, and why when it was not their own choice) and clears it from the person's state."""
+    st = p.state or {}
+    if not st.get("share"):
+        return
+    began = st.get("shareAt")
+    secs = max(0, int((ms(at) - began) / 1000)) if began else 0
+    took = f" after {secs // 60} min {secs % 60} s" if secs >= 60 else f" after {secs} s"
+    p.state = {**st, "share": False, "shareAt": None}
+    note(db, call, None, "Aiki", f"{p.name} stopped sharing their screen{took}{(' ' + how) if how else ''}.")
 
 
 def reconcile(db: Session, ws: Workspace, call: Call) -> None:
@@ -99,7 +113,7 @@ def reconcile(db: Session, ws: Workspace, call: Call) -> None:
     changed = False
     for p in people_of(db, call):
         if p.joined_at and p.left_at is None and not _alive(p, now):
-            _close_visit(p, p.last_seen_at or now)
+            _close_visit(p, p.last_seen_at or now, db, call)
             changed = True
     rid = call.recording_id
     if rid:
@@ -117,7 +131,7 @@ def reconcile(db: Session, ws: Workspace, call: Call) -> None:
 def finish_call(db: Session, ws: Workspace, call: Call, by: str, now: datetime | None = None) -> None:
     now = now or utcnow()
     for p in people_of(db, call):
-        _close_visit(p, p.last_seen_at if (p.last_seen_at and p.last_seen_at < now and not _alive(p, now)) else now)
+        _close_visit(p, p.last_seen_at if (p.last_seen_at and p.last_seen_at < now and not _alive(p, now)) else now, db, call)
     if call.recording_id:
         rec = db.get(CallRecording, call.recording_id)
         if rec:
@@ -178,7 +192,7 @@ def join(db: Session, ws: Workspace, user: User, call: Call, sid: str) -> list[C
         p = CallPerson(call_id=call.id, user_id=user.id, name=name_of(user), invited=False, seconds=0, joins=0, sid="", state={})
         db.add(p)
     elif p.joined_at and p.left_at is None:  # opened again (a reload, a second tab): the earlier visit ends where it was last seen
-        _close_visit(p, p.last_seen_at or now)
+        _close_visit(p, p.last_seen_at or now, db, call)
     p.name = name_of(user)
     p.joined_at, p.left_at, p.last_seen_at = now, None, now
     p.first_joined_at = p.first_joined_at or now
@@ -199,7 +213,7 @@ def leave(db: Session, ws: Workspace, user: User, call: Call) -> None:
     if p is None or p.left_at is not None:
         return
     now = utcnow()
-    _close_visit(p, now)
+    _close_visit(p, now, db, call)
     db.execute(delete(CallSignal).where(CallSignal.call_id == call.id, or_(CallSignal.to_user == user.id, CallSignal.from_user == user.id)))
     db.flush()
     if call.status == "live" and not present_of(db, call, now):
@@ -311,3 +325,36 @@ def briefs(db: Session, ids: list[str]) -> dict[str, list[dict]]:
         if p.joins or p.invited:
             out.setdefault(p.call_id, []).append({"uid": p.user_id, "name": p.name, "joined": bool(p.joins), "seconds": p.seconds})
     return out
+
+
+# ------------------------------------------------------------------ a calendar file for a meeting
+MEETING_MINUTES = 30   # Aiki does not ask how long a meeting is, so the calendar entry is half an hour; people can change it in their calendar
+
+
+def _ics_text(v: str) -> str:
+    return (v or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
+
+
+def _ics_fold(line: str) -> list[str]:
+    """Lines are limited to 75 bytes; a longer one continues on the next line after a space."""
+    raw, out = line.encode("utf-8"), []
+    while len(raw) > 75:
+        cut = 75
+        while cut > 0 and (raw[cut] & 0xC0) == 0x80:   # never split inside a character
+            cut -= 1
+        out.append(raw[:cut].decode("utf-8")); raw = b" " + raw[cut:]
+    out.append(raw.decode("utf-8"))
+    return out
+
+
+def ics(call: Call, base_url: str) -> str:
+    start = call.scheduled_for or call.started_at or call.created_at
+    end = start + timedelta(minutes=MEETING_MINUTES)
+    fmt = lambda d: d.strftime("%Y%m%dT%H%M%SZ")  # noqa: E731
+    link = f"{(base_url or '').rstrip('/')}/?app=1#/call/{call.id}"
+    desc = ((call.agenda or "").strip() + "\n\n" if (call.agenda or "").strip() else "") + f"Join in Aiki: {link}"
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Aiki//Meetings//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "BEGIN:VEVENT",
+             f"UID:{call.id}@aiki", f"DTSTAMP:{fmt(utcnow())}", f"DTSTART:{fmt(start)}", f"DTEND:{fmt(end)}",
+             f"SUMMARY:{_ics_text(call.title or 'Aiki meeting')}", f"DESCRIPTION:{_ics_text(desc)}", f"LOCATION:{_ics_text(link)}", f"URL:{link}",
+             f"STATUS:{'CANCELLED' if call.status == 'cancelled' else 'CONFIRMED'}", "END:VEVENT", "END:VCALENDAR"]
+    return "\r\n".join(x for l in lines for x in _ics_fold(l)) + "\r\n"

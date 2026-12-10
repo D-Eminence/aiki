@@ -6,7 +6,8 @@ Object.assign(IC,{
   hangup:'<path d="M3 14c5-5 13-5 18 0l-2 3.5-3.5-1.5v-2.5a10 10 0 00-7 0V16L5 17.5z"/>',
   notes:'<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/>',
   hand:'<path d="M8 13V6.5a1.5 1.5 0 013 0V11M11 11V4.5a1.5 1.5 0 013 0V11M14 11V6.5a1.5 1.5 0 013 0V14a6 6 0 01-6 6h-.5a5 5 0 01-4-2L4.2 14.6a1.5 1.5 0 012.3-1.9L8 14"/>',
-  smile:'<circle cx="12" cy="12" r="9"/><path d="M8 14.5a4.5 4.5 0 008 0M9 9.5h.01M15 9.5h.01"/>'});
+  smile:'<circle cx="12" cy="12" r="9"/><path d="M8 14.5a4.5 4.5 0 008 0M9 9.5h.01M15 9.5h.01"/>',
+  screen:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M9.5 10.5L12 8l2.5 2.5M12 8v5"/>'});
 
 const CL={s:null,det:{},hist:null,histErr:'',dismissed:new Set(),tick:null,more:false};
 const clU=(s,p)=>'/api/w/'+encodeURIComponent(s.ws)+p;
@@ -38,7 +39,7 @@ async function clMedia(kind){
   if(!out.atrack)out.why=n==='NotAllowedError'||n==='SecurityError'?'Your browser is blocking the microphone. Allow it for this site (the lock icon in the address bar), then rejoin. For now you can only listen.':'No microphone was found, so you can only listen.';
   else if(kind==='video'&&!out.vtrack)out.why=n==='NotAllowedError'?'Your browser is blocking the camera, so you joined with sound only.':'No camera was found, or it could not start, so you joined with sound only.';
   return out}
-function clStopTracks(s){[s.atrack,s.vtrack].forEach(t=>{try{t&&t.stop()}catch(e){}});s.atrack=s.vtrack=null}
+function clStopTracks(s){[s.atrack,s.vtrack,s.screenTrack].forEach(t=>{try{t&&t.stop()}catch(e){}});s.atrack=s.vtrack=s.screenTrack=null;s.sharing=false;if(s.localScr){try{s.localScr.srcObject=null}catch(e){}s.localScr=null}}
 
 /* ---------- starting and joining ---------- */
 function clNewSession(r,media){
@@ -91,6 +92,8 @@ async function clPoll(s){
     const mine=r.people.find(p=>p.uid===tkMe());
     if(mine&&s.hand&&mine.state&&mine.state.hand===false&&now()-(s.handTs||0)>4000){s.hand=false;clAnnounce('The host lowered your hand.')}   // someone else put it down
     clHandsSeen(s);
+    if(s.sharing&&mine&&!(mine.state&&mine.state.share)&&now()-(s.shareTs||0)>4000){clShareStop(s,false);toast('Your screen share was stopped.');clAnnounce('Your screen share was stopped.')}
+    clShareSeen(s);
     if(r.status!=='live'){clOver(s,r.endedBy?'Ended by '+r.endedBy+'.':'The call ended.');again=false}
     else if(!r.on){again=false;clRejoin(s)}
     else{
@@ -105,7 +108,7 @@ async function clLoadDetail(s){
   try{const d=await GET(clU(s,'/calls/'+encodeURIComponent(s.id)));if(CL.s!==s)return;s.notes=d.notes;s.notesN=d.notes.length;s.recordings=d.recordings;s.call=d.call;s.host=d.host;clPaint()}catch(e){}}
 /* the server dropped us (a long network gap, or the browser slept): come back in with a new session id */
 async function clRejoin(s){
-  if(s.rejoining||s.over)return;s.rejoining=true;s.offline=true;clPaint();
+  if(s.rejoining||s.over)return;s.rejoining=true;s.offline=true;if(s.sharing){clShareStop(s,false);toast('Your screen share stopped because the connection dropped.')}clPaint();
   for(const id of Object.keys(s.peers))clDrop(s,id);
   s.sid=clSid();s.after=0;
   try{
@@ -130,7 +133,9 @@ function clPeerNew(s,uid,name,sid,polite,offer){
   const audioEl=document.createElement('audio');audioEl.autoplay=true;audioEl.setAttribute('playsinline','');
   const p={uid,name,sid:sid||'',pc,polite,making:false,ignore:false,stream:new MediaStream(),audioEl,q:Promise.resolve(),state:'connecting',since:now(),restarts:0};
   s.peers[uid]=p;clMediaBox().appendChild(audioEl);audioEl.srcObject=p.stream;
-  pc.ontrack=e=>{if(!p.stream.getTracks().includes(e.track))p.stream.addTrack(e.track);
+  pc.ontrack=e=>{
+    const vs=clVids(p);if(e.track.kind==='video'&&vs.length>1&&e.transceiver===vs[1]){e.track.onunmute=e.track.onmute=()=>clPaintStage();clPaintStage();return}   // the second picture on the line is a shared screen, not a camera
+    if(!p.stream.getTracks().includes(e.track))p.stream.addTrack(e.track);
     if(e.track.kind==='audio'){audioEl.srcObject=p.stream;audioEl.play().catch(()=>{s.needTap=true;clPaint()});clMixAdd(s,p)}
     if(e.track.kind==='video'){p.hasVideo=true;e.track.onunmute=()=>clPaintTiles();e.track.onmute=()=>clPaintTiles()}
     clPaintTiles()};
@@ -145,8 +150,12 @@ function clPeerNew(s,uid,name,sid,polite,offer){
     clPaint()};
   if(offer){  // we are the one calling: ask for both sound and picture, and send what we have
     pc.addTransceiver(s.atrack||'audio',{direction:'sendrecv'});
-    pc.addTransceiver(s.vtrack||'video',{direction:'sendrecv'})}
+    pc.addTransceiver(s.vtrack||'video',{direction:'sendrecv'});
+    pc.addTransceiver(s.screenTrack||'video',{direction:'sendrecv'})}   // a second picture line, ready for a shared screen: starting or stopping a share needs no new negotiation
   return p}
+/* a connection carries two pictures: the camera (first) and the shared screen (second) */
+const clVids=p=>p.pc.getTransceivers().filter(t=>t.receiver&&t.receiver.track&&t.receiver.track.kind==='video');
+const clScrTx=p=>clVids(p)[1]||null;
 function clDrop(s,uid){
   const p=s.peers[uid];if(!p)return;delete s.peers[uid];clearTimeout(p.fixT);
   try{p.pc.ontrack=p.pc.onicecandidate=p.pc.onnegotiationneeded=p.pc.onconnectionstatechange=null;p.pc.close()}catch(e){}
@@ -174,10 +183,12 @@ async function clHandle(s,p,kind,m){
   p.ignore=!p.polite&&clash;if(p.ignore)return;
   await pc.setRemoteDescription(desc);
   if(desc.type==='offer'){
+    let vi=0;
     for(const t of pc.getTransceivers()){
       const k=t.receiver&&t.receiver.track&&t.receiver.track.kind;if(!k)continue;
       try{t.direction='sendrecv'}catch(e){}
-      try{await t.sender.replaceTrack((k==='audio'?s.atrack:s.vtrack)||null)}catch(e){}}
+      const want=k==='audio'?s.atrack:(vi++===0?s.vtrack:s.screenTrack);
+      try{await t.sender.replaceTrack(want||null)}catch(e){}}
     await pc.setLocalDescription();clSend(s,p,'answer',{desc:pc.localDescription})}}
 
 /* ---------- microphone, camera ---------- */
@@ -190,14 +201,55 @@ A.clMic=()=>{const s=CL.s;if(!s)return;
   s.mic=!s.mic;s.atrack.enabled=s.mic;clSetState(s);clPaint()};
 A.clCam=async()=>{const s=CL.s;if(!s)return;
   if(s.cam){s.cam=false;if(s.vtrack){try{s.vtrack.stop()}catch(e){}s.vtrack=null}
-    for(const p of Object.values(s.peers))for(const t of p.pc.getTransceivers())if(t.sender.track&&t.sender.track.kind==='video')t.sender.replaceTrack(null).catch(()=>{});
+    for(const p of Object.values(s.peers)){const c=clVids(p)[0];if(c&&c.sender.track)c.sender.replaceTrack(null).catch(()=>{})}
     clSetState(s);clPaint();return}
   try{const st=await navigator.mediaDevices.getUserMedia({video:CL_VIDEO});s.vtrack=st.getVideoTracks()[0];s.cam=true;s.localStream=null;
     for(const p of Object.values(s.peers)){
-      const t=p.pc.getTransceivers().find(x=>x.receiver&&x.receiver.track&&x.receiver.track.kind==='video');
+      const t=clVids(p)[0];
       if(t){try{t.direction='sendrecv'}catch(e){}t.sender.replaceTrack(s.vtrack).catch(()=>{})}}
     clSetState(s);clPaint()}
   catch(e){toast(e&&e.name==='NotAllowedError'?'Your browser is blocking the camera. Allow it for this site, then try again.':'No camera could be started.','err')}};
+/* ---------- sharing the screen ---------- */
+const clCanShare=()=>!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia);
+const clSharer=s=>(s.people||[]).find(p=>p.present&&p.uid!==tkMe()&&p.state&&p.state.share)||null;
+A.clShare=async()=>{
+  const s=CL.s;if(!s||s.over)return;
+  if(s.sharing){clShareStop(s,true);return}
+  const other=clSharer(s);
+  if(other){toast(other.name+' is already sharing their screen. They need to stop first.','err');return}
+  if(!clCanShare()){toast('This browser cannot share the screen. Try Chrome, Edge, Firefox or Safari on a computer.','err');return}
+  let st;
+  try{st=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{max:15}},audio:false})}
+  catch(e){if(!e||e.name!=='NotAllowedError'&&e.name!=='AbortError')toast('Could not start sharing your screen.','err');return}   // closing the picker is not an error
+  const tr=st.getVideoTracks()[0];if(!tr)return;
+  try{tr.contentHint='detail'}catch(e){}
+  try{await POST(clU(s,'/calls/'+encodeURIComponent(s.id)+'/state'),{mic:s.mic,cam:s.cam,hand:s.hand,share:true})}   // the server lets only one person share
+  catch(e){try{tr.stop()}catch(_){}errToast(e);return}
+  if(s.over||CL.s!==s){try{tr.stop()}catch(e){}return}
+  s.screenTrack=tr;s.sharing=true;s.shareTs=now();
+  const me=(s.people||[]).find(p=>p.uid===tkMe());if(me)me.state=Object.assign({},me.state,{share:true,shareAt:now()});
+  tr.onended=()=>{if(CL.s===s&&s.screenTrack===tr)clShareStop(s,true)};   // the browser's own "Stop sharing" button
+  s.localScr=document.createElement('video');s.localScr.muted=true;s.localScr.setAttribute('playsinline','');s.localScr.srcObject=new MediaStream([tr]);s.localScr.play().catch(()=>{});
+  for(const p of Object.values(s.peers))clSendScreen(s,p);
+  clPaint();clAnnounce('You are sharing your screen.')};
+function clSendScreen(s,p){
+  const t=clScrTx(p);if(!t)return;
+  try{t.direction='sendrecv'}catch(e){}
+  t.sender.replaceTrack(s.screenTrack||null).catch(()=>{});
+  p.tuned=null;clTunePeer(s,p)}
+function clShareStop(s,tell){
+  const tr=s.screenTrack;s.screenTrack=null;s.sharing=false;
+  for(const p of Object.values(s.peers)){const t=clScrTx(p);if(t&&t.sender.track)t.sender.replaceTrack(null).catch(()=>{})}
+  if(tr){tr.onended=null;try{tr.stop()}catch(e){}}
+  if(s.localScr){try{s.localScr.srcObject=null}catch(e){}s.localScr=null}
+  const me=(s.people||[]).find(p=>p.uid===tkMe());if(me)me.state=Object.assign({},me.state,{share:false,shareAt:null});
+  if(tell)POST(clU(s,'/calls/'+encodeURIComponent(s.id)+'/state'),{mic:s.mic,cam:s.cam,hand:s.hand,share:false}).catch(()=>{});
+  if(CL.s===s&&!s.over){clPaint();clAnnounce('You stopped sharing your screen.')}}
+A.clStopShare=el=>{const s=CL.s;if(!s||!el.dataset.u)return;POST(clU(s,'/calls/'+encodeURIComponent(s.id)+'/stop-share'),{uid:el.dataset.u}).then(()=>{const p=(s.people||[]).find(x=>x.uid===el.dataset.u);if(p&&p.state)p.state=Object.assign({},p.state,{share:false});clPaint()}).catch(errToast)};
+/* tell people when someone else starts or stops sharing (for screen readers too) */
+function clShareSeen(s){
+  const sh=clSharer(s),k=sh?sh.uid:'';
+  if(k!==(s.shareSeen||'')){const was=s.shareSeen;s.shareSeen=k;if(k)clAnnounce(sh.name+' is sharing their screen.');else if(was)clAnnounce('The screen share ended.')}}
 async function clKeepAwake(s){try{if(navigator.wakeLock){s.lock=await navigator.wakeLock.request('screen')}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{const s=CL.s;if(!document.hidden&&s&&!s.over){clKeepAwake(s);for(const v of document.querySelectorAll('.cl-tile video'))v.play().catch(()=>{});for(const p of Object.values(s.peers))p.audioEl.play().catch(()=>{})}});
 
@@ -235,15 +287,29 @@ function clMixLocal(s){
 function clDrawFrame(s){
   const m=s.mix;if(!m)return;const cv=m.cv,g=m.g,W_=cv.width,H_=cv.height;
   g.fillStyle='#16151b';g.fillRect(0,0,W_,H_);
-  const list=clTileList(s),n=list.length||1,cols=n===1?1:n<=4?2:n<=9?3:4,rows=Math.ceil(n/cols),tw=W_/cols,th=H_/rows;
-  list.forEach((t,i)=>{
-    const x=(i%cols)*tw,y=Math.floor(i/cols)*th,v=t.video,ok=t.cam&&v&&v.readyState>=2&&v.videoWidth>0;
+  const list=clTileList(s),n=list.length||1;
+  const tile=(t,x,y,tw,th)=>{
+    const v=t.video,ok=t.cam&&v&&v.readyState>=2&&v.videoWidth>0;
     g.save();g.beginPath();g.rect(x+2,y+2,tw-4,th-4);g.clip();
     if(ok){const k=Math.max((tw-4)/v.videoWidth,(th-4)/v.videoHeight),w=v.videoWidth*k,h=v.videoHeight*k;g.drawImage(v,x+(tw-w)/2,y+(th-h)/2,w,h)}
     else{g.fillStyle='#2b2a35';g.fillRect(x,y,tw,th);g.fillStyle='#4a4f9e';const r=Math.min(tw,th)*.18;g.beginPath();g.arc(x+tw/2,y+th/2,r,0,7);g.fill();g.fillStyle='#fff';g.font=`600 ${Math.round(r*.9)}px sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(initials(t.name),x+tw/2,y+th/2)}
     g.restore();
-    g.fillStyle='rgba(0,0,0,.55)';g.fillRect(x+8,y+th-34,Math.min(tw-16,g.measureText(t.name).width+28),26);g.fillStyle='#fff';g.font='600 14px sans-serif';g.textAlign='left';g.textBaseline='middle';g.fillText(t.name.slice(0,28),x+16,y+th-21)});
+    g.font='600 14px sans-serif';g.fillStyle='rgba(0,0,0,.55)';g.fillRect(x+8,y+th-34,Math.min(tw-16,g.measureText(t.name).width+28),26);g.fillStyle='#fff';g.textAlign='left';g.textBaseline='middle';g.fillText(t.name.slice(0,28),x+16,y+th-21)};
+  const sv=clStageVideo(s);
+  if(sv){   // a shared screen: big, with the faces in a column on the right
+    const sw=Math.round(W_*.78);
+    g.fillStyle='#000';g.fillRect(0,0,sw,H_);
+    const k=Math.min(sw/sv.videoWidth,H_/sv.videoHeight),w=sv.videoWidth*k,h=sv.videoHeight*k;g.drawImage(sv,(sw-w)/2,(H_-h)/2,w,h);
+    const show=list.slice(0,6),th=Math.min(H_/show.length,(W_-sw)*.75),y0=(H_-th*show.length)/2;
+    show.forEach((t,i)=>tile(t,sw,y0+i*th,W_-sw,th))}
+  else{
+    const cols=n===1?1:n<=4?2:n<=9?3:4,rows=Math.ceil(n/cols),tw=W_/cols,th=H_/rows;
+    list.forEach((t,i)=>tile(t,(i%cols)*tw,Math.floor(i/cols)*th,tw,th))}
   g.fillStyle='#e5484d';g.beginPath();g.arc(24,24,7,0,7);g.fill();g.fillStyle='#fff';g.font='600 14px sans-serif';g.textAlign='left';g.textBaseline='middle';g.fillText('Recording',38,24)}
+/* the picture of the shared screen, if there is one on screen right now (this browser's own, or someone else's) */
+function clStageVideo(s){
+  const v=s.sharing?s.localScr:(($('#cl-stage')||{}).querySelector?$('#cl-stage').querySelector('video'):null);
+  return v&&v.readyState>=2&&v.videoWidth>0?v:null}
 function clRecMime(video){
   const c=video?['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4']:['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus'];
   return typeof MediaRecorder!=='undefined'?(c.find(t=>MediaRecorder.isTypeSupported(t))||''):''}
@@ -333,14 +399,17 @@ function clWorkspaceChanged(wid){
 
 /* ---------- more people means smaller pictures: everyone sends to everyone, so the load grows with the head count ---------- */
 const CL_Q=[{v:900000,a:48000,d:1,f:24},{v:500000,a:40000,d:1.25,f:24},{v:260000,a:32000,d:1.5,f:15},{v:140000,a:28000,d:2,f:12}];
+const CL_S=[{v:1500000,f:10,d:1},{v:900000,f:8,d:1},{v:500000,f:6,d:1.25},{v:300000,f:5,d:1.5}];   // a shared screen: sharp, few frames, smaller as more people each need a copy
 const clBucket=n=>n<=3?0:n<=5?1:n<=8?2:3;
 async function clTunePeer(s,p){
   const n=Math.max(1,(s.people||[]).filter(x=>x.present).length),b=clBucket(n);
   if(p.tuned===b||p.pc.connectionState!=='connected')return;p.tuned=b;const q=CL_Q[b];
+  const scr=clScrTx(p);
   for(const t of p.pc.getTransceivers()){
     const k=t.receiver&&t.receiver.track&&t.receiver.track.kind;if(!k||!t.sender)continue;
     try{const prm=t.sender.getParameters();if(!prm.encodings||!prm.encodings.length)prm.encodings=[{}];
-      if(k==='video')Object.assign(prm.encodings[0],{maxBitrate:q.v,scaleResolutionDownBy:q.d,maxFramerate:q.f});else prm.encodings[0].maxBitrate=q.a;
+      if(k==='video'&&t===scr)Object.assign(prm.encodings[0],{maxBitrate:CL_S[b].v,scaleResolutionDownBy:CL_S[b].d,maxFramerate:CL_S[b].f});
+      else if(k==='video')Object.assign(prm.encodings[0],{maxBitrate:q.v,scaleResolutionDownBy:q.d,maxFramerate:q.f});else prm.encodings[0].maxBitrate=q.a;
       await t.sender.setParameters(prm)}catch(e){}}}
 
 /* ---------- hands, reactions ---------- */

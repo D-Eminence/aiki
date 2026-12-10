@@ -144,6 +144,10 @@ with sync_playwright() as p:
         if not gid: print('NOTE no general channel found for the call screens', pg.evaluate("JSON.stringify(TK.rooms.map(r=>[r.id,r.name]))"))
         if gid:
             pg.evaluate(f"location.hash='#/talk/{gid}'"); pg.wait_for_timeout(800); check(f'{name} chat with call buttons', pg, touch, w)
+            mid = pg.evaluate(f"POST(WU('/calls'),{{title:'Weekly planning meeting with a long title that has to wrap on a small phone screen',agenda:'Stock count, rota and the Friday delivery plan',roomId:'{gid}',scheduledFor:Date.now()+36e5*30,kind:'video'}}).then(r=>r.call.id,()=>'')")
+            if mid:
+                pg.evaluate(f"location.hash='#/call/{mid}'"); pg.wait_for_timeout(900); check(f'{name} scheduled meeting page (add to calendar)', pg, touch, w)
+                pg.evaluate(f"POST(WU('/calls/{mid}/cancel'),{{}})"); pg.wait_for_timeout(300)
             pg.evaluate(f"A.clStart({{dataset:{{room:'{gid}',kind:'video'}}}})"); pg.wait_for_timeout(2500)
             if pg.evaluate("!!(CL.s&&!CL.s.over)"):
                 pg.evaluate("clPoll=async()=>{};clearTimeout(CL.s.timer)")
@@ -153,6 +157,13 @@ with sync_playwright() as p:
                   s.reactOpen=false;clPaint()}"""
                 for n, hands, off in [(1, [], []), (2, [], [0]), (3, [0], []), (5, [0, 2], [1]), (9, [0, 3, 5], [2, 4]), (12, [0, 1, 2, 3, 4, 5], [1, 6])]:
                     pg.evaluate(f"({FAKE})({n},{hands},{off})"); check(f'{name} call with {n} people', pg, touch, w)
+                # someone else shares their screen (the screen big, the faces in a strip), then you share, with the people panel open and closed
+                for n in (2, 5, 12):
+                    pg.evaluate(f"({FAKE})({n},[],[]);CL.s.people[1].state.share=true;CL.s.host=true;CL.s.sharing=false;clPaint()"); check(f'{name} call with someone sharing their screen ({n} people)', pg, touch, w)
+                pg.evaluate("A.clPanel({dataset:{v:'people'},closest:()=>null})"); pg.wait_for_timeout(300); check(f'{name} someone sharing, people panel open', pg, touch, w)
+                pg.evaluate("A.clPanel({dataset:{v:'people'},closest:()=>null})")
+                pg.evaluate(f"({FAKE})(5,[],[]);CL.s.sharing=true;clPaint()"); check(f'{name} call where you are sharing your screen', pg, touch, w)
+                pg.evaluate("CL.s.sharing=false;clPaint()")
                 pg.evaluate(f"({FAKE})(12,[0,1,2],[1])")
                 pg.evaluate("A.clPanel({dataset:{v:'people'},closest:()=>null})"); pg.wait_for_timeout(300); check(f'{name} call people panel with hands', pg, touch, w)
                 pg.evaluate("""(()=>{const s=CL.s;s.msgs=[];for(let i=0;i<30;i++)s.msgs.push({id:i+1,by:i%3?'u'+(i%5):tkMe(),name:i%3?'Adaeze Chukwuemeka-Okonkwo':'Me',body:i%4===0?'Averyveryveryveryveryveryveryveryveryveryveryveryveryverylongwordwithnospaces and https://example.com/a/very/long/path/that/goes/on/and/on?x=1':'Message number '+i,at:Date.now()-i*1000});s.msgs.push({id:99,cid:'c9',by:tkMe(),name:'Me',body:'Still sending',at:Date.now(),pending:true});s.msgs.push({id:98,cid:'c8',by:tkMe(),name:'Me',body:'Did not go',at:Date.now(),failed:'offline'});s.chatSeen=0})()""")

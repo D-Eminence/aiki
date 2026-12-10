@@ -65,8 +65,8 @@ def _talk_and_calls(s) -> dict:
     stun = [u.strip() for u in (s.call_stun_urls or "").split(",") if u.strip()]
     google_stun = any("google.com" in u for u in stun)
     relay = bool((s.call_turn_urls or "").strip())
-    calls = (f'<li><strong>Calls and meetings:</strong> every call or meeting keeps a permanent record that the people who could see the call can open: who was invited, who joined and left and for how long, the notes people added and the messages typed during the call. Nobody can edit or delete that record, and an administrator cannot open a private one-to-one call they were not on. '
-             f'Sound and picture go directly between the devices of the people on the call and are not stored on our servers'
+    calls = (f'<li><strong>Calls and meetings:</strong> every call or meeting keeps a permanent record that the people who could see the call can open: who was invited, who joined and left and for how long, the notes people added the messages typed during the call, and who shared their screen and for how long (not what was on it). Nobody can edit or delete that record, and an administrator cannot open a private one-to-one call they were not on. '
+             f'Sound, picture and shared screens go directly between the devices of the people on the call and are not stored on our servers'
              + (", except when a relay server is needed to connect two devices, which passes the encrypted stream along without keeping it" if relay else "")
              + ". To set up that direct connection, each device contacts a connection helper (a STUN server"
              + (", run by Google by default" if google_stun else "")

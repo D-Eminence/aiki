@@ -1,7 +1,7 @@
 """Calls and meetings: who can see and join, the permanent record, dropped connections, notes and recordings."""
 import json
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -529,3 +529,104 @@ def test_chat_during_a_call_is_live_idempotent_private_to_the_call_and_kept_fore
         assert r.status_code in (404, 405)
     d = detail(tunde, cid)
     assert [m["body"] for m in d["messages"]] == ["Can everyone see the slides?", "Yes, clear"] and d["call"]["status"] == "ended"
+
+
+# ------------------------------------------------------------------ screen sharing, and the calendar file
+def sharing(a, cid, on, **kw):
+    return a.c.post(a.url(f"/calls/{cid}/state"), json={"mic": True, "cam": False, "share": on, **kw})
+
+
+def notes_of(a, cid):
+    return [n["body"] for n in detail(a, cid)["notes"]]
+
+
+def test_one_person_shares_a_screen_at_a_time_and_the_record_says_who_and_for_how_long(team):
+    amina, tunde, zainab = team["amina"], team["tunde"], team["zainab"]
+    cid = start(amina, roomId=general(amina))["call"]["id"]
+    join(tunde, cid, "t"); join(zainab, cid, "z")
+    assert sharing(tunde, cid, True).status_code == 200
+    who = lambda: [p["name"] for p in poll(amina, cid)["people"] if p["state"].get("share")]  # noqa: E731
+    assert who() == ["Tunde Ade"]
+    assert any("Tunde Ade started sharing their screen" in n for n in notes_of(amina, cid))
+    busy = sharing(zainab, cid, True)
+    assert busy.status_code == 409 and busy.json()["error"]["code"] == "share_busy" and "Tunde Ade is already sharing" in busy.json()["error"]["message"]
+    assert who() == ["Tunde Ade"]
+    # ordinary mic / camera / hand changes do not stop a share, and asking again to share is harmless
+    assert tunde.c.post(tunde.url(f"/calls/{cid}/state"), json={"mic": False, "cam": True, "hand": True}).status_code == 200
+    assert sharing(tunde, cid, True).status_code == 200 and who() == ["Tunde Ade"]
+    assert sum("started sharing" in n for n in notes_of(amina, cid)) == 1
+    with session_scope() as db:   # it has been going for 3 minutes
+        p = db.get(CallPerson, (cid, uid(tunde)))
+        p.state = {**p.state, "shareAt": p.state["shareAt"] - 180_000}
+    assert sharing(tunde, cid, False).status_code == 200 and who() == []
+    assert any("Tunde Ade stopped sharing their screen after 3 min" in n for n in notes_of(amina, cid))
+    assert sharing(zainab, cid, True).status_code == 200 and who() == ["Zainab Musa"]
+
+
+def test_the_host_can_stop_someone_elses_share_and_others_cannot(team):
+    amina, tunde, zainab = team["amina"], team["tunde"], team["zainab"]
+    cid = start(amina, roomId=general(amina))["call"]["id"]
+    join(tunde, cid, "t"); join(zainab, cid, "z")
+    sharing(tunde, cid, True)
+    stop = lambda a: a.c.post(a.url(f"/calls/{cid}/stop-share"), json={"uid": uid(tunde)})  # noqa: E731
+    assert stop(zainab).status_code == 403 and stop(tunde).status_code == 403   # not the host, not even the sharer: they stop it themselves
+    assert [p["name"] for p in poll(zainab, cid)["people"] if p["state"].get("share")] == ["Tunde Ade"]
+    assert stop(amina).status_code == 200
+    assert [p for p in poll(zainab, cid)["people"] if p["state"].get("share")] == []
+    assert any("Tunde Ade stopped sharing their screen" in n and "by Amina Bello" in n for n in notes_of(amina, cid))
+    assert stop(amina).status_code == 200   # nothing to stop: harmless
+
+
+def test_leaving_or_dropping_off_ends_the_share_and_coming_back_does_not_bring_it_back(team):
+    amina, tunde, zainab = team["amina"], team["tunde"], team["zainab"]
+    cid = start(amina, roomId=general(amina))["call"]["id"]
+    join(tunde, cid, "t"); join(zainab, cid, "z")
+    sharing(tunde, cid, True)
+    assert tunde.c.post(tunde.url(f"/calls/{cid}/leave")).status_code == 200
+    assert [p for p in poll(amina, cid)["people"] if p["state"].get("share")] == []
+    assert any("Tunde Ade stopped sharing their screen" in n and "when they left" in n for n in notes_of(amina, cid))
+    assert sharing(zainab, cid, True).status_code == 200   # the screen is free again straight away
+    stale(cid, zainab)                                      # her browser dies mid-share
+    poll(amina, cid)
+    assert any("Zainab Musa stopped sharing their screen" in n for n in notes_of(amina, cid))
+    join(tunde, cid, "t2")
+    assert [p for p in poll(amina, cid)["people"] if p["state"].get("share")] == []
+    me = join(tunde, cid, "t3")   # joining a call where someone shares: they are told at once
+    sharing(amina, cid, True)
+    assert any((p["state"] or {}).get("share") for p in join(zainab, cid, "z2")["others"])
+
+
+def test_sharing_needs_you_on_a_running_call_and_the_end_of_the_call_ends_it(team):
+    amina, tunde = team["amina"], team["tunde"]
+    cid = start(amina, roomId=dm(amina, tunde))["call"]["id"]
+    assert sharing(tunde, cid, True).status_code == 200   # not on the call: nothing happens
+    assert [p for p in poll(amina, cid)["people"] if p["state"].get("share")] == []
+    join(tunde, cid, "t")
+    sharing(tunde, cid, True)
+    assert amina.c.post(amina.url(f"/calls/{cid}/end")).status_code == 200
+    d = detail(amina, cid)
+    assert d["call"]["status"] == "ended" and any("Tunde Ade stopped sharing their screen" in n["body"] for n in d["notes"])
+    assert sharing(tunde, cid, True).status_code in (200, 404, 409)
+
+
+def test_a_meeting_has_a_calendar_file_only_people_who_can_see_it_can_download(team, monkeypatch):
+    amina, tunde, zainab = team["amina"], team["tunde"], team["zainab"]
+    monkeypatch.setattr(get_settings(), "base_url", "https://aiki.example.com")
+    when_ms = int((utcnow() + timedelta(days=2)).timestamp() * 1000) // 60000 * 60000
+    r = amina.c.post(amina.url("/calls"), json={"title": "Weekly sync, with; commas", "agenda": "1. Stock\n2. Rota", "people": [uid(tunde)], "scheduledFor": when_ms})
+    assert r.status_code == 200, r.text
+    cid = r.json()["call"]["id"]
+    f = amina.c.get(amina.url(f"/calls/{cid}/calendar.ics"))
+    assert f.status_code == 200 and f.headers["content-type"].startswith("text/calendar") and "attachment" in f.headers["content-disposition"]
+    t = f.text
+    assert t.startswith("BEGIN:VCALENDAR\r\n") and t.endswith("END:VCALENDAR\r\n") and "BEGIN:VEVENT" in t and f"UID:{cid}@aiki" in t
+    assert "SUMMARY:Weekly sync\\, with\\; commas" in t and "STATUS:CONFIRMED" in t
+    start_at = datetime.fromtimestamp(when_ms / 1000, timezone.utc)
+    assert "DTSTART:" + start_at.strftime("%Y%m%dT%H%M%SZ") in t and "DTEND:" + (start_at + timedelta(minutes=30)).strftime("%Y%m%dT%H%M%SZ") in t
+    unfolded = t.replace("\r\n ", "")
+    assert f"https://aiki.example.com/?app=1#/call/{cid}" in unfolded and "1. Stock\\n2. Rota" in unfolded
+    assert all(len(line.encode()) <= 75 for line in t.split("\r\n"))
+    assert tunde.c.get(tunde.url(f"/calls/{cid}/calendar.ics")).status_code == 200
+    assert zainab.c.get(zainab.url(f"/calls/{cid}/calendar.ics")).status_code == 404   # not invited, not visible
+    assert amina.c.post(amina.url(f"/calls/{cid}/cancel")).status_code == 200
+    assert "STATUS:CANCELLED" in amina.c.get(amina.url(f"/calls/{cid}/calendar.ics")).text

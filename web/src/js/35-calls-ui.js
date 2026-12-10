@@ -41,6 +41,7 @@ function clBarHtml(s){
   const b=(act,icon,label,short,o={})=>`<button type="button" class="cl-b${o.off?' off':''}${o.cls?' '+o.cls:''}" data-act="${act}"${o.v?` data-v="${o.v}"`:''}${o.pressed===undefined?'':` aria-pressed="${o.pressed}"`} aria-label="${esc(label)}">${ic(icon)}<span>${esc(short)}</span>${o.badge||''}</button>`;
   return b('clMic',s.mic?'mic':'micoff',s.mic?'Mute microphone':'Unmute microphone',s.mic?'Mute':'Unmute',{off:!s.mic||!s.atrack})
    +b('clCam',s.cam?'video':'videooff',s.cam?'Turn camera off':'Turn camera on','Video',{off:!s.cam})
+   +(clCanShare()?b('clShare','screen',s.sharing?'Stop sharing your screen':'Share your screen',s.sharing?'Stop share':'Share',{pressed:!!s.sharing,cls:s.sharing?'on-share':''}):'')
    +b('clHand','hand','Raise hand','Hand',{pressed:s.hand,cls:s.hand?'on-hand':''})
    +b('clReactBar','smile','Send a reaction','React',{pressed:s.reactOpen})
    +b('clPanel','chats','Chat with everyone on the call','Chat',{v:'chat',pressed:s.panel==='chat',badge:unread?`<i class="cnt">${unread>9?'9+':unread}</i>`:''})
@@ -52,7 +53,7 @@ function clPeopleHtml(s){
   const hands=here.filter(p=>st(p).hand).sort((a,b)=>(st(a).handAt||0)-(st(b).handAt||0));
   const handRows=hands.map((p,i)=>`<div class="lrow"><span class="cl-n">${i+1}</span>${avatarHtml({type:'person',name:p.name},'ak-avatar--sm')}<div class="grow"><div class="t clip">${esc(p.name)}${p.uid===me?' (you)':''}</div></div>${s.host&&p.uid!==me?`<button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="clLower" data-u="${esc(p.uid)}">Lower</button>`:p.uid===me?`<button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="clHand">Lower</button>`:''}</div>`).join('');
   const rows=here.map(p=>{const x=st(p);
-    return `<div class="lrow">${avatarHtml({type:'person',name:p.name},'ak-avatar--sm')}<div class="grow"><div class="t clip">${esc(p.name)}${p.uid===me?' (you)':''}${x.hand?' ✋':''}</div><div class="ak-help">${x.mic===false?'Microphone off':'Microphone on'} · ${x.cam?'Camera on':'Camera off'}</div></div><span class="ak-help">${esc(clTime(p.joinedAt))}</span></div>`}).join('');
+    return `<div class="lrow">${avatarHtml({type:'person',name:p.name},'ak-avatar--sm')}<div class="grow"><div class="t clip">${esc(p.name)}${p.uid===me?' (you)':''}${x.hand?' ✋':''}</div><div class="ak-help">${x.mic===false?'Microphone off':'Microphone on'} · ${x.cam?'Camera on':'Camera off'}${(p.uid===me?s.sharing:x.share)?' · Sharing their screen':''}</div></div>${s.host&&x.share&&p.uid!==me?`<button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="clStopShare" data-u="${esc(p.uid)}">Stop sharing</button>`:`<span class="ak-help">${esc(clTime(p.joinedAt))}</span>`}</div>`}).join('');
   const gone=(s.people||[]).filter(p=>!p.present&&p.joins);
   return `${hands.length?`<div class="ak-overline">Hands up</div><div class="ak-card flush" id="cl-hands">${handRows}</div>`:''}<div class="ak-overline"${hands.length?' style="margin-top:12px"':''}>${plural(here.length,'person','people')} on the call</div><div class="ak-card flush">${rows||'<div class="ak-help" style="padding:12px">Just you so far.</div>'}</div>${gone.length?`<div class="ak-overline" style="margin-top:12px">Left</div><div class="ak-help">${gone.map(p=>esc(p.name)+' at '+esc(clTime(p.leftAt))).join(' · ')}</div>`:''}`}
 function clChatHtml(s){
@@ -109,13 +110,32 @@ function clPaint(){
   const rb=$('#cl-react');rb.hidden=!s.reactOpen;if(s.reactOpen&&!rb.dataset.k){rb.dataset.k='1';rb.innerHTML=s.emojis.map(e=>`<button type="button" class="cl-emo" data-act="clReact" data-e="${e}" aria-label="React with ${e}">${e}</button>`).join('')}
   const recOn=!!(s.rec||s.recording);$('#cl-rec').hidden=!recOn;
   const bn=clBanners(s),bx=$('#cl-banner');if(bx.dataset.k!==bn){bx.innerHTML=bn;bx.dataset.k=bn}
-  const bar=clBarHtml(s),bb=$('#cl-bar');if(bb.dataset.k!==bar){bb.innerHTML=bar;bb.dataset.k=bar}
-  clPanelFill(s);clPaintTiles()}
+  const bar=clBarHtml(s),bb=$('#cl-bar');if(bb.dataset.k!==bar){bb.innerHTML=bar;bb.dataset.k=bar;bb.classList.toggle('many',bb.children.length>7)}
+  clPanelFill(s);clPaintStage();clPaintTiles()}
+/* the shared screen: big, with everyone's faces in a strip beside it (or under it on a phone) */
+function clPaintStage(){
+  const s=CL.s,st=$('#cl-stage'),body=st&&st.parentNode;if(!s||!st)return;
+  const me=tkMe(),other=s.sharing?null:clSharer(s),who=s.sharing?{uid:me,name:'You'}:other;
+  body.classList.toggle('sharing',!!who);st.hidden=!who;
+  const grid=$('#cl-grid');if(grid)grid.classList.toggle('strip',!!who);
+  if(!who){if(st.dataset.k){st.replaceChildren();st.dataset.k=''}return}
+  if(st.dataset.k!==who.uid){
+    st.dataset.k=who.uid;
+    if(who.uid===me)st.innerHTML=`<div class="cl-mine">${ic('screen')}<h2>You are sharing your screen</h2><p>Everyone on the call can see it. If you share the window or tab this call is in, people will see a mirror of themselves.</p><button type="button" class="ak-btn" data-act="clShare">Stop sharing</button></div>`;
+    else{
+      st.innerHTML=`<video muted autoplay playsinline aria-label="${esc(who.name)}’s shared screen"></video><div class="cl-wait">Loading ${esc(who.name)}’s screen…</div><div class="cl-sbar"><span class="who">${esc(who.name)} is sharing their screen</span>${s.host?`<button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="clStopShare" data-u="${esc(who.uid)}">Stop sharing</button>`:''}${document.fullscreenEnabled?`<button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="clFull">Full screen</button>`:''}</div>`;
+      const v=st.querySelector('video'),w=st.querySelector('.cl-wait'),sync=()=>{w.hidden=v.videoWidth>0};
+      v.addEventListener('loadeddata',sync);v.addEventListener('resize',sync);v.addEventListener('emptied',sync);sync()}}
+  if(who.uid!==me){
+    const p=s.peers[who.uid],tx=p&&clScrTx(p),tr=tx&&tx.receiver.track,v=st.querySelector('video');
+    if(tr&&v&&v._tid!==tr.id){v._tid=tr.id;v.srcObject=new MediaStream([tr]);v.play().catch(()=>{})}
+    const w=st.querySelector('.cl-wait');if(w&&v)w.hidden=v.videoWidth>0}}
+A.clFull=()=>{const st=$('#cl-stage');if(st&&st.requestFullscreen)st.requestFullscreen().catch(()=>{})};
 function clRoomMode(){const s=CL.s;return !!s&&!s.over&&route&&route.name==='call'&&route.params[0]===s.id}
 function clRenderRoom(el,s){
   if(el.querySelector('#cl-room')&&el.querySelector('#cl-room').dataset.sid===s.id){clPaint();return}
   const back=s.call.roomId?'#/talk/'+esc(s.call.roomId):'#/calls';
-  el.innerHTML=`<div class="cl-room" id="cl-room" data-sid="${esc(s.id)}"><header class="cl-top"><a class="iconbtn cl-min" href="${back}" aria-label="Go back to Aiki. The call keeps going.">${ic('back')}</a><div class="grow"><h1 class="cl-title clip" id="cl-title"></h1><div class="cl-sub" id="cl-sub"></div></div><span id="cl-people"></span><span class="cl-recpill" id="cl-rec" hidden role="img" aria-label="This call is being recorded">${ic('record','ak-ic--sm')} Recording</span></header><div id="cl-banner" class="cl-bans" role="status"></div><div class="cl-body"><div class="cl-grid" id="cl-grid"></div><aside class="cl-panel" id="cl-panel" hidden aria-label="Call details"></aside><div class="cl-reactbar" id="cl-react" hidden role="group" aria-label="Reactions"></div></div><div class="cl-live" id="cl-live" role="status" aria-live="polite"></div><footer class="cl-bar" id="cl-bar" aria-label="Call controls"></footer></div>`;
+  el.innerHTML=`<div class="cl-room" id="cl-room" data-sid="${esc(s.id)}"><header class="cl-top"><a class="iconbtn cl-min" href="${back}" aria-label="Go back to Aiki. The call keeps going.">${ic('back')}</a><div class="grow"><h1 class="cl-title clip" id="cl-title"></h1><div class="cl-sub" id="cl-sub"></div></div><span id="cl-people"></span><span class="cl-recpill" id="cl-rec" hidden role="img" aria-label="This call is being recorded">${ic('record','ak-ic--sm')} Recording</span></header><div id="cl-banner" class="cl-bans" role="status"></div><div class="cl-body"><div class="cl-stage" id="cl-stage" hidden></div><div class="cl-grid" id="cl-grid"></div><aside class="cl-panel" id="cl-panel" hidden aria-label="Call details"></aside><div class="cl-reactbar" id="cl-react" hidden role="group" aria-label="Reactions"></div></div><div class="cl-live" id="cl-live" role="status" aria-live="polite"></div><footer class="cl-bar" id="cl-bar" aria-label="Call controls"></footer></div>`;
   clPaint()}
 
 /* ---------- one call's permanent record ---------- */
@@ -130,6 +150,11 @@ function clRecordHtml(d){
   const sub=live?`Live now · started ${clWhen(c.startedAt)}`:sch?`Scheduled for ${clWhen(c.scheduledFor)}`:c.status==='cancelled'?`Cancelled · was for ${clWhen(c.scheduledFor)}`:`${clWhen(c.startedAt)} · ${clLong(dur)} · ${plural(d.people.filter(p=>p.joins).length,'person','people')} took part${c.endedBy?' · ended by '+esc(c.endedBy):''}`;
   const acts=[];
   if(live||sch)acts.push(`<button type="button" class="ak-btn" data-act="clJoin" data-id="${esc(c.id)}" data-kind="${esc(c.kind)}">${ic(c.kind==='audio'?'phone':'video','ak-ic--sm')} ${live?'Join call':'Start meeting now'}</button>`);
+  if(sch){   // put the meeting in a calendar: a link Google Calendar opens with the details filled in, and a file any calendar app can import. No Google permission is needed.
+    const t0=c.scheduledFor,f=t=>new Date(t).toISOString().replace(/[-:]|\.\d{3}/g,''),link=location.origin+'/?app=1#/call/'+c.id;
+    const g='https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent(clTitle(c))+'&dates='+f(t0)+'/'+f(t0+30*60000)+'&details='+encodeURIComponent((c.agenda?c.agenda+'\n\n':'')+'Join in Aiki: '+link)+'&location='+encodeURIComponent(link);
+    acts.push(`<a class="ak-btn ak-btn--secondary" href="${esc(g)}" target="_blank" rel="noopener">${ic('calendar','ak-ic--sm')} Add to Google Calendar</a>`);
+    acts.push(`<a class="ak-btn ak-btn--secondary" href="${esc(WU('/calls/'+encodeURIComponent(c.id)+'/calendar.ics'))}" download="meeting.ics">Download for other calendars</a>`)}
   if(sch&&d.host)acts.push(`<button type="button" class="ak-btn ak-btn--secondary" data-act="clCancel" data-id="${esc(c.id)}">Cancel meeting</button>`);
   if(live&&d.host)acts.push(`<button type="button" class="ak-btn ak-btn--secondary" data-act="clEndAll" data-id="${esc(c.id)}">End for everyone</button>`);
   if(c.roomId)acts.push(`<a class="ak-btn ak-btn--secondary" href="#/talk/${esc(c.roomId)}">Open the chat</a>`);

@@ -86,6 +86,13 @@ def test_not_configured_and_coming_soon(me):
     assert me.c.post(me.url("/apps/slack/connect"), json={}).json()["error"]["code"] == "coming_soon"
 
 
+def test_calendar_asks_only_to_see_events(me, g):
+    """Narrower than reading the whole calendar account: events only. (Connections made earlier with calendar.readonly keep working.)"""
+    state, scope = connect(me, g, "gcal")
+    assert "calendar.events.readonly" in scope and "calendar.readonly" not in scope.replace("calendar.events.readonly", "") and "calendar.events " not in scope + " "
+    assert "gmail" not in scope and "drive" not in scope
+
+
 def test_connect_stores_encrypted_tokens(me, g):
     state, scope = connect(me, g)
     assert "gmail.send" in scope and "gmail.readonly" in scope and "calendar" not in scope and "drive" not in scope  # only what Gmail needs

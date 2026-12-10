@@ -96,7 +96,7 @@ def fgoogle(req: httpx.Request):
             return httpx.Response(200, json={"access_token": "ya29.first", "refresh_token": "1//r", "expires_in": 3600,
                                              "scope": "openid email https://www.googleapis.com/auth/drive.file"})
         return httpx.Response(200, json={"access_token": "ya29.first", "refresh_token": "1//r", "expires_in": 3600,
-                                         "scope": "openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/drive.readonly"})
+                                         "scope": "openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/drive.readonly"})
     if "openidconnect" in u:
         return httpx.Response(200, json={"email": GSIGN["email"], "sub": GSIGN["sub"], "email_verified": GSIGN["email_verified"], "name": GSIGN["name"]})
     if u.startswith("https://oauth2.googleapis.com/revoke"):

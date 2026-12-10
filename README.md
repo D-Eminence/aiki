@@ -24,7 +24,7 @@ Read this before you launch.
 | Files, uploads, editing, export, delete account | Built and tested |
 | Team work: reviews with star ratings, streaks, penalties, files on to-dos, policies to agree to | Built and tested (server tests and a two-person browser test). Penalty amounts in naira are **records only**: Aiki never collects money |
 | Team chat | Built and tested (server tests, browser tests with several people) |
-| Calls and meetings (audio and video, hands, reactions, chat, notes, recording) | Built and tested with real browsers on this machine using a fake camera and microphone (real WebRTC between three browsers, one a phone-sized screen; ten people on one call with eight of them as stand-ins that send no sound or picture). **Not tested across the real internet, between real phones, on real mobile networks or with a TURN relay.** Some networks need the relay (`CALL_TURN_*`) |
+| Calls and meetings (audio and video, screen sharing, hands, reactions, chat, notes, recording) | Built and tested with real browsers on this machine using a fake camera and microphone (real WebRTC between three browsers, one a phone-sized screen; ten people on one call with eight of them as stand-ins that send no sound or picture). **Not tested across the real internet, between real phones, on real mobile networks or with a TURN relay.** Some networks need the relay (`CALL_TURN_*`) |
 | Claude helper with tools (to-dos, files, routines, email drafts) | Built. Tested against a **scripted fake of the Claude API**, not the live one |
 | Routines on a schedule, results to Inbox | Built and tested (claiming, no double runs). Real scheduled runs need a Claude key |
 | Gmail, Calendar, Drive (Drive files the person picks in Google's file picker, or the whole Drive read-only) | Built. Tested against a **fake Google**, not the live one. The real Google Picker has never been opened from here, because this workspace cannot reach Google |
@@ -181,7 +181,7 @@ Two ways, and you can use both:
 
 ### Google (Gmail, Calendar, Drive)
 1. In Google Cloud Console create a project, then APIs and services > enable the Gmail API, Google Calendar API and Google Drive API.
-2. OAuth consent screen: add your app name, support email, privacy policy and terms links. Add the scopes the app asks for: `gmail.send`, `calendar.readonly`, `drive.file`, and (only when `GOOGLE_READ_ACCESS=true`) `gmail.readonly` and, for whole-Drive reading, `drive.readonly`.
+2. OAuth consent screen: add your app name, support email, privacy policy and terms links. Add the scopes the app asks for: `gmail.send`, `calendar.events.readonly`, `drive.file`, and (only when `GOOGLE_READ_ACCESS=true`) `gmail.readonly` and, for whole-Drive reading, `drive.readonly`.
 3. Credentials > Create OAuth client ID > Web application. Add **both** authorised redirect URIs (exactly, with https): `BASE_URL/api/apps/google/callback` (connecting Gmail, Calendar, Drive) and `BASE_URL/api/auth/google/callback` ("Continue with Google").
 4. Put the client id and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
    **For Drive files people pick** (the lighter way to offer Drive): APIs and services > enable the **Google Picker API**. Credentials > Create credentials > **API key**, then restrict it: API restrictions = Google Picker API only; Website restrictions = `BASE_URL/*` and `https://docs.google.com/*`. Put it in `GOOGLE_PICKER_KEY`. A browser API key is not a secret, but the restrictions are what keep it yours. Nothing else is needed: the project number comes from your client id.
@@ -194,7 +194,7 @@ Two ways, and you can use both:
 
 | What Aiki asks for | Google's tier | What it needs |
 |---|---|---|
-| `calendar.readonly` (see events) | Sensitive | Google's app verification |
+| `calendar.events.readonly` (see events only: not your list of calendars or their settings; connections made earlier with `calendar.readonly` keep working) | Sensitive | Google's app verification |
 | `gmail.send` (send approved email) | Sensitive | Google's app verification |
 | `gmail.readonly` (search and read email) | **Restricted** | Verification **plus an annual third-party security assessment (CASA)** |
 | `drive.file` (only files the person picks in Google's file picker) | Non-sensitive | No scope review by Google |
@@ -321,7 +321,7 @@ file signature, up to the usual upload size). Everyone in the workspace can open
 - Unread counts, edit and delete your own messages (the chat shows that a message was edited or deleted), and a chat updates live.
 
 **Calls and meetings** (the *Calls* item). Audio or video, one-to-one or a group, started from a chat or as a meeting you set up for later.
-- **Up to 12 people** (`CALL_MAX_PEOPLE`). **Raise a hand** (the host sees who is waiting, in order, and can lower hands), send **emoji reactions** that float up on your tile,
+- **Up to 12 people** (`CALL_MAX_PEOPLE`). **Share a screen**, **raise a hand** (the host sees who is waiting, in order, and can lower hands), send **emoji reactions** that float up on your tile,
   **chat inside the call**, and write **notes**.
 - **Documented, not cleared.** Every call and meeting keeps a permanent record: who was invited, who joined and left and for how long, the
   notes and the in-call chat. Nobody can edit or delete a record, a note or a message. An admin cannot see a private one-to-one call they were not on.
@@ -331,7 +331,14 @@ file signature, up to the usual upload size). Everyone in the workspace can open
 - **How it works, and its limits.** Sound and picture go straight between people's devices (WebRTC, every person to every other person) and do not pass
   through Aiki, so there is nothing to pay for. Aiki only passes the small setup messages, by short polling (about one request every 1 to 2.5 seconds
   per person on a call, which matters on serverless hosting). The picture is sent smaller as more people join. Some networks block direct connections:
-  set up a TURN relay (`CALL_TURN_*`) for those. There is no screen sharing yet.
+  set up a TURN relay (`CALL_TURN_*`) for those.
+- **Sharing a screen.** A *Share* button (on browsers that can share a screen: Chrome, Edge, Firefox and Safari on a computer; most phones cannot start a share but can watch one)
+  shows a window, tab or screen to everyone. One person shares at a time (the server enforces it), the host or an admin can stop someone's share, everyone sees the screen big
+  with the faces in a strip beside it (under it on a phone), and a recording made during a share has the screen in it. The record notes who shared and for how long. The picture is
+  sent sharp but with few frames, and smaller as more people join, because the sharer sends a copy to each person. There is no sound from the shared screen yet, and the
+  browser's own screen picker is the only part that is not tested here.
+- **Meetings and calendars.** A meeting set up for later has an *Add to Google Calendar* button (a link that opens Google Calendar with the title, time and agenda filled in) and a
+  calendar file for Apple, Outlook and others. Neither needs a Google permission. Aiki does not ask how long a meeting is, so the calendar entry is half an hour.
 
 ## Scaling
 
@@ -379,9 +386,9 @@ cd web && python build.py                                        # offline-app t
 
 pip install playwright && playwright install chromium            # browser tests of the whole product
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
-for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home t20_talk t21_calls t22_big_call; do python $t.py; done
+for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home t20_talk t21_calls t22_big_call t23_screenshare; do python $t.py; done
 # t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
-# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library; t18_drive_picker.py needs a server started with `GOOGLE_READ_ACCESS=false GOOGLE_PICKER_KEY=AIzaSyE2eKey GOOGLE_PROJECT_NUMBER=123456789012` and walks Drive through choosing, using and removing files with a fake picker; t19_back_home.py covers going Back after Google sign-up and the way home; t20_talk.py covers team chat; t21_calls.py runs three real browsers (one a phone) through a call with fake camera and microphone, checking real sound and picture, hands, reactions, chat, notes, recording and the call record; t22_big_call.py puts ten people on one call;
+# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library; t18_drive_picker.py needs a server started with `GOOGLE_READ_ACCESS=false GOOGLE_PICKER_KEY=AIzaSyE2eKey GOOGLE_PROJECT_NUMBER=123456789012` and walks Drive through choosing, using and removing files with a fake picker; t19_back_home.py covers going Back after Google sign-up and the way home; t20_talk.py covers team chat; t21_calls.py runs three real browsers (one a phone) through a call with fake camera and microphone, checking real sound and picture, hands, reactions, chat, notes, recording and the call record; t22_big_call.py puts ten people on one call; t23_screenshare.py has three real browsers share a screen (a moving picture drawn on a canvas stands in for the browser's own screen picker);
 # fit_audit.py opens every screen at ten device sizes and reports anything cut off or too small to tap (add `quick` for four sizes). (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)
 # Point a test at another server with AIKI_URL=http://localhost:8766
 ```
