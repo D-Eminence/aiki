@@ -25,7 +25,7 @@ Read this before you launch.
 | Team work: reviews with star ratings, streaks, penalties, files on to-dos, policies to agree to | Built and tested (server tests and a two-person browser test). Penalty amounts in naira are **records only**: Aiki never collects money |
 | Claude helper with tools (to-dos, files, routines, email drafts) | Built. Tested against a **scripted fake of the Claude API**, not the live one |
 | Routines on a schedule, results to Inbox | Built and tested (claiming, no double runs). Real scheduled runs need a Claude key |
-| Gmail, Calendar, Drive | Built. Tested against a **fake Google**, not the live one |
+| Gmail, Calendar, Drive (Drive files the person picks in Google's file picker, or the whole Drive read-only) | Built. Tested against a **fake Google**, not the live one. The real Google Picker has never been opened from here, because this workspace cannot reach Google |
 | Paystack plans, webhook, cancel | Built. Tested against a **fake Paystack**, not the live one |
 | Email (SMTP) | Built. Tested with an in-memory outbox, **not a real mail server** |
 | S3 file storage | Written, **not tested against a real bucket** |
@@ -151,7 +151,10 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `GOOGLE_SIGNIN` | `false` hides "Continue with Google" on the sign-in and sign-up screens. Default `true` |
 | `GOOGLE_APPS` | Which Google apps can be connected: any of `gmail`, `gcal`, `gdrive`. Default all three. An app left out shows as "Coming soon" |
 | `FREE_FOR_ALL` | `true` (default) = the Free plan has no limits. `false` = the Free limits in `plans.py` apply. Paid plans always keep theirs |
-| `GOOGLE_READ_ACCESS` | `false` = send-only Gmail, no Drive: avoids Google's restricted scopes (see above). Default `true` |
+| `GOOGLE_READ_ACCESS` | `false` = send-only Gmail and no whole-Drive reading: avoids Google's restricted scopes (see above). Drive still works through the file picker if that is set up. Default `true` |
+| `GOOGLE_DRIVE_ACCESS` | `auto` (default) = the whole Drive read-only while `GOOGLE_READ_ACCESS=true`, files the person picks once it is `false`. `picked` forces the picker (even with reading on, so Gmail search can stay on while Drive stays small). `all` is whole-Drive read-only, and is ignored when reading is off |
+| `GOOGLE_PICKER_KEY` | A browser API key for the Google Picker (not secret; see the Google steps). Without it, picked-file Drive shows as "Coming soon" |
+| `GOOGLE_PROJECT_NUMBER` | The Google Cloud project number (digits, not the project id). Leave empty: it is read from the start of `GOOGLE_CLIENT_ID` (`123456789012-abc.apps.googleusercontent.com` gives `123456789012`). Set it only if yours does not start that way |
 | `PAYSTACK_SECRET_KEY`, `PAYSTACK_PLAN_PLUS`, `PAYSTACK_PLAN_BUSINESS` | Turns on paid plans |
 | `SMTP_*`, `MAIL_FROM` | Email for invitations, password reset, routine results. Without SMTP, the invite dialog shows the link to share by hand |
 | `REQUIRE_EMAIL_VERIFICATION` | Make people confirm their email before signing in (needs SMTP). They type a 6-digit code (15 minutes, 5 tries) or click the link in the same email |
@@ -169,9 +172,10 @@ Two ways, and you can use both:
 
 ### Google (Gmail, Calendar, Drive)
 1. In Google Cloud Console create a project, then APIs and services > enable the Gmail API, Google Calendar API and Google Drive API.
-2. OAuth consent screen: add your app name, support email, privacy policy and terms links. Add the scopes the app asks for: `gmail.send`, `calendar.readonly`, and (when `GOOGLE_READ_ACCESS=true`) `gmail.readonly` and `drive.readonly`.
+2. OAuth consent screen: add your app name, support email, privacy policy and terms links. Add the scopes the app asks for: `gmail.send`, `calendar.readonly`, `drive.file`, and (only when `GOOGLE_READ_ACCESS=true`) `gmail.readonly` and, for whole-Drive reading, `drive.readonly`.
 3. Credentials > Create OAuth client ID > Web application. Add **both** authorised redirect URIs (exactly, with https): `BASE_URL/api/apps/google/callback` (connecting Gmail, Calendar, Drive) and `BASE_URL/api/auth/google/callback` ("Continue with Google").
 4. Put the client id and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+   **For Drive files people pick** (the lighter way to offer Drive): APIs and services > enable the **Google Picker API**. Credentials > Create credentials > **API key**, then restrict it: API restrictions = Google Picker API only; Website restrictions = `BASE_URL/*` and `https://docs.google.com/*`. Put it in `GOOGLE_PICKER_KEY`. A browser API key is not a secret, but the restrictions are what keep it yours. Nothing else is needed: the project number comes from your client id.
 5. Set `GOOGLE_APPS` to the apps whose API you enabled in step 1 (for example `gmail`). The others show as "Coming soon" instead of failing at Google.
 6. OAuth consent screen > Audience: **Publish app** (move it from Testing to In production). In Testing mode only the test users you list can sign in or connect, and connections expire after about a week.
 
@@ -184,18 +188,28 @@ Two ways, and you can use both:
 | `calendar.readonly` (see events) | Sensitive | Google's app verification |
 | `gmail.send` (send approved email) | Sensitive | Google's app verification |
 | `gmail.readonly` (search and read email) | **Restricted** | Verification **plus an annual third-party security assessment (CASA)** |
-| `drive.readonly` (find and read files) | **Restricted** | Verification **plus the same assessment** |
+| `drive.file` (only files the person picks in Google's file picker) | Non-sensitive | No scope review by Google |
+| `drive.readonly` (find and read the whole Drive, only with `GOOGLE_DRIVE_ACCESS=all`) | **Restricted** | Verification **plus the same assessment** |
 
 Until Google verifies the app, only people you list as test users can connect (and in "Testing" mode Google expires their
 connection after about a week), and everyone else sees an "unverified app" warning. Verification needs a privacy policy, a
 public home page, and a demo video of the permissions in use. The security assessment for restricted scopes is the slow and
 costly part. Check Google's current rules and prices before you plan a launch date.
 
-That is why there is a switch. **`GOOGLE_READ_ACCESS=false`** makes Aiki ask Google only for the two sensitive scopes: Gmail
-becomes send-only (helpers still draft emails and you approve and send them), Calendar stays, and Google Drive is hidden as
-"coming soon". Helpers get no email-search or Drive tools. You can launch publicly on the lighter verification, then set it back to
-`true` (the default) once you have been through the assessment. People who connected Gmail under the old setting keep working,
+That is why there is a switch. **`GOOGLE_READ_ACCESS=false`** makes Aiki ask Google only for the two sensitive scopes plus the
+non-sensitive `drive.file`: Gmail becomes send-only (helpers still draft emails and you approve and send them), Calendar stays, and
+helpers get no email-search tool. Google Drive switches to **picked files**: the person presses "Choose files" under Apps, Google
+Drive, picks files in Google's own picker, and helpers can search and read only those files, never anything else in the Drive.
+(Without `GOOGLE_PICKER_KEY` Drive shows as "coming soon" instead.) You can launch publicly on the lighter verification, then set it
+back to `true` (the default) once you have been through the assessment. People who connected Gmail under the old setting keep working,
 and the helpers simply stop using the reading tools while the switch is off.
+
+How picked files work, and what to expect:
+- Only the person who connected Drive can choose files for that connection. Readable types only: Google Docs, Sheets and Slides, and text, CSV, JSON and Markdown files. At most 20 files per picking session and 100 per connection.
+- The picker opens in a full-screen frame inside Aiki (its page, `/drive-picker`, has its own content-security policy listing Google's picker hosts). The server hands it a token that holds only `drive.file`, and checks every picked file with Google before it is stored in `drive_picks`.
+- Taking a file off the list stops helpers using it. Google keeps the per-file permission until the person disconnects Drive (or removes Aiki in their Google account), because Google offers no way for an app to withdraw one file.
+- Someone who connected the whole Drive earlier must disconnect and reconnect once the server is in picked mode, because their old connection never held `drive.file`.
+- If the picker shows a blank frame on your real Google project, open the browser console: it names any host the policy blocked, and the list is `PICKER_CSP` in `server/aiki/routers/apps.py`.
 
 ### Paystack (plans, in naira)
 1. In Paystack, create two **Plans** (monthly): Plus and Business. The amounts must match `server/aiki/services/plans.py` (default 5,000 and 25,000 naira).
@@ -330,15 +344,15 @@ business (the governing law is Nigeria), and get a lawyer to review them.
 ```bash
 cd server && pip install -r requirements-dev.txt
 export DATABASE_URL=postgresql://USER@localhost:5432/aiki_test   # a throwaway database: tests wipe it
-python -m pytest                                                 # ~230 tests: auth, sync, files, helper, follow-up, routines, Google, Google sign-in, email codes, billing, team reviews, policies, polls and documents
+python -m pytest                                                 # ~250 tests: auth, sync, files, helper, follow-up, routines, Google, Google sign-in, email codes, billing, team reviews, policies, polls and documents, Drive picked files, starter templates, going back from Google
 
-cd web && python build.py                                        # offline-app tests: python test/t1.py ... t11.py
+cd web && python build.py                                        # offline-app tests: python test/t1.py ... t12_templates.py
 
 pip install playwright && playwright install chromium            # browser tests of the whole product
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
-for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs; do python $t.py; done
+for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home; do python $t.py; done
 # t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
-# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library;
+# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library; t18_drive_picker.py needs a server started with `GOOGLE_READ_ACCESS=false GOOGLE_PICKER_KEY=AIzaSyE2eKey GOOGLE_PROJECT_NUMBER=123456789012` and walks Drive through choosing, using and removing files with a fake picker; t19_back_home.py covers going Back after Google sign-up and the way home;
 # fit_audit.py opens every screen at ten device sizes and reports anything cut off or too small to tap (add `quick` for four sizes). (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)
 # Point a test at another server with AIKI_URL=http://localhost:8766
 ```
