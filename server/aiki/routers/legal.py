@@ -30,6 +30,7 @@ p,li{margin:8px 0}
 ul{padding-left:1.3em}
 .muted{opacity:.7;font-size:14px}
 a{color:LinkText}
+@media (pointer:coarse){header a,footer a{display:inline-block;padding:12px 8px}nav a{margin-right:8px}}
 """
 
 

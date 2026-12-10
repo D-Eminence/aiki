@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     # Shown on the /privacy and /terms pages.
     legal_name: str = "Aiki"
     landing_page: bool = True  # LANDING_PAGE: show the welcome page at "/" to people who have not signed in
+    pwa: bool = True  # PWA: let people install Aiki on their device and open it with no connection. false removes it and clears devices that have it
     legal_contact_email: str = ""
     # false (default) = people cannot add their own Claude API key. The platform key (ANTHROPIC_API_KEY) does all the work, nobody sees
     # a key field, and a key that was saved earlier is ignored. true = workspace owners and admins may add their own key.

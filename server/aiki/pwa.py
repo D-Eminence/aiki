@@ -1,0 +1,199 @@
+"""Install and offline support: the web manifest, the app icons and the service worker.
+
+The manifest and icons are what let a phone or laptop "install" Aiki as an app. The service worker keeps a copy of the app
+on the device so it still opens with no connection. It never keeps API answers: the data itself is kept by the app (see
+`offlineCopy` in web/src/js/02-sync.js). PWA=false removes all of it and tells devices that already have it to clear it out.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse, Response
+
+from .config import get_settings
+
+router = APIRouter(tags=["pwa"])
+
+WEB = Path(__file__).resolve().parent.parent.parent / "web"
+ICONS = WEB / "src" / "icons"
+ICON_FILES = {"icon-192.png", "icon-512.png", "maskable-512.png", "apple-touch-icon.png"}
+START = "/?app=1"
+
+MANIFEST = {
+    "id": START,
+    "name": "Aiki",
+    "short_name": "Aiki",
+    "description": "Say it once. Get it done. AI helpers that do the work and ask before anything leaves the app.",
+    "start_url": START,
+    "scope": "/",
+    "display": "standalone",
+    "display_override": ["standalone", "minimal-ui"],
+    "orientation": "any",
+    "background_color": "#FAF8F4",
+    "theme_color": "#3340A3",
+    "lang": "en",
+    "dir": "ltr",
+    "categories": ["productivity", "business"],
+    "prefer_related_applications": False,
+    "icons": [
+        {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    ],
+    "shortcuts": [
+        {"name": "Today", "url": "/?app=1#/today", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"}]},
+        {"name": "Chat with a helper", "short_name": "Chat", "url": "/?app=1#/chat", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"}]},
+        {"name": "To-dos", "url": "/?app=1#/todos", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"}]},
+    ],
+}
+
+# What the worker keeps for the "no connection" case: the app itself and the plain pages. Never anything under /api/.
+SW = r"""/* Aiki service worker. Version: __VERSION__ */
+const V = '__VERSION__';
+const SHELL = 'aiki-shell-' + V;
+const APP = '/__app', LANDING = '/__landing';           // cache keys, not real addresses
+const PAGES = new Set(['/about', '/privacy', '/terms']);
+const WARM = ['/?app=1', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png', '/about', '/privacy', '/terms'];
+const SLOW_MS = 5000;
+
+self.addEventListener('install', e => {
+  e.waitUntil((async () => {
+    const c = await caches.open(SHELL);
+    // each one on its own: a miss must not stop the worker from installing
+    await Promise.all(WARM.map(async u => {
+      try {
+        const res = await fetch(new Request(u, {cache: 'reload'}));
+        if (!res.ok) return;
+        const key = u === '/?app=1' ? APP : u;
+        await c.put(key, res);
+      } catch (_) {}
+    }));
+    await self.skipWaiting();
+  })());
+});
+
+self.addEventListener('activate', e => {
+  e.waitUntil((async () => {
+    for (const k of await caches.keys()) if (k.startsWith('aiki-') && k !== SHELL) await caches.delete(k);
+    await self.clients.claim();
+  })());
+});
+
+function keyOf(url, res) {
+  if (url.pathname === '/') {
+    const kind = res.headers.get('x-aiki-page');
+    return kind === 'app' ? APP : kind === 'landing' ? LANDING : null;
+  }
+  return PAGES.has(url.pathname) ? url.pathname : null;
+}
+
+async function remember(url, res) {
+  const key = keyOf(url, res);
+  if (!key || !res.ok) return;
+  const c = await caches.open(SHELL);
+  await c.put(key, res);
+}
+
+async function stored(url) {
+  const c = await caches.open(SHELL);
+  const o = {ignoreVary: true};
+  if (url.pathname === '/') return (await c.match(APP, o)) || (await c.match(LANDING, o));
+  return c.match(url.pathname, o);
+}
+
+function offlinePage() {
+  const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aiki is offline</title>' +
+    '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box;font:16px/1.5 system-ui,sans-serif;background:#FAF8F4;color:#1d1b2e;text-align:center}' +
+    'main{max-width:360px}h1{font-size:24px;margin:0 0 8px}p{margin:0 0 20px;color:#555}button{font:inherit;padding:12px 20px;border-radius:12px;border:0;background:#3340A3;color:#fff;min-height:44px}</style></head>' +
+    '<body><main><h1>You are offline</h1><p>Aiki is not saved on this device yet. Connect to the internet once and open Aiki, and it will open without a connection from then on.</p>' +
+    '<button onclick="location.reload()">Try again</button></main></body></html>';
+  return new Response(html, {status: 503, headers: {'content-type': 'text/html; charset=utf-8'}});
+}
+
+async function page(e, req, url) {
+  // the network first, so people always get the newest app; the saved copy answers when the network fails or is slow
+  const live = fetch(req).then(res => { try { e.waitUntil(remember(url, res.clone()).catch(() => {})); } catch (_) {} return res; });
+  const slow = new Promise(r => setTimeout(() => r(null), SLOW_MS));
+  const first = await Promise.race([live.catch(() => undefined), slow]);
+  if (first) return first;
+  const hit = await stored(url);
+  if (hit) { e.waitUntil(live.catch(() => {})); return hit; }
+  return first === null ? live.catch(() => offlinePage()) : offlinePage();
+}
+
+async function fixed(req) {
+  const c = await caches.open(SHELL);
+  const hit = await c.match(req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res.ok) await c.put(req, res.clone());
+  return res;
+}
+
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  if (req.mode === 'navigate') return e.respondWith(page(e, req, url));
+  if (url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/icons/')) e.respondWith(fixed(req).catch(() => Response.error()));
+});
+"""
+
+# Served when PWA=false: a worker that removes itself and everything it kept.
+SW_OFF = """/* Aiki: offline support is switched off on this server. This worker clears itself away. */
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (k.startsWith('aiki-')) await caches.delete(k);
+  await self.registration.unregister();
+  for (const c of await self.clients.matchAll()) c.navigate(c.url);
+})()));
+"""
+
+
+_STAMP: dict = {}
+
+
+def version() -> str:
+    """Changes whenever the app, the welcome page or this worker changes, so devices pick up the new copy."""
+    files = [f for f in sorted((WEB / "src").rglob("*")) if f.is_file() and f.suffix in {".js", ".css", ".html"}]
+    key = tuple((str(f), f.stat().st_mtime_ns) for f in files) + (SW, json.dumps(MANIFEST, sort_keys=True), str(Path(__file__).with_name("landing.py").stat().st_mtime_ns))
+    cache = _STAMP
+    if cache.get("key") != key:
+        h = hashlib.sha256()
+        for f in files:
+            h.update(f.read_bytes())
+        h.update(SW.encode())
+        h.update(json.dumps(MANIFEST, sort_keys=True).encode())
+        h.update(Path(__file__).with_name("landing.py").read_bytes())
+        cache.update(key=key, v=h.hexdigest()[:12])
+    return cache["v"]
+
+
+def enabled() -> bool:
+    return bool(get_settings().pwa)
+
+
+@router.get("/manifest.webmanifest")
+def manifest():
+    if not enabled():
+        raise HTTPException(404)
+    return Response(json.dumps(MANIFEST, separators=(",", ":")), media_type="application/manifest+json",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
+@router.get("/icons/{name}")
+def icon(name: str):
+    if not enabled() or name not in ICON_FILES:
+        raise HTTPException(404)
+    return Response((ICONS / name).read_bytes(), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/sw.js")
+def service_worker():
+    # The browser checks this file for changes. It must come from "/" to cover the whole app, and must never be kept by a cache.
+    body = SW.replace("__VERSION__", version()) if enabled() else SW_OFF
+    return Response(body, media_type="text/javascript", headers={"Cache-Control": "no-cache, max-age=0", "Service-Worker-Allowed": "/"})

@@ -8,6 +8,15 @@ const HIDE={routine:['runs','next','last','lastError','running'],file:['size','m
 const APPENDS=new Set(['comments','log','thread','steps']);
 const ORDER=['helper','ability','space','folder','todo','routine','chat','inbox','approval','activity'];
 const CACHE_V=1;
+const OFFLINE_KEY='offline:copy';
+/* a tiny store for the on-device copy (IndexedDB). Separate from `idb`, which server mode points at the server's files. */
+const kv={
+  db:null,
+  open(){return new Promise((res,rej)=>{if(this.db)return res(this.db);try{const r=indexedDB.open('aiki-offline',1);r.onupgradeneeded=()=>r.result.createObjectStore('k');r.onsuccess=()=>{this.db=r.result;res(this.db)};r.onerror=()=>rej(r.error)}catch(e){rej(e)}})},
+  async put(k,v){const d=await this.open();await new Promise((res,rej)=>{const t=d.transaction('k','readwrite');t.objectStore('k').put(v,k);t.oncomplete=res;t.onerror=t.onabort=()=>rej(t.error)})},
+  async get(k){const d=await this.open();return new Promise((res,rej)=>{const q=d.transaction('k').objectStore('k').get(k);q.onsuccess=()=>res(q.result===undefined?null:q.result);q.onerror=()=>rej(q.error)})},
+  async del(k){try{const d=await this.open();await new Promise(res=>{const t=d.transaction('k','readwrite');t.objectStore('k').delete(k);t.oncomplete=t.onerror=t.onabort=()=>res()})}catch(e){}}
+};
 const fieldsOf=(kind,e)=>{const hide=HIDE[kind]||[],f={};for(const k in e){if(k==='id'||k==='msgs'||k[0]==='_'||hide.includes(k)||e[k]===undefined)continue;f[k]=JSON.stringify(e[k])}return f};
 const dataOf=(kind,e)=>{const hide=HIDE[kind]||[],d={};for(const k in e){if(k==='id'||k==='msgs'||k[0]==='_'||hide.includes(k)||e[k]===undefined)continue;d[k]=e[k]}return JSON.parse(JSON.stringify(d))};
 const isAppend=(o,n)=>{try{const a=JSON.parse(o),b=JSON.parse(n);return Array.isArray(a)&&Array.isArray(b)&&b.length>a.length&&JSON.stringify(b.slice(0,a.length))===o}catch(e){return false}};
@@ -84,10 +93,10 @@ const Sync={
         if(res.rejected.length||(res.patches||[]).length)bgRerender();
       }
       for(const f of uploads){if(db.cur!==wid)return;await this.upload(f)}
-      this.retryN=0;this.persist()
+      this.retryN=0;this.persist();this.saveCopy()
     }catch(e){
       if(e instanceof ApiError){
-        if(e.status===0||e.status>=500||e.status===429){this.retry(e.status===429?15000:0);this.persist();throw e}
+        if(e.status===0||e.status>=500||e.status===429){this.retry(e.status===429?15000:0);this.persist();this.saveCopy();throw e}
         if(e.status===404&&/not_found/.test(e.code)){this.lost();return}
         if(e.status!==401){toast(e.message,'err')}
       }else console.error(e);
@@ -145,7 +154,7 @@ const Sync={
       if(db.cur!==wid)return;
       changed=this.applyPull(r)||changed;this.cursor=r.cursor;more=r.more}
     const n=this.msgNote;this.msgNote=null;
-    if(changed)afterRemote(n)},
+    if(changed){afterRemote(n);this.saveCopy()}},
   applyPull(r){
     let ch=false;
     for(const d of r.deletes||[])ch=this.applyDelete(d)||ch;
@@ -224,10 +233,25 @@ const Sync={
       const j=JSON.parse(localStorage.getItem('aiki.srv.'+SRV.user.id+'.'+wid)||'null');
       if(!j||j.v!==CACHE_V||!j.ws||j.ws.id!==wid)return null;return j
     }catch(e){return null}},
-  revive(j){this.reset();for(const k in j.sh)this.sh[k]=new Map(j.sh[k]);this.cursor=j.cursor||0;this.prof=j.prof||null}
+  revive(j){this.reset();for(const k in j.sh)this.sh[k]=new Map(j.sh[k]);this.cursor=j.cursor||0;this.prof=j.prof||null},
+
+  /* ----- a copy of the open workspace, so the installed app can open with no connection ----- */
+  offT:null,
+  saveCopy(){
+    if(!SRV.ready||!SRV.user||!db||!W()||!this.prof||(typeof PWA!=='undefined'&&!PWA.on()))return;
+    clearTimeout(this.offT);
+    this.offT=setTimeout(()=>{
+      if(!SRV.ready||!SRV.user||!db||!W()||!this.prof)return;
+      try{
+        const sh={};for(const k in this.sh)sh[k]=[...this.sh[k]];
+        kv.put(OFFLINE_KEY,JSON.stringify({v:CACHE_V,t:Date.now(),user:SRV.user,wid:db.cur,ws:W(),sh,cursor:this.cursor,prof:this.prof})).catch(()=>{})
+      }catch(e){}},1500)},
+  async loadCopy(){
+    try{const j=JSON.parse((await kv.get(OFFLINE_KEY))||'null');return j&&j.v===CACHE_V&&j.user&&j.ws&&j.ws.id===j.wid?j:null}catch(e){return null}},
+  dropCopy(){clearTimeout(this.offT);return kv.del(OFFLINE_KEY)}
 };
 addEventListener('pagehide',()=>{try{Sync.persist()}catch(e){}});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){try{Sync.persist()}catch(e){}}else if(SRV.ready){Sync.kick()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){try{Sync.persist();Sync.saveCopy()}catch(e){}}else if(SRV.ready){Sync.kick()}});
 
 /* ---------- workspace details that come from the server and are not edited as items ---------- */
 function applyMeta(m){

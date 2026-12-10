@@ -11,7 +11,7 @@ t.ok(pg.is_disabled('[data-act=helperAbil][data-a=payments]'),'unfinished abilit
 pg.fill('textarea[data-ch=helperInstr]','Be brief'); pg.press('textarea[data-ch=helperInstr]','Tab'); pg.wait_for_timeout(200); t.ok([x for x in t.ws()['helpers'] if x['name']=='Invoice chaser'][0]['instr']=='Be brief','instructions saved')
 # ability gating in chat
 pg.click('[data-act=helperAbil][data-a=todo]'); pg.wait_for_timeout(100)
-pg.click('[data-act=chatWith]'); pg.wait_for_timeout(300); t.chat('Add a to-do to chase Kemi'); lh=t.last_helper(); t.ok("can't do that yet" in lh and 'Manage to-dos' in lh,'disabled ability blocks action honestly: '+lh.replace('\n',' ')[:140])
+pg.click('[data-act=chatWith]'); pg.wait_for_timeout(300); t.chat('Add a to-do to call Kemi'); lh=t.last_helper(); t.ok("can't do that yet" in lh and 'Manage to-dos' in lh,'disabled ability blocks action honestly: '+lh.replace('\n',' ')[:140])
 t.ok(len([x for x in t.ws()['todos'] if 'Kemi' in x['title']])==0,'no to-do created when ability off')
 # abilities page
 pg.evaluate('location.hash="#/abilities"'); pg.wait_for_timeout(250); pg.click('[data-act=newAbility]'); pg.fill('#na_n','Write in Hausa'); pg.fill('#na_d','Write customer messages in Hausa'); pg.click('.ak-dialog >> text=Add ability'); pg.wait_for_timeout(250)

@@ -4,14 +4,22 @@ async function detectServer(){
   if(location.protocol==='file:')return null;
   try{
     const r=await fetch('/api/config',{credentials:'same-origin',headers:{'X-Requested-With':'aiki-web'}});
-    if(!r.ok)return null;const j=await r.json();return j&&j.server===true?j:null
-  }catch(e){return null}}
+    if(!r.ok)return null;const j=await r.json();
+    if(j&&j.server===true){try{localStorage.setItem('aiki.off.cfg',JSON.stringify(j))}catch(e){}return j}
+    return null
+  }catch(e){
+    /* no connection: reuse the settings this device saw last time, so the installed app opens instead of the plain offline app */
+    try{const c=JSON.parse(localStorage.getItem('aiki.off.cfg')||'null');if(c&&c.server===true)return c}catch(_){}
+    return null}}
 async function bootServer(cfg){
   SRV.on=true;SRV.cfg=cfg;loadPlansFromConfig();applyAppsConfig();db=serverFresh();Sync.reset();installServerBlobs();
   applyTheme();route=parseHash();
   $('#app').innerHTML=authShell('<p class="ak-muted" role="status">Loading…</p>');
+  PWA.start();
+  /* a sign-out made while offline could not reach the server: finish it now */
+  try{if(localStorage.getItem('aiki.logout')){await POST('/api/auth/logout',{});localStorage.removeItem('aiki.logout')}}catch(e){if(!(e instanceof ApiError&&e.status===0))try{localStorage.removeItem('aiki.logout')}catch(_){}}
   let me=null;
-  try{me=await GET('/api/auth/me')}catch(e){if(e instanceof ApiError&&e.status===0){renderOffline();return}}
+  try{me=await GET('/api/auth/me')}catch(e){if(e instanceof ApiError&&e.status===0){if(!(await bootFromCopy()))renderOffline();return}}
   addEventListener('hashchange',()=>{if(SRV.on)handleReturnParams()});
   route=parseHash();
   /* coming back from "Continue with Google": the server put the result in the address (?g=reason, ?joined=workspace, ?gnote=...) */
@@ -26,7 +34,7 @@ async function bootServer(cfg){
       if(joined)toast('You joined the workspace.');
       if(gnote==='takeover')toast('You are signed in with Google. The old password on this account was turned off. Use "Forgot your password?" if you want one again.');
       if(gerr)toast(GERR[gerr]||'Google sign-in did not finish.','err')
-    }catch(e){console.error(e);if(e instanceof ApiError&&e.status===0)renderOffline();else{ui.auth={mode:'login',err:e.message};SRV.ready=false;renderGate()}}
+    }catch(e){console.error(e);if(e instanceof ApiError&&e.status===0){if(!(await bootFromCopy()))renderOffline()}else{ui.auth={mode:'login',err:e.message};SRV.ready=false;renderGate()}}
   }else{route=parseHash();ui.auth=ui.auth||{mode:'login'};if(gerr)ui.auth.err=GERR[gerr]||'Google sign-in did not finish.';renderGate()}}
 const GERR={off:'Google sign-in is not available right now.',busy:'Too many tries. Wait a minute and try again.',state:'That Google sign-in expired or was opened in a different browser. Try again.',denied:'Google sign-in was cancelled.',failed:'Google could not finish signing you in. Try again in a moment.',unverified:'Google says that email address is not confirmed, so it cannot be used here.',closed:'New sign-ups are closed right now. If someone invited you, open the link in their invitation.',disabled:'This account is turned off.',other:'That email is already linked to a different Google account.',invite:'This invitation is no longer valid.',invite_email:'That invitation was sent to a different email address than the Google account you picked.'};
 function bootOffline(){

@@ -390,16 +390,17 @@ def _page() -> tuple[str, str]:
         '<title>Aiki · Say it once. Get it done.</title>'
         f'<meta name="description" content="{escape(desc)}"><meta name="theme-color" content="#3340A3"><meta name="robots" content="index,follow">'
         f'<link rel="canonical" href="{url}">'
+        + ('<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Aiki">' if s.pwa else '') +
         '<meta property="og:type" content="website"><meta property="og:site_name" content="Aiki"><meta property="og:title" content="Aiki · Say it once. Get it done.">'
         f'<meta property="og:description" content="{escape(desc)}"><meta property="og:url" content="{url}">'
         '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 96 96\'%3E%3Crect width=\'96\' height=\'96\' rx=\'24\' fill=\'%233340A3\'/%3E%3Cg fill=\'none\' stroke=\'%23fff\' stroke-width=\'7\' stroke-linecap=\'round\'%3E%3Cpath d=\'M24 70L36 58.5\'/%3E%3Cpath d=\'M44 50.8L56 39.3\'/%3E%3C/g%3E%3Ccircle cx=\'68\' cy=\'28\' r=\'7\' fill=\'%23F4A524\'/%3E%3C/svg%3E">'
         f"<style>{_fonts()}{CSS}</style><script>{REDIRECT_JS}</script></head><body>{ICONS}{_body()}</body></html>"
     )
-    csp = (f"default-src 'none'; script-src 'sha256-{h}'; style-src 'unsafe-inline'; font-src data:; img-src data:; "
+    csp = (f"default-src 'none'; script-src 'sha256-{h}'; style-src 'unsafe-inline'; font-src data:; img-src data: 'self'; manifest-src 'self'; "
            "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
     return html, csp
 
 
 def landing_response() -> HTMLResponse:
     html, csp = _page()
-    return HTMLResponse(html, headers={"Content-Security-Policy": csp, "Cache-Control": "no-cache", "Vary": "Cookie"})
+    return HTMLResponse(html, headers={"Content-Security-Policy": csp, "Cache-Control": "no-cache", "Vary": "Cookie", "X-Aiki-Page": "landing"})

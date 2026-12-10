@@ -113,6 +113,7 @@ def _csp(html: str) -> str:
         hashes.append("'sha256-" + base64.b64encode(hashlib.sha256(m.group(1).encode()).digest()).decode() + "'")
     return ("default-src 'self'; script-src " + " ".join(hashes or ["'self'"]) + "; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; "
+            "worker-src 'self'; manifest-src 'self'; "
             "base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
 
 
@@ -146,8 +147,9 @@ def create_app() -> FastAPI:
 
     from .landing import landing_response, wants_app
     from .routers import apps, auth, billing, chat, files, google_signin, internal, legal, meta, sync, workspaces, account
+    from . import pwa
     for r in (auth.router, workspaces.router, sync.router, files.router, chat.router, apps.router, billing.router, meta.router, account.router,
-              internal.router, google_signin.router, legal.router):
+              internal.router, google_signin.router, legal.router, pwa.router):
         app.include_router(r)
 
     @app.get("/healthz")
@@ -168,7 +170,7 @@ def create_app() -> FastAPI:
         if _page.get("m") != m:
             html = s.web_path.read_text(encoding="utf-8") if s.web_path.exists() else _build_from_src()
             _page.update(m=m, html=html, csp=_csp(html))
-        return HTMLResponse(_page["html"], headers={"Content-Security-Policy": _page["csp"], "Cache-Control": "no-cache"})
+        return HTMLResponse(_page["html"], headers={"Content-Security-Policy": _page["csp"], "Cache-Control": "no-cache", "X-Aiki-Page": "app"})
 
     @app.get("/api/{rest:path}")
     def api_404(rest: str):

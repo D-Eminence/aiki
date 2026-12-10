@@ -109,8 +109,9 @@ A.authVerifyCode=async f=>{
 async function serverSignOut(){
   let pending=0;try{await Sync.flush()}catch(e){}try{pending=Sync.pendingCount()}catch(e){}
   const go=async()=>{
-    Sync.stop();try{await POST('/api/auth/logout',{})}catch(e){}
+    Sync.stop();try{await POST('/api/auth/logout',{})}catch(e){if(e instanceof ApiError&&e.status===0){try{localStorage.setItem('aiki.logout','1')}catch(_){}}}
     try{localStorage.removeItem(Sync.cacheKey())}catch(e){}
+    Sync.dropCopy();SRV.fromCopy=false;
     markIn(false);
     SRV.ready=false;SRV.user=null;db=serverFresh();Sync.reset();ui.auth={mode:'login'};ui.authKey='';ui.chatId=null;
     history.replaceState(null,'',location.pathname+'#/');route=parseHash();renderGate()};

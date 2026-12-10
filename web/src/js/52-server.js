@@ -39,7 +39,7 @@ async function loadWorkspace(wid,o={}){
   applyMeta({name:ws.name,members:ws.members,apps:ws.apps,usage:ws.usage,ai:ws.ai,role:ws.role,plan:ws.plan,planStatus:ws.planStatus,planRenews:ws.planRenews,template:ws.template,seq:ws.seq});
   try{localStorage.setItem(lastWsKey(),wid)}catch(e){}
   SRV.ready=true;ui.chatId=null;ui.helperId=null;ui.draft='';ui.attach=[];
-  Sync.start();
+  Sync.start();Sync.saveCopy();
   if(cached){Sync.kick()}
   return ws}
 async function enterApp(user,o={}){
@@ -52,7 +52,7 @@ async function enterApp(user,o={}){
     catch(e){toast(e.message,'err')}}
   if(!wid){await finishNoWorkspace(true);return}
   try{await loadWorkspace(wid)}catch(e){
-    if(e instanceof ApiError&&e.status===0){renderOffline();return}
+    if(e instanceof ApiError&&e.status===0){if(!(await bootFromCopy()))renderOffline();return}
     if(e instanceof ApiError&&e.status===404){await finishNoWorkspace(true);return}
     throw e}
   if(o.invited||o.invite){db.user.onboarded=true;Sync.touch()}
@@ -68,8 +68,27 @@ async function finishNoWorkspace(announce){
     const me=await GET('/api/auth/me');setUser(me.user);await loadWorkspace(r.id);
     ui.auth=null;route=parseHash();renderCurrent(true);if(announce)toast('We made you a new workspace.')
   }catch(e){errToast(e)}}
+/* No connection at start-up: open the copy of the workspace this device kept the last time it was online. Changes made now
+   are kept as unsent edits and go to the server once the connection is back (see Sync). */
+async function bootFromCopy(){
+  const c=await Sync.loadCopy();if(!c)return false;
+  SRV.online=false;SRV.fromCopy=true;setUser(c.user);
+  const wid=c.wid,j=Sync.restore(wid)||c,ws=j.ws;
+  db.ws={[wid]:ws};db.cur=wid;Sync.revive(j);
+  applyMeta({name:ws.name,members:ws.members,apps:ws.apps,usage:ws.usage,ai:ws.ai,role:ws.role,plan:ws.plan,planStatus:ws.planStatus,planRenews:ws.planRenews,template:ws.template,seq:ws.seq});
+  SRV.ready=true;ui.chatId=null;ui.helperId=null;ui.draft='';ui.attach=[];
+  Sync.start();
+  ui.authKey='';ui.auth=null;ui.onb=null;
+  route=parseHash();
+  if(!location.hash||location.hash==='#'||location.hash==='#/')location.hash='#/today';
+  route=parseHash();renderCurrent(true);
+  return true}
+/* the connection is back: refresh who we are (plan, workspaces) and show the server's version of things */
+function leaveCopyMode(){
+  if(!SRV.fromCopy)return;
+  GET('/api/auth/me').then(r=>{setUser(r.user);SRV.fromCopy=false;if(typeof refreshChrome==='function')refreshChrome();Sync.kick()}).catch(()=>{})}
 function renderOffline(){
-  $('#app').innerHTML=authShell(`<div><h1 class="ak-h2" tabindex="-1">You are offline</h1><p class="ak-muted" style="margin:6px 0 0">Aiki could not reach the server. Check your internet connection and try again.</p></div><button type="button" class="ak-btn ak-btn--lg" data-act="reload">Try again</button>`)}
+  $('#app').innerHTML=authShell(`<div><h1 class="ak-h2" tabindex="-1">You are offline</h1><p class="ak-muted" style="margin:6px 0 0">Aiki could not reach the server, and this device has no saved copy of your workspace yet. Connect to the internet and sign in once, and Aiki will open without a connection from then on.</p></div><button type="button" class="ak-btn ak-btn--lg" data-act="reload">Try again</button>`)}
 async function switchServerWs(id){
   try{await Sync.flush()}catch(e){}
   try{await loadWorkspace(id);toast('Switched to '+W().name);go('/chat');renderCurrent(true)}catch(e){errToast(e)}}
@@ -281,7 +300,7 @@ A.srvExport=async el=>{
       Array.from({length:parts},(_,i)=>`<a class="ak-btn ak-btn--secondary" style="align-self:flex-start" href="/api/account/export?part=${i+1}" download>${ic('download','ak-ic--sm')} Part ${i+1} of ${parts}</a>`).join('')
   }catch(e){errToast(e)}finally{el.disabled=false}};
 A.srvDelAccount=()=>{const hp=db.user.hasPassword!==false;return dialog({title:'Delete your account?',body:`<p style="margin:0">This permanently deletes your account and the workspaces you own. It cannot be undone.</p>${hp?'<div class="ak-field"><label for="da1">Your password</label><input id="da1" name="p" type="password" class="ak-input" autocomplete="current-password" data-autofocus></div>':''}<div class="ak-field"><label for="da2">Type DELETE to confirm</label><input id="da2" name="c" class="ak-input" autocomplete="off"></div>`,actions:[{label:'Cancel',kind:'ghost'},{label:'Delete my account',kind:'danger',fn:async d=>{if(d.val('c').trim()!=='DELETE'){toast('Type DELETE in capital letters to confirm.','err');return false}
-  try{Sync.stop();await POST('/api/account/delete',{password:hp?d.val('p'):'',confirm:d.val('c').trim()});markIn(false);SRV.ready=false;SRV.user=null;db=serverFresh();Sync.reset();ui.auth={mode:'login',msg:'Your account was deleted.'};ui.authKey='';history.replaceState(null,'',location.pathname+'#/');route=parseHash();renderGate()}
+  try{Sync.stop();await POST('/api/account/delete',{password:hp?d.val('p'):'',confirm:d.val('c').trim()});markIn(false);Sync.dropCopy();SRV.ready=false;SRV.user=null;db=serverFresh();Sync.reset();ui.auth={mode:'login',msg:'Your account was deleted.'};ui.authKey='';history.replaceState(null,'',location.pathname+'#/');route=parseHash();renderGate()}
   catch(e){Sync.start();errToast(e);return false}}}]})};
 TS.developer=()=>{
   /* On the hosted app Aiki provides the AI: nobody types a Claude key. The key field only exists when the server allows it (ALLOW_OWN_API_KEY). */
@@ -301,5 +320,5 @@ CH.srvModel=el=>savePart({model:el.value.trim()},'Model saved');
 A.srvWeb=()=>savePart({webSearch:!(W().ai&&W().ai.webSearch)},'Saved');
 A.srvKeyRemove=()=>confirmDlg({title:'Remove your key?',text:SRV.cfg.ai?'Helpers go back to the key Aiki provides, with your plan\'s daily limit.':'Helpers go back to the built-in demo.',label:'Remove key',danger:true,fn:()=>{savePart({key:''},'Key removed')}});
 A.srvKeyTest=async el=>{const res=$('#key_res');el.disabled=true;const t=el.textContent;el.textContent='Testing…';res.textContent='';try{const r=await POST(WU('/ai/test'));res.textContent=r.message;res.style.color=r.ok?'var(--status-done-ink)':'var(--status-blocked-ink)'}catch(e){res.textContent=e.message;res.style.color='var(--status-blocked-ink)'}el.disabled=false;el.textContent=t};
-TS.about=()=>`<h2>About Aiki</h2><div class="ak-card ak-stack"><div class="ak-row">${LOGO(40)}<div><strong class="ak-h3">Aiki</strong><div class="ak-help">Version 1.0</div></div></div><div><strong>How it works</strong><ul style="margin:6px 0 0;padding-left:1.2em;font-size:14px;line-height:22px"><li>Your to-dos, files, chats, routines and settings are saved to your account and sync between your devices.</li><li>Helpers run on the Aiki server with Claude, and routines run on schedule even when you are offline.</li><li>Gmail, Google Calendar and Google Drive connect with your Google account.</li><li>If you lose your connection, you can keep working. Changes sync when you are back online.</li></ul></div><div><strong>Not ready yet</strong><ul style="margin:6px 0 0;padding-left:1.2em;font-size:14px;line-height:22px"><li>WhatsApp, Paystack, Flutterwave, Notion, Slack and GitHub are coming soon.</li><li>Screens are in English only for now.</li></ul></div><p class="ak-help" style="margin:0"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> · <a href="/terms" target="_blank" rel="noopener">Terms of Service</a></p><p class="ak-help" style="margin:0">Aiki is a working name that has not been checked for trademarks.</p></div><div class="ak-card ak-stack"><strong>Keyboard shortcuts</strong><div style="font-size:14px;line-height:28px"><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> search and commands<br><kbd>/</kbd> open search<br><kbd>Enter</kbd> send a message, <kbd>Shift</kbd> + <kbd>Enter</kbd> new line<br><kbd>Esc</kbd> close a window</div></div>`;
+TS.about=()=>`<h2>About Aiki</h2>${installCard()}<div class="ak-card ak-stack"><div class="ak-row">${LOGO(40)}<div><strong class="ak-h3">Aiki</strong><div class="ak-help">Version 1.0</div></div></div><div><strong>How it works</strong><ul style="margin:6px 0 0;padding-left:1.2em;font-size:14px;line-height:22px"><li>Your to-dos, files, chats, routines and settings are saved to your account and sync between your devices.</li><li>Helpers run on the Aiki server with Claude, and routines run on schedule even when you are offline.</li><li>Gmail, Google Calendar and Google Drive connect with your Google account.</li><li>If you lose your connection, you can keep working. Changes sync when you are back online.</li></ul></div><div><strong>Not ready yet</strong><ul style="margin:6px 0 0;padding-left:1.2em;font-size:14px;line-height:22px"><li>WhatsApp, Paystack, Flutterwave, Notion, Slack and GitHub are coming soon.</li><li>Screens are in English only for now.</li></ul></div><p class="ak-help" style="margin:0"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> · <a href="/terms" target="_blank" rel="noopener">Terms of Service</a></p><p class="ak-help" style="margin:0">Aiki is a working name that has not been checked for trademarks.</p></div><div class="ak-card ak-stack"><strong>Keyboard shortcuts</strong><div style="font-size:14px;line-height:28px"><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> search and commands<br><kbd>/</kbd> open search<br><kbd>Enter</kbd> send a message, <kbd>Shift</kbd> + <kbd>Enter</kbd> new line<br><kbd>Esc</kbd> close a window</div></div>`;
 document.addEventListener('focusin',e=>{const i=e.target;if(i&&i.dataset&&i.dataset.focus==='select'&&i.select)i.select()});

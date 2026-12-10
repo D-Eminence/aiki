@@ -42,11 +42,13 @@ button{cursor:pointer}
 .toolbar .ak-input{width:260px;max-width:100%}
 .grid{display:grid;gap:var(--space-4);grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
 .grid.g3{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
-.two{display:grid;gap:var(--space-4);grid-template-columns:1fr 1fr}
+.two{display:grid;gap:var(--space-4);grid-template-columns:repeat(2,minmax(0,1fr))}
+/* cards side by side only when each gets room to breathe; otherwise one under the other (a tablet beside the sidebar is narrow) */
+.two.cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
 @media(max-width:767px){.two{grid-template-columns:1fr}.pagehead h1{font-size:24px;line-height:30px}.toolbar .ak-input{width:100%}}
 .card-h{display:flex;align-items:center;gap:var(--space-2);margin:0 0 var(--space-3)}
 .card-h h2{margin:0;font:600 17px/24px var(--font-sans)}
-.card-h .more{margin-left:auto;font-size:14px}
+.card-h .more{margin-left:auto;font-size:14px;white-space:nowrap;flex:none}
 .flush{padding:0;overflow:hidden}
 .lrow{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);border-top:1px solid var(--border-hairline);min-height:56px}
 .lrow:first-child{border-top:0}
@@ -280,3 +282,31 @@ a.ak-btn,a.ak-pill,a.ak-chip,a.ak-nav,.ak-thread-li{text-decoration:none}
 
 .ak-thread-li[aria-current="true"]{background:var(--primary-soft);color:var(--on-primary-soft)}
 .ak-thread-li[aria-current="true"] .ak-help{color:inherit}
+
+/* ---------- every screen: phones, tablets, notches and the installed app ---------- */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+/* a phone turned sideways keeps the page out from under the notch and the rounded corners */
+.app,.onb{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);box-sizing:border-box}
+@media(max-width:767px){#toasts{bottom:calc(84px + env(safe-area-inset-bottom))}}
+/* installed as an app: pulling down at the top should not reload the page or bounce the whole screen */
+@media(display-mode:standalone){body{overscroll-behavior-y:contain}}
+/* fingers: every control is at least 44px to hit, even where it looks smaller (switches and badges grow an invisible edge) */
+@media(pointer:coarse){
+  .ak-btn,.ak-pill,.ak-seg button,.ak-tabs button,.iconbtn,.linkbtn,a.more{min-height:44px}
+  .iconbtn{min-width:44px!important;min-height:44px!important} /* some icon buttons set a smaller size in their own style */
+  .linkbtn,a.more{display:inline-flex;align-items:center}
+  .ak-switch::before{content:"";position:absolute;inset:-8px -4px}
+  a.ak-chip{position:relative}
+  a.ak-chip::before{content:"";position:absolute;inset:-10px -4px}
+}
+/* the message bar under the chat box: the two pickers give way (and shorten their names) so Send is never pushed off a small screen */
+.ak-composer .bar{min-width:0}
+.ak-composer .bar .ak-pill{min-width:0;flex:0 1 auto}
+.ak-composer .bar .ak-pill .ak-ic{flex:none}
+@media(max-width:480px){.ak-composer .bar{gap:4px}.ak-composer .bar .ak-pill{padding:0 10px;gap:4px}.ak-composer{padding:var(--space-3)}}
+/* a tablet (or a phone on its side) shows the sidebar AND a narrow main area: chats and the inbox use the one-column layout there too */
+@media(min-width:768px) and (max-width:1023px){
+  .chat{grid-template-columns:minmax(0,1fr)}.chat-hist{display:none}.chat-bar,.chat-bar.nochat{display:flex!important}.hist-btn,#nc-m{display:inline-flex!important}
+  .ak-inbox{grid-template-columns:minmax(0,1fr)}.ak-inbox.open .ak-thread-list{display:none}.ak-inbox:not(.open) .ak-thread{display:none}.back-m{display:inline-flex!important}
+}
+.ak-composer .bar .ak-pill{min-width:56px}

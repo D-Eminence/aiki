@@ -144,6 +144,7 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `DEFAULT_MODEL` | Model used when a workspace does not choose one |
 | `LEGAL_NAME`, `LEGAL_CONTACT_EMAIL` | Who runs the service, and the contact address, shown on the `/privacy` and `/terms` pages |
 | `LANDING_PAGE` | `true` (default) = people who are not signed in see a welcome page at `/`; `/?app=1` always opens the app. `false` = `/` opens the app, as before |
+| `PWA` | `true` (default) = people can install Aiki on a phone or computer and open it with no connection. `false` = switches it off and clears it from devices that already have it |
 | `ALLOW_OWN_API_KEY` | `false` (default) = people cannot add their own Claude key; the platform key does everything. `true` = workspace owners may add one |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Turns on Gmail, Calendar, Drive and "Continue with Google" |
 | `GOOGLE_SIGNIN` | `false` hides "Continue with Google" on the sign-in and sign-up screens. Default `true` |
@@ -211,6 +212,25 @@ Set the `SMTP_*` variables and `MAIL_FROM` (use an address on a domain you have 
 ### S3 files
 Set `STORAGE_BACKEND=s3` and the `S3_*` variables. Any S3-compatible store works through `S3_ENDPOINT_URL`. This is untested against a real bucket, so try an upload, a download and a delete first.
 
+## Install and offline
+
+Aiki is a progressive web app. On Android and desktop Chrome or Edge, Settings > About and the phone menu (More) show **Install Aiki**;
+on iPhone and iPad they explain Share > Add to Home Screen. Installed, it opens full screen from the home screen or apps list, at `/?app=1`
+(so it skips the welcome page).
+
+- **What is kept on the device.** A service worker (`/sw.js`) keeps the app itself and the Privacy, Terms and About pages. It never keeps
+  anything under `/api/`. The app keeps a copy of the open workspace in the browser (IndexedDB), refreshed after every sync, so
+  it can open with no connection.
+- **Offline.** You can read your to-dos, chats, helpers, routines and inbox and change to-dos, routines and settings. Changes are
+  kept as unsent edits and go to the server when the connection returns (the same queue Aiki always used). Things that need the
+  server do not work offline: asking a helper, opening a file's contents, connecting an app, billing.
+- **Updates.** The app is fetched from the network first, so people get new versions as soon as they are online; the saved copy
+  is used when the network fails or takes more than five seconds.
+- **Signing out** (or an expired sign-in) removes the saved copy from the device. On a shared computer, always sign out.
+- **Off switch.** `PWA=false` removes the manifest and icons. The next time a device opens Aiki while online, the app removes the
+  worker, the saved app files and the saved workspace copy from that device (a device that stays offline keeps them until it connects).
+- The icons are in `web/src/icons`; `python web/make_icons.py` redraws them if the logo changes.
+
 ## Scaling
 
 - The web servers are stateless apart from the database and file storage, so you can run more than one.
@@ -259,7 +279,8 @@ pip install playwright && playwright install chromium            # browser tests
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
 for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile; do python $t.py; done
 # t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
-# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)
+# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline;
+# fit_audit.py opens every screen at ten device sizes and reports anything cut off or too small to tap (add `quick` for four sizes). (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)
 # Point a test at another server with AIKI_URL=http://localhost:8766
 ```
 Vercel mode: `tests/test_vercel.py` (part of `pytest`) runs the app through `tests/vercel_sim.py`, a stand-in for Vercel's
