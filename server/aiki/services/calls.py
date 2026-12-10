@@ -1,0 +1,313 @@
+"""Calls and meetings: who is on a call, the permanent record of it, and the messages browsers pass to connect.
+
+Audio and video travel straight between the people on the call (WebRTC); this server only introduces them (signals), keeps track of who
+is present, and writes the record. The record is the point: every call keeps its people with when they joined and left and for how
+long, its notes (added one at a time, never changed), and any recording someone chose to make. Nobody can delete a call.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import time
+from datetime import datetime, timedelta
+
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.orm import Session
+
+from ..config import get_settings
+from ..models import Call, CallMessage, CallNote, CallPerson, CallReaction, CallRecording, CallSignal, User, Workspace, utcnow
+from . import store, talk
+from .storage import get_storage
+
+REACTIONS = ("👍", "👏", "❤️", "😂", "😮", "🎉", "🙏", "🔥")  # the only emoji that can be sent as a reaction
+PRESENT_FOR = 25  # seconds without a sign of life before someone counts as having left
+
+
+def ms(t: datetime | None) -> int | None:
+    return int(t.timestamp() * 1000) if t else None
+
+
+def name_of(u: User) -> str:
+    return talk.display(u)
+
+
+# ------------------------------------------------------------------ connecting
+def ice_servers(uid: str) -> list[dict]:
+    s = get_settings()
+    out: list[dict] = []
+    stun = [u.strip() for u in s.call_stun_urls.split(",") if u.strip()]
+    if stun:
+        out.append({"urls": stun})
+    turn = [u.strip() for u in s.call_turn_urls.split(",") if u.strip()]
+    if turn and s.call_turn_secret:
+        user = f"{int(time.time()) + 86400}:{uid}"
+        cred = base64.b64encode(hmac.new(s.call_turn_secret.encode(), user.encode(), hashlib.sha1).digest()).decode()
+        out.append({"urls": turn, "username": user, "credential": cred})
+    elif turn and s.call_turn_username:
+        out.append({"urls": turn, "username": s.call_turn_username, "credential": s.call_turn_credential})
+    return out
+
+
+# ------------------------------------------------------------------ who may see a call
+def visible_ids(db: Session, ws: Workspace, uid: str) -> tuple[set[str], set[str]]:
+    rooms = {r.id for r in talk.visible_rooms(db, ws, uid)}
+    mine = set(db.execute(select(CallPerson.call_id).where(CallPerson.user_id == uid)).scalars())
+    return rooms, mine
+
+
+def is_visible(db: Session, ws: Workspace, uid: str, call: Call) -> bool:
+    if call.workspace_id != ws.id:
+        return False
+    if call.room_id:
+        return talk.room_for(db, ws, uid, call.room_id) is not None
+    return call.created_by == uid or db.get(CallPerson, (call.id, uid)) is not None
+
+
+def get_for(db: Session, ws: Workspace, uid: str, cid: str, *, lock: bool = False) -> Call | None:
+    c = db.get(Call, cid, with_for_update=lock)
+    return c if c and is_visible(db, ws, uid, c) else None
+
+
+# ------------------------------------------------------------------ presence
+def _alive(p: CallPerson, now: datetime) -> bool:
+    return p.joined_at is not None and p.left_at is None and p.last_seen_at is not None and (now - p.last_seen_at).total_seconds() <= PRESENT_FOR
+
+
+def people_of(db: Session, call: Call) -> list[CallPerson]:
+    return list(db.execute(select(CallPerson).where(CallPerson.call_id == call.id).order_by(CallPerson.first_joined_at.is_(None), CallPerson.first_joined_at,
+                                                                                         CallPerson.name)).scalars())
+
+
+def present_of(db: Session, call: Call, now: datetime | None = None) -> list[CallPerson]:
+    now = now or utcnow()
+    return [p for p in people_of(db, call) if _alive(p, now)]
+
+
+def _close_visit(p: CallPerson, at: datetime) -> None:
+    if p.joined_at and p.left_at is None:
+        p.seconds += max(0, int((at - p.joined_at).total_seconds()))
+        p.left_at = at
+
+
+def reconcile(db: Session, ws: Workspace, call: Call) -> None:
+    """Someone whose browser vanished (no sign of life for a while) is recorded as having left when they were last seen. A live call
+    with nobody left on it ends. Called whenever a call is looked at, so the record is right without a background job."""
+    if call.status != "live":
+        return
+    now = utcnow()
+    changed = False
+    for p in people_of(db, call):
+        if p.joined_at and p.left_at is None and not _alive(p, now):
+            _close_visit(p, p.last_seen_at or now)
+            changed = True
+    rid = call.recording_id
+    if rid:
+        rec = db.get(CallRecording, rid)
+        if rec and rec.started_by and not any(p.user_id == rec.started_by and _alive(p, now) for p in people_of(db, call)):
+            finish_recording(db, call, rec, "the person recording left", now)
+            changed = True
+    if not any(_alive(p, now) for p in people_of(db, call)):
+        finish_call(db, ws, call, "everyone left", now)
+        changed = True
+    if changed:
+        store.next_change(db, ws.id)
+
+
+def finish_call(db: Session, ws: Workspace, call: Call, by: str, now: datetime | None = None) -> None:
+    now = now or utcnow()
+    for p in people_of(db, call):
+        _close_visit(p, p.last_seen_at if (p.last_seen_at and p.last_seen_at < now and not _alive(p, now)) else now)
+    if call.recording_id:
+        rec = db.get(CallRecording, call.recording_id)
+        if rec:
+            finish_recording(db, call, rec, "the call ended", now)
+    call.status = "ended"
+    call.ended_at = now
+    call.ended_by = by
+    db.execute(delete(CallSignal).where(CallSignal.call_id == call.id))
+    db.execute(delete(CallReaction).where(CallReaction.call_id == call.id))
+    mins = max(0, int(((call.ended_at - (call.started_at or call.created_at)).total_seconds() + 30) // 60))
+    if call.room_id:
+        room = db.get(talk.Room, call.room_id)
+        if room:
+            n = sum(1 for p in people_of(db, call) if p.joins)
+            talk.add_post(db, ws, room, None, f"{'Video' if call.kind == 'video' else 'Audio'} call ended after {mins} min with {n} {'person' if n == 1 else 'people'}.",
+                          kind="call", call_id=call.id)
+
+
+def finish_recording(db: Session, call: Call, rec: CallRecording, why: str, now: datetime | None = None) -> None:
+    now = now or utcnow()
+    if rec.finished_at is None:
+        rec.finished_at = now
+        rec.seconds = rec.seconds or max(0, int((now - rec.started_at).total_seconds()))
+        note(db, call, None, "Aiki", f"The recording stopped ({why}). It ran for {rec.seconds // 60} min {rec.seconds % 60} s.")
+    if call.recording_id == rec.id:
+        call.recording_id = None
+
+
+def note(db: Session, call: Call, author_id: str | None, author_name: str, body: str) -> CallNote:
+    n = CallNote(call_id=call.id, author_id=author_id, author_name=author_name, body=body, at=utcnow())
+    db.add(n)
+    return n
+
+
+# ------------------------------------------------------------------ starting, joining, leaving
+def start_now(db: Session, ws: Workspace, call: Call, now: datetime | None = None) -> None:
+    now = now or utcnow()
+    call.status = "live"
+    call.started_at = now
+    if call.room_id:
+        room = db.get(talk.Room, call.room_id)
+        author = db.get(User, call.created_by) if call.created_by else None
+        if room:
+            talk.add_post(db, ws, room, author, f"started a {'video' if call.kind == 'video' else 'audio'} call", kind="call", call_id=call.id)
+
+
+def join(db: Session, ws: Workspace, user: User, call: Call, sid: str) -> list[CallPerson]:
+    """Puts the person on the call and returns who else is on it. Raises ValueError("full") when it is full."""
+    now = utcnow()
+    reconcile(db, ws, call)
+    if call.status in ("ended", "cancelled"):
+        raise ValueError(call.status)
+    others = [p for p in present_of(db, call, now) if p.user_id != user.id]
+    if len(others) + 1 > get_settings().call_max_people:
+        raise ValueError("full")
+    p = db.get(CallPerson, (call.id, user.id))
+    if p is None:
+        p = CallPerson(call_id=call.id, user_id=user.id, name=name_of(user), invited=False, seconds=0, joins=0, sid="", state={})
+        db.add(p)
+    elif p.joined_at and p.left_at is None:  # opened again (a reload, a second tab): the earlier visit ends where it was last seen
+        _close_visit(p, p.last_seen_at or now)
+    p.name = name_of(user)
+    p.joined_at, p.left_at, p.last_seen_at = now, None, now
+    p.first_joined_at = p.first_joined_at or now
+    p.joins = (p.joins or 0) + 1
+    p.sid = sid[:24]
+    p.state = {"mic": True, "cam": call.kind == "video", "hand": False}
+    db.execute(delete(CallSignal).where(CallSignal.call_id == call.id, or_(CallSignal.to_user == user.id, CallSignal.from_user == user.id)))
+    db.flush()
+    if call.status == "scheduled":
+        start_now(db, ws, call, now)
+    call.most_people = max(call.most_people or 0, len(others) + 1)
+    store.next_change(db, ws.id)
+    return others
+
+
+def leave(db: Session, ws: Workspace, user: User, call: Call) -> None:
+    p = db.get(CallPerson, (call.id, user.id))
+    if p is None or p.left_at is not None:
+        return
+    now = utcnow()
+    _close_visit(p, now)
+    db.execute(delete(CallSignal).where(CallSignal.call_id == call.id, or_(CallSignal.to_user == user.id, CallSignal.from_user == user.id)))
+    db.flush()
+    if call.status == "live" and not present_of(db, call, now):
+        finish_call(db, ws, call, "everyone left", now)
+    elif call.recording_id:
+        rec = db.get(CallRecording, call.recording_id)
+        if rec and rec.started_by == user.id:
+            finish_recording(db, call, rec, "the person recording left", now)
+    store.next_change(db, ws.id)
+
+
+# ------------------------------------------------------------------ output
+def person_out(p: CallPerson, now: datetime) -> dict:
+    present = _alive(p, now)
+    secs = p.seconds + (max(0, int((now - p.joined_at).total_seconds())) if present and p.joined_at else 0)
+    return {"uid": p.user_id, "name": p.name, "invited": p.invited, "present": present, "joins": p.joins, "seconds": secs,
+            "firstJoined": ms(p.first_joined_at), "joinedAt": ms(p.joined_at), "leftAt": ms(p.left_at), "state": p.state if present else {}}
+
+
+def recording_out(r: CallRecording) -> dict:
+    return {"id": r.id, "by": r.started_by, "byName": r.started_by_name, "mime": r.mime, "parts": r.parts, "size": r.size, "seconds": r.seconds,
+            "startedAt": ms(r.started_at), "finishedAt": ms(r.finished_at), "running": r.finished_at is None and r.deleted_at is None,
+            "deleted": r.deleted_at is not None, "deletedBy": r.deleted_by_name or None, "deletedAt": ms(r.deleted_at)}
+
+
+def call_out(db: Session, call: Call, uid: str, now: datetime | None = None) -> dict:
+    now = now or utcnow()
+    room = db.get(talk.Room, call.room_id) if call.room_id else None
+    n = sum(1 for p in people_of(db, call) if _alive(p, now)) if call.status == "live" else 0
+    return {"id": call.id, "kind": call.kind, "title": call.title, "agenda": call.agenda, "status": call.status,
+            "roomId": call.room_id, "roomKind": room.kind if room else None, "roomName": room.name if room else None,
+            "by": call.created_by, "byName": call.created_by_name, "createdAt": ms(call.created_at), "scheduledFor": ms(call.scheduled_for),
+            "startedAt": ms(call.started_at), "endedAt": ms(call.ended_at), "endedBy": call.ended_by, "mostPeople": call.most_people,
+            "now": n, "recording": call.recording_id, "mine": call.created_by == uid}
+
+
+def message_out(m: CallMessage) -> dict:
+    return {"id": m.id, "by": m.author_id, "name": m.author_name, "body": m.body, "at": ms(m.at), "cid": m.cid}
+
+
+def messages_of(db: Session, call: Call, after: int = 0, limit: int = 1000) -> list[dict]:
+    rows = db.execute(select(CallMessage).where(CallMessage.call_id == call.id, CallMessage.id > after).order_by(CallMessage.id).limit(limit)).scalars().all()
+    return [message_out(m) for m in rows]
+
+
+def detail(db: Session, call: Call, uid: str) -> dict:
+    now = utcnow()
+    people = [person_out(p, now) for p in people_of(db, call)]
+    notes = db.execute(select(CallNote).where(CallNote.call_id == call.id).order_by(CallNote.at, CallNote.id)).scalars().all()
+    recs = db.execute(select(CallRecording).where(CallRecording.call_id == call.id).order_by(CallRecording.started_at)).scalars().all()
+    return {"call": call_out(db, call, uid, now), "people": people,
+            "notes": [{"id": n.id, "by": n.author_id, "name": n.author_name, "body": n.body, "at": ms(n.at)} for n in notes],
+            "recordings": [recording_out(r) for r in recs], "messages": messages_of(db, call)}
+
+
+def meta_for(db: Session, ws: Workspace, user: User, role: str) -> dict:
+    """What travels with every sync: calls going on now that this person may join, and meetings about to start."""
+    if not get_settings().calls:
+        return {"live": [], "soon": []}
+    now = utcnow()
+    soon_to = now + timedelta(minutes=15)
+    cand = db.execute(select(Call).where(Call.workspace_id == ws.id, or_(Call.status == "live", (Call.status == "scheduled") & (Call.scheduled_for <= soon_to)))
+                      .order_by(Call.created_at.desc()).limit(40)).scalars().all()
+    if not cand:
+        return {"live": [], "soon": []}
+    rooms, mine = visible_ids(db, ws, user.id)
+    live, soon = [], []
+    for c in cand:
+        ok = (c.room_id in rooms) if c.room_id else (c.created_by == user.id or c.id in mine)
+        if not ok:
+            continue
+        if c.status == "live":
+            ps = people_of(db, c)
+            n = sum(1 for p in ps if _alive(p, now))
+            if n == 0:
+                continue  # nobody is on it any more; the record is tidied up the next time someone opens it
+            me = next((p for p in ps if p.user_id == user.id), None)
+            live.append({"id": c.id, "title": c.title, "kind": c.kind, "by": c.created_by, "byName": c.created_by_name, "roomId": c.room_id, "n": n,
+                         "on": bool(me and _alive(me, now))})
+        else:
+            soon.append({"id": c.id, "title": c.title, "kind": c.kind, "at": ms(c.scheduled_for), "byName": c.created_by_name})
+    return {"live": live[:8], "soon": soon[:5]}
+
+
+# ------------------------------------------------------------------ recordings
+def rec_key(call: Call, rid: str, n: int) -> str:
+    return f"calls/{call.workspace_id}/{call.id}/{rid}/{n:05d}"
+
+
+def delete_recording_files(call: Call, rec: CallRecording) -> None:
+    st = get_storage()
+    for n in range(rec.parts):
+        try:
+            st.delete(rec_key(call, rec.id, n))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def purge_old_signals(db: Session, call: Call) -> None:
+    db.execute(delete(CallSignal).where(CallSignal.call_id == call.id, CallSignal.created_at < utcnow() - timedelta(minutes=5)))
+
+
+def briefs(db: Session, ids: list[str]) -> dict[str, list[dict]]:
+    """Who took part in each call, for the history list (one query for all of them)."""
+    out: dict[str, list[dict]] = {}
+    if not ids:
+        return out
+    for p in db.execute(select(CallPerson).where(CallPerson.call_id.in_(ids)).order_by(CallPerson.first_joined_at.is_(None), CallPerson.first_joined_at)).scalars():
+        if p.joins or p.invited:
+            out.setdefault(p.call_id, []).append({"uid": p.user_id, "name": p.name, "joined": bool(p.joins), "seconds": p.seconds})
+    return out

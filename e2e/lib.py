@@ -12,7 +12,7 @@ def jpost(path, body):
 class T:
     def __init__(s, vw=1280, vh=800, mobile=False, ctx=None):
         s.p = sync_playwright().start()
-        s.b = s.p.chromium.launch(executable_path=os.environ.get('CHROME') or None, args=['--no-sandbox'])
+        s.b = s.p.chromium.launch(executable_path=os.environ.get('CHROME') or None, args=['--no-sandbox'] + os.environ.get('E2E_CHROME_ARGS', '').split())
         kw = dict(viewport={'width': vw, 'height': vh}, accept_downloads=True)
         if mobile: kw.update(is_mobile=True, has_touch=True, device_scale_factor=2)
         s.ctx = s.b.new_context(**kw); s.errs = []; s.fails = []

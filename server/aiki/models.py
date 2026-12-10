@@ -295,3 +295,171 @@ class PollVote(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     choices: Mapped[list] = mapped_column(JSONType, default=list)
     at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+# ------------------------------------------------------------------ team chat
+# Channels are open to everyone in the workspace. Groups and one-to-one messages belong to the people listed in room_members.
+PostId = BigInteger().with_variant(Integer(), "sqlite")
+
+
+class Room(Base):
+    __tablename__ = "rooms"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("rm"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # channel | group | dm
+    name: Mapped[str] = mapped_column(String(80), default="")
+    topic: Mapped[str] = mapped_column(String(200), default="")
+    dm_key: Mapped[str | None] = mapped_column(String(70), nullable=True)  # the two people of a one-to-one chat, sorted
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)  # newest post, to order the list
+    archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+    __table_args__ = (UniqueConstraint("workspace_id", "dm_key", name="uq_rooms_dm"),)
+
+
+class RoomMember(Base):
+    __tablename__ = "room_members"
+    room_id: Mapped[str] = mapped_column(ForeignKey("rooms.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    joined_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    added_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class RoomRead(Base):
+    """How far someone has read in a room, so unread counts are right on every device."""
+    __tablename__ = "room_reads"
+    room_id: Mapped[str] = mapped_column(ForeignKey("rooms.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    last_read_id: Mapped[int] = mapped_column(PostId, default=0)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class RoomPost(Base):
+    __tablename__ = "room_posts"
+    id: Mapped[int] = mapped_column(PostId, primary_key=True, autoincrement=True)
+    room_id: Mapped[str] = mapped_column(ForeignKey("rooms.id", ondelete="CASCADE"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    author_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    author_name: Mapped[str] = mapped_column(String(80), default="")  # kept so history still reads after someone leaves
+    kind: Mapped[str] = mapped_column(String(8), default="text")  # text | system | call
+    body: Mapped[str] = mapped_column(Text, default="")
+    call_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cid: Mapped[str | None] = mapped_column(String(40), nullable=True)  # the sender's own id, so a retried send is not posted twice
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)  # created, edited or deleted: what a refresh asks for
+    edited_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+    __table_args__ = (Index("ix_room_posts_room", "room_id", "id"), Index("ix_room_posts_ws_upd", "workspace_id", "updated_at"),
+                      UniqueConstraint("room_id", "author_id", "cid", name="uq_room_posts_cid"))
+
+
+# ------------------------------------------------------------------ calls and meetings
+# Every call leaves a permanent record: who, when, for how long, notes, and recordings. There is deliberately no way to delete a call.
+class Call(Base):
+    __tablename__ = "calls"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("cl"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    room_id: Mapped[str | None] = mapped_column(ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True)  # a call made from a chat; none for a meeting with chosen people
+    kind: Mapped[str] = mapped_column(String(8), default="video")  # audio | video: how it starts (anyone can switch the camera on or off)
+    title: Mapped[str] = mapped_column(String(120), default="")
+    agenda: Mapped[str] = mapped_column(String(1000), default="")
+    status: Mapped[str] = mapped_column(String(10), default="live")  # scheduled | live | ended | cancelled
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_by_name: Mapped[str] = mapped_column(String(80), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    scheduled_for: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    ended_by: Mapped[str | None] = mapped_column(String(80), nullable=True)  # a name, or "everyone left"
+    most_people: Mapped[int] = mapped_column(Integer, default=0)
+    recording_id: Mapped[str | None] = mapped_column(String(32), nullable=True)  # set while a recording is running
+
+    __table_args__ = (Index("ix_calls_ws_status", "workspace_id", "status"), Index("ix_calls_ws_created", "workspace_id", "created_at"))
+
+
+class CallPerson(Base):
+    """Someone who was invited to, or joined, a call. user_id is not a foreign key: the record outlives an account."""
+    __tablename__ = "call_people"
+    call_id: Mapped[str] = mapped_column(ForeignKey("calls.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    invited: Mapped[bool] = mapped_column(Boolean, default=False)
+    first_joined_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    joined_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)  # this visit
+    left_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    seconds: Mapped[int] = mapped_column(Integer, default=0)  # all visits added up
+    joins: Mapped[int] = mapped_column(Integer, default=0)
+    sid: Mapped[str] = mapped_column(String(24), default="")  # this visit's session id
+    state: Mapped[dict] = mapped_column(JSONType, default=dict)  # mic and camera, so everyone's screen can show them
+
+
+class CallNote(Base):
+    """Meeting notes. Added one at a time with the author and the time, and never edited or removed."""
+    __tablename__ = "call_notes"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("cn"))
+    call_id: Mapped[str] = mapped_column(ForeignKey("calls.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    author_name: Mapped[str] = mapped_column(String(80), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class CallSignal(Base):
+    """Short-lived messages two browsers pass through the server to set up a connection. Deleted when the call ends."""
+    __tablename__ = "call_signals"
+    id: Mapped[int] = mapped_column(PostId, primary_key=True, autoincrement=True)
+    call_id: Mapped[str] = mapped_column(ForeignKey("calls.id", ondelete="CASCADE"))
+    from_user: Mapped[str] = mapped_column(String(32))
+    to_user: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(8))  # offer | answer | ice
+    payload: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+    __table_args__ = (Index("ix_call_signals_to", "call_id", "to_user", "id"),)
+
+
+class CallRecording(Base):
+    """A recording someone chose to make. Kept until a workspace admin deletes it; the entry stays, saying who deleted it and when."""
+    __tablename__ = "call_recordings"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("rc"))
+    call_id: Mapped[str] = mapped_column(ForeignKey("calls.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    started_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    started_by_name: Mapped[str] = mapped_column(String(80), default="")
+    mime: Mapped[str] = mapped_column(String(60), default="video/webm")
+    parts: Mapped[int] = mapped_column(Integer, default=0)
+    size: Mapped[int] = mapped_column(BigInteger, default=0)
+    seconds: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    deleted_by_name: Mapped[str] = mapped_column(String(80), default="")
+
+
+class CallMessage(Base):
+    """Chat typed during a call. Part of the call's permanent record: never edited or removed."""
+    __tablename__ = "call_messages"
+    id: Mapped[int] = mapped_column(PostId, primary_key=True, autoincrement=True)
+    call_id: Mapped[str] = mapped_column(ForeignKey("calls.id", ondelete="CASCADE"))
+    author_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    author_name: Mapped[str] = mapped_column(String(80), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    cid: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+    __table_args__ = (Index("ix_call_messages_call", "call_id", "id"), UniqueConstraint("call_id", "author_id", "cid", name="uq_call_message_cid"))
+
+
+class CallReaction(Base):
+    """An emoji sent during a call. Lives only for a couple of minutes: it is a gesture, not part of the record."""
+    __tablename__ = "call_reactions"
+    id: Mapped[int] = mapped_column(PostId, primary_key=True, autoincrement=True)
+    call_id: Mapped[str] = mapped_column(ForeignKey("calls.id", ondelete="CASCADE"))
+    user_id: Mapped[str] = mapped_column(String(32))
+    emoji: Mapped[str] = mapped_column(String(16))
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+    __table_args__ = (Index("ix_call_reactions_call", "call_id", "id"),)

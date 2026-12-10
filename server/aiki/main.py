@@ -112,7 +112,7 @@ def _csp(html: str) -> str:
     for m in re.finditer(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S):
         hashes.append("'sha256-" + base64.b64encode(hashlib.sha256(m.group(1).encode()).digest()).decode() + "'")
     return ("default-src 'self'; script-src " + " ".join(hashes or ["'self'"]) + "; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; "
+            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; "
             "worker-src 'self'; manifest-src 'self'; "
             "base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
 
@@ -138,7 +138,7 @@ def create_app() -> FastAPI:
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-        resp.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), payment=()")
+        resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), payment=()")
         if s.cookie_secure:
             resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         if request.url.path.startswith("/api/") and "cache-control" not in resp.headers:
@@ -146,10 +146,10 @@ def create_app() -> FastAPI:
         return resp
 
     from .landing import landing_response, wants_app
-    from .routers import apps, auth, billing, chat, files, google_signin, internal, legal, meta, sync, team, workspaces, account
+    from .routers import apps, auth, billing, calls, chat, files, google_signin, internal, legal, meta, sync, team, talk, workspaces, account
     from . import pwa
     for r in (auth.router, workspaces.router, sync.router, files.router, chat.router, apps.router, billing.router, meta.router, account.router,
-              internal.router, google_signin.router, legal.router, pwa.router, team.router):
+              internal.router, google_signin.router, legal.router, pwa.router, team.router, talk.router, calls.router):
         app.include_router(r)
 
     @app.get("/healthz")

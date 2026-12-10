@@ -344,10 +344,10 @@ def meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
 
 
 def _team_meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
-    from . import polls, scoring
+    from . import polls, scoring, talk, calls
     return {"rules": scoring.get_rules(ws), "scores": scoring.scores_for(db, ws, user.id, role),
             "ledger": scoring.ledger_for(db, ws, user.id, role), "policyAcks": scoring.acks_for(db, ws, user.id, role),
-            "pollVotes": polls.results_for(db, ws, user.id, role)}
+            "pollVotes": polls.results_for(db, ws, user.id, role), "talk": talk.meta_for(db, ws, user, role), "calls": calls.meta_for(db, ws, user, role)}
 
 
 def _entity_out(e: Entity, uid: str) -> dict:

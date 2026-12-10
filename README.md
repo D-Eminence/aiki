@@ -23,6 +23,8 @@ Read this before you launch.
 | Sync between devices, offline editing, live updates, private chats | Built and tested, including two browsers at once |
 | Files, uploads, editing, export, delete account | Built and tested |
 | Team work: reviews with star ratings, streaks, penalties, files on to-dos, policies to agree to | Built and tested (server tests and a two-person browser test). Penalty amounts in naira are **records only**: Aiki never collects money |
+| Team chat | Built and tested (server tests, browser tests with several people) |
+| Calls and meetings (audio and video, hands, reactions, chat, notes, recording) | Built and tested with real browsers on this machine using a fake camera and microphone (real WebRTC between three browsers, one a phone-sized screen; ten people on one call with eight of them as stand-ins that send no sound or picture). **Not tested across the real internet, between real phones, on real mobile networks or with a TURN relay.** Some networks need the relay (`CALL_TURN_*`) |
 | Claude helper with tools (to-dos, files, routines, email drafts) | Built. Tested against a **scripted fake of the Claude API**, not the live one |
 | Routines on a schedule, results to Inbox | Built and tested (claiming, no double runs). Real scheduled runs need a Claude key |
 | Gmail, Calendar, Drive (Drive files the person picks in Google's file picker, or the whole Drive read-only) | Built. Tested against a **fake Google**, not the live one. The real Google Picker has never been opened from here, because this workspace cannot reach Google |
@@ -155,6 +157,13 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `GOOGLE_DRIVE_ACCESS` | `auto` (default) = the whole Drive read-only while `GOOGLE_READ_ACCESS=true`, files the person picks once it is `false`. `picked` forces the picker (even with reading on, so Gmail search can stay on while Drive stays small). `all` is whole-Drive read-only, and is ignored when reading is off |
 | `GOOGLE_PICKER_KEY` | A browser API key for the Google Picker (not secret; see the Google steps). Without it, picked-file Drive shows as "Coming soon" |
 | `GOOGLE_PROJECT_NUMBER` | The Google Cloud project number (digits, not the project id). Leave empty: it is read from the start of `GOOGLE_CLIENT_ID` (`123456789012-abc.apps.googleusercontent.com` gives `123456789012`). Set it only if yours does not start that way |
+| `CALLS` | `true` (default) = calls and meetings are on. `false` = the Calls page, call buttons and the call routes switch off (team chat stays on) |
+| `CALL_MAX_PEOPLE` | Most people on one call. Default `12`. Everyone sends video to everyone, so past about 12 a phone or home connection runs out |
+| `CALL_STUN_URLS` | Comma-separated STUN servers the devices use to find each other. Default is two free Google ones (Google learns the devices' IP addresses; set your own to avoid that) |
+| `CALL_TURN_URLS`, `CALL_TURN_USERNAME`, `CALL_TURN_CREDENTIAL` | An optional relay (TURN) for people whose network blocks direct connections (some offices, schools and mobile networks). Leave empty to run without one |
+| `CALL_TURN_SECRET` | For your own coturn server with `use-auth-secret`: Aiki makes short-lived per-person passwords from this secret instead of using one shared username and password |
+| `CALL_RECORDINGS` | `true` (default) = a person on a call can record it (everyone is told). `false` = nobody can |
+| `CALL_RECORDING_MAX_MB` | One recording stops at this size. Default `300` |
 | `PAYSTACK_SECRET_KEY`, `PAYSTACK_PLAN_PLUS`, `PAYSTACK_PLAN_BUSINESS` | Turns on paid plans |
 | `SMTP_*`, `MAIL_FROM` | Email for invitations, password reset, routine results. Without SMTP, the invite dialog shows the link to share by hand |
 | `REQUIRE_EMAIL_VERIFICATION` | Make people confirm their email before signing in (needs SMTP). They type a 6-digit code (15 minutes, 5 tries) or click the link in the same email |
@@ -304,6 +313,26 @@ file signature, up to the usual upload size). Everyone in the workspace can open
 - Only the maker or an admin can edit, replace or delete a document; deleting it deletes every version. A file belongs to one document, and
   document files stay out of the general Files page. The files use the same storage and the same chunked upload as everything else.
 
+## Team chat and calls
+
+**Team chat** (the *Team chat* item in the menu). Channels, groups and one-to-one chats between people in the same workspace, text only.
+- A **channel** is open to everyone in the workspace (guests can read but not write); any member can start one. Channels can be archived.
+- A **group** and a **one-to-one chat** are private to the people in them. Workspace admins cannot read them (the server enforces this).
+- Unread counts, edit and delete your own messages (the chat shows that a message was edited or deleted), and a chat updates live.
+
+**Calls and meetings** (the *Calls* item). Audio or video, one-to-one or a group, started from a chat or as a meeting you set up for later.
+- **Up to 12 people** (`CALL_MAX_PEOPLE`). **Raise a hand** (the host sees who is waiting, in order, and can lower hands), send **emoji reactions** that float up on your tile,
+  **chat inside the call**, and write **notes**.
+- **Documented, not cleared.** Every call and meeting keeps a permanent record: who was invited, who joined and left and for how long, the
+  notes and the in-call chat. Nobody can edit or delete a record, a note or a message. An admin cannot see a private one-to-one call they were not on.
+- **Recording** is opt-in per call: the person who presses Record makes it in their own browser, everyone sees a "Recording" notice, and the
+  file is stored with Aiki's other files (so it uses your storage: on Supabase Free that is a small allowance). Only a workspace admin can delete a recording, and
+  the record then shows who deleted it and when. A recording made in a background tab can be choppy, because browsers slow hidden tabs.
+- **How it works, and its limits.** Sound and picture go straight between people's devices (WebRTC, every person to every other person) and do not pass
+  through Aiki, so there is nothing to pay for. Aiki only passes the small setup messages, by short polling (about one request every 1 to 2.5 seconds
+  per person on a call, which matters on serverless hosting). The picture is sent smaller as more people join. Some networks block direct connections:
+  set up a TURN relay (`CALL_TURN_*`) for those. There is no screen sharing yet.
+
 ## Scaling
 
 - The web servers are stateless apart from the database and file storage, so you can run more than one.
@@ -344,15 +373,15 @@ business (the governing law is Nigeria), and get a lawyer to review them.
 ```bash
 cd server && pip install -r requirements-dev.txt
 export DATABASE_URL=postgresql://USER@localhost:5432/aiki_test   # a throwaway database: tests wipe it
-python -m pytest                                                 # ~250 tests: auth, sync, files, helper, follow-up, routines, Google, Google sign-in, email codes, billing, team reviews, policies, polls and documents, Drive picked files, starter templates, going back from Google
+python -m pytest                                                 # ~300 tests: auth, sync, files, helper, follow-up, routines, Google, Google sign-in, email codes, billing, team reviews, policies, polls and documents, Drive picked files, team chat, calls, starter templates, going back from Google
 
 cd web && python build.py                                        # offline-app tests: python test/t1.py ... t12_templates.py
 
 pip install playwright && playwright install chromium            # browser tests of the whole product
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
-for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home; do python $t.py; done
+for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home t20_talk t21_calls t22_big_call; do python $t.py; done
 # t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
-# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library; t18_drive_picker.py needs a server started with `GOOGLE_READ_ACCESS=false GOOGLE_PICKER_KEY=AIzaSyE2eKey GOOGLE_PROJECT_NUMBER=123456789012` and walks Drive through choosing, using and removing files with a fake picker; t19_back_home.py covers going Back after Google sign-up and the way home;
+# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library; t18_drive_picker.py needs a server started with `GOOGLE_READ_ACCESS=false GOOGLE_PICKER_KEY=AIzaSyE2eKey GOOGLE_PROJECT_NUMBER=123456789012` and walks Drive through choosing, using and removing files with a fake picker; t19_back_home.py covers going Back after Google sign-up and the way home; t20_talk.py covers team chat; t21_calls.py runs three real browsers (one a phone) through a call with fake camera and microphone, checking real sound and picture, hands, reactions, chat, notes, recording and the call record; t22_big_call.py puts ten people on one call;
 # fit_audit.py opens every screen at ten device sizes and reports anything cut off or too small to tap (add `quick` for four sizes). (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)
 # Point a test at another server with AIKI_URL=http://localhost:8766
 ```

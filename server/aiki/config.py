@@ -64,6 +64,20 @@ class Settings(BaseSettings):
     # for the basic profile scopes (openid, email, profile). Needs BASE_URL + /api/auth/google/callback registered in Google Cloud.
     google_signin: bool = True
 
+    # Calls and meetings. Audio and video go straight between the people on the call (WebRTC). Most networks work with a STUN
+    # server alone; some phone networks and offices need a relay (TURN). Give TURN as a static username and credential
+    # (CALL_TURN_USERNAME, CALL_TURN_CREDENTIAL) or, for a coturn server, its shared secret (CALL_TURN_SECRET), which makes a
+    # separate credential for each person that expires after a day.
+    calls: bool = True
+    call_stun_urls: str = "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302"
+    call_turn_urls: str = ""
+    call_turn_username: str = ""
+    call_turn_credential: str = ""
+    call_turn_secret: str = ""
+    call_max_people: int = 12  # everyone sends video to everyone (the picture is made smaller as more people join); past about 12 a phone or home connection runs out
+    call_recordings: bool = True  # false = nobody can record a call
+    call_recording_max_mb: int = 300  # one recording stops at this size (about an hour of a small video call)
+
     # Paystack
     paystack_secret_key: str = ""
     paystack_base_url: str = "https://api.paystack.co"

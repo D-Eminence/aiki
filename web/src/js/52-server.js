@@ -18,7 +18,7 @@ function wsFromSnapshot(s){
   for(const c of Object.values(COLL))w[c]=s[c]||[];
   w.chats.forEach(c=>{c.msgs=c.msgs||[]});
   w.files.forEach(f=>{f.text=''});
-  Object.assign(w,{members:s.members||[],apps:s.apps||{},usage:s.usage||{},ai:s.ai||{enabled:false},role:s.role,plan:s.plan,planStatus:s.planStatus,planRenews:s.planRenews,tz:s.tz,rules:s.rules,scores:s.scores,ledger:s.ledger,policyAcks:s.policyAcks,pollVotes:s.pollVotes});
+  Object.assign(w,{members:s.members||[],apps:s.apps||{},usage:s.usage||{},ai:s.ai||{enabled:false},role:s.role,plan:s.plan,planStatus:s.planStatus,planRenews:s.planRenews,tz:s.tz,rules:s.rules,scores:s.scores,ledger:s.ledger,policyAcks:s.policyAcks,pollVotes:s.pollVotes,talk:s.talk||{unread:0,stamp:0},calls:s.calls||{live:[],soon:[]}});
   return ensureWs(w)}
 function applyAppsConfig(){
   // Say exactly what the server really does with each Google app; the offline catalog promises more.
@@ -32,7 +32,7 @@ function applyAppsConfig(){
 function loadPlansFromConfig(){const p=SRV.cfg&&SRV.cfg.plans;if(!p)return;PLANS=Object.fromEntries(Object.entries(p).map(([id,x])=>[id,{name:x.name,price:x.price,limit:x.limit,perks:x.perks,purchasable:x.purchasable}]))}
 const lastWsKey=()=>'aiki.cur.'+(SRV.user?SRV.user.id:'');
 async function loadWorkspace(wid,o={}){
-  Sync.stop();SRV.ready=false;
+  tkReset();if(typeof clWorkspaceChanged==='function')clWorkspaceChanged(wid);Sync.stop();SRV.ready=false;
   let ws,cached=Sync.restore(wid);
   if(cached){ws=cached.ws;db.ws={[wid]:ws};db.cur=wid;Sync.revive(cached);try{localStorage.removeItem(Sync.cacheKey())}catch(e){}}
   else{const snap=await GET('/api/w/'+encodeURIComponent(wid)+'/snapshot');ws=wsFromSnapshot(snap);db.ws={[wid]:ws};db.cur=wid;Sync.adopt(ws,snap.cursor)}

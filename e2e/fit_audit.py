@@ -13,9 +13,11 @@ DEVICES = [  # name, width, height, touch
 ]
 if QUICK:
     DEVICES = [d for d in DEVICES if d[0] in ('phone-320', 'iphone-14-pro-max', 'ipad-portrait', 'laptop-1366')]
+for a in sys.argv:
+    if a.startswith('only='): DEVICES = [d for d in DEVICES if d[0] in a[5:].split(',')]
 PUBLIC = ['/', '/about', '/privacy', '/terms']
 APP = ['today', 'chat', 'todos', 'files', 'inbox', 'routines', 'helpers', 'abilities', 'apps', 'spaces', 'settings/profile', 'settings/appearance',
-       'scores', 'policies', 'polls', 'docs', 'settings/workspace', 'settings/members', 'settings/billing', 'settings/notifications', 'settings/security', 'settings/data', 'settings/developer', 'settings/about']
+       'talk', 'calls', 'scores', 'policies', 'polls', 'docs', 'settings/workspace', 'settings/members', 'settings/billing', 'settings/notifications', 'settings/security', 'settings/data', 'settings/developer', 'settings/about']
 
 PROBE = r"""(()=>{
  const vw=innerWidth, out=[], small=[], zoom=[], clipped=[];
@@ -29,7 +31,7 @@ PROBE = r"""(()=>{
    if((cs.overflowX==='hidden'||cs.overflowX==='clip')&&cs.textOverflow!=='ellipsis'&&el.scrollWidth>el.clientWidth+2&&el.clientWidth>0&&!el.matches('.ak-board,.board-wrap,svg,.skip,.sr,input,textarea,select,[class*="clip"]'))clipped.push(label(el)+' content '+el.scrollWidth+'px in '+el.clientWidth+'px');
    if((r.right>vw+1||r.left<-1)&&!contained(el)&&cs.position!=='fixed')out.push(label(el)+' ['+Math.round(r.left)+'..'+Math.round(r.right)+']');
    if(el.matches('a[href],button,[role=button],input:not([type=hidden]),select,textarea,summary')&&r.right>0&&r.left<vw&&r.bottom>0&&r.top<innerHeight){
-     if((r.height<40||r.width<40)&&!sw){ if(!(el.matches('input[type=checkbox],input[type=radio]')&&el.closest('label')) && !(el.tagName==='A'&&cs.display==='inline'&&el.closest('p,li,.ak-help,footer,small')))small.push(label(el)+' '+Math.round(r.width)+'x'+Math.round(r.height)) }
+     if((r.height<40||r.width<40)&&!sw){ if(!(el.matches('input[type=checkbox],input[type=radio]')&&el.closest('label')) && !(el.tagName==='A'&&cs.display==='inline'&&el.closest('p,li,.ak-help,footer,small,.tk-text,.cl-msg,.cl-note')))small.push(label(el)+' '+Math.round(r.width)+'x'+Math.round(r.height)) }
      if(el.matches('input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea')&&parseFloat(cs.fontSize)<16)zoom.push(label(el)+' '+cs.fontSize)}
  }
  return {clipped:[...new Set(clipped)].slice(0,4),over:pageSW>vw+1?pageSW-vw:0,out:[...new Set(out)].slice(0,5),small:[...new Set(small)].slice(0,6),smallN:small.length,zoom:[...new Set(zoom)].slice(0,4)}})()"""
@@ -53,7 +55,7 @@ def check(label, pg, touch, vw):
 
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path=os.environ.get('CHROME') or None, args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=os.environ.get('CHROME') or None, args=['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--allow-loopback-in-peer-connection'])
     # one account, created once; every device reuses its sign-in
     c0 = b.new_context(viewport={'width': 1280, 'height': 800}); pg0 = c0.new_page()
     tag = str(int(time.time()))
@@ -106,6 +108,66 @@ with sync_playwright() as p:
         pg.evaluate("W().apps.gdrive.access='off';W().apps.gdrive.mine=true;rerender()"); check(f'{name} drive reconnect notice', pg, touch, w)
         pg.evaluate("openDrivePicker();document.querySelector('.dpick-stuck').hidden=false"); pg.wait_for_timeout(200); check(f'{name} drive picker frame, stuck card', pg, touch, w)
         pg.evaluate("document.querySelector('.dpick-stuck button').click()"); pg.evaluate("delete W().apps.gdrive;rerender()")
+        # team chat: the list with long names and unread badges, a thread with a long word, a link, many lines, deleted / unsent / edited
+        # posts and the dialogs, then the same thread as a one-to-one chat
+        pg.evaluate("location.hash='#/talk'"); pg.wait_for_timeout(900); check(f'{name} team chat (empty list)', pg, touch, w)
+        pg.evaluate("""(()=>{const me=SRV.user.id,t=Date.now(),D=864e5,L='Someone With A Very Long Name Indeed';
+          TK.rooms=[{id:'rm_a',kind:'channel',name:'company-wide-announcements-and-everything-else',topic:'Everything the whole company needs to know, in one long topic line that just keeps going and going',archived:false,by:null,unread:128,lastAt:t,last:{name:L,by:'x',body:'A very long last message that has to be cut off with an ellipsis instead of pushing the page wider',kind:'text',at:t},people:[]},
+            {id:'rm_b',kind:'group',name:'',archived:false,by:me,unread:3,lastAt:t-D,last:{name:'Adaeze',by:'x',body:'ok',kind:'text',at:t-D},people:[{uid:me,name:'Fit Audit'},{uid:'u1',name:'Adaeze Chukwuemeka-Okonkwo'},{uid:'u2',name:'Babatunde Oluwaseun'},{uid:'u3',name:'Chidinma Eze'},{uid:'u4',name:'Dayo Adeyemi'}]},
+            {id:'rm_c',kind:'dm',name:'',archived:false,by:me,unread:0,lastAt:t-3*D,last:null,people:[{uid:me,name:'Fit Audit'},{uid:'u1',name:'Adaeze Chukwuemeka-Okonkwo'}]},
+            {id:'rm_d',kind:'channel',name:'old-launch',topic:'',archived:true,by:null,unread:0,lastAt:t-9*D,last:null,people:[]}];
+          const P=(id,by,body,at,x={})=>Object.assign({id,by,name:by===me?'Fit Audit':by==='u1'?'Adaeze Chukwuemeka-Okonkwo':'Someone',kind:'text',body,at,edited:null,deleted:false,callId:null},x);
+          TK.posts.rm_a={list:[P(1,null,'',t-2*D,{kind:'system',body:'Adaeze Chukwuemeka-Okonkwo created this channel and this line is long enough to wrap onto a second line on a phone.'}),
+            P(2,'u1','Averyveryveryveryveryveryveryveryveryveryveryveryveryveryverylongwordwithnospacesatallsothatitcannotwrap and then some more text',t-2*D+1e3),
+            P(3,'u1','Line one\\nLine two\\nLine three with a link https://example.com/a/very/long/path/that/keeps/going/and/going/and/going/forever?x=1&y=2 and more words after it',t-D),
+            P(4,me,'Thanks! '.repeat(30),t-D+5e3,{edited:t-D+9e3}),P(5,me,'',t-D+9e3,{deleted:true}),P(6,'u1','Short',t-3e5),P(7,me,'Mine, short',t-2e5),
+            {id:'p_x1',cid:'x1',by:me,name:'Fit Audit',kind:'text',body:'Still sending',at:t,pending:true},{id:'p_x2',cid:'x2',by:me,name:'Fit Audit',kind:'text',body:'This one did not go through',at:t,failed:'offline'}],more:true,now:t,loaded:true};
+          TK.posts.rm_b={list:[P(10,'u1','hello group',t-D)],more:false,now:t,loaded:true};
+          TK.posts.rm_c={list:[],more:false,now:t,loaded:true};tkPaintList()})()""")
+        pg.evaluate("location.hash='#/talk/rm_a'"); pg.wait_for_timeout(700); check(f'{name} team chat thread', pg, touch, w)
+        pg.evaluate("TK.editing=4;TK.editText='Thanks! '.repeat(20);tkPaintThread(false)"); check(f'{name} team chat editing a post', pg, touch, w)
+        pg.evaluate("TK.editing=null;tkPaintThread(false);A.tkInfo()"); check(f'{name} team chat channel info', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("location.hash='#/talk/rm_b'"); pg.wait_for_timeout(500); check(f'{name} team chat group', pg, touch, w)
+        pg.evaluate("A.tkInfo()"); check(f'{name} team chat group info', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("location.hash='#/talk/rm_c'"); pg.wait_for_timeout(500); check(f'{name} team chat one-to-one (empty)', pg, touch, w)
+        pg.evaluate("location.hash='#/talk/rm_d'"); pg.wait_for_timeout(500); check(f'{name} team chat archived channel', pg, touch, w)
+        pg.evaluate("location.hash='#/talk'"); pg.wait_for_timeout(400); check(f'{name} team chat list', pg, touch, w)
+        pg.evaluate("A.tkNew()"); pg.wait_for_timeout(300); check(f'{name} team chat new message dialog', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("A.tkNewChannel()"); pg.wait_for_timeout(300); check(f'{name} team chat new channel dialog', pg, touch, w); pg.keyboard.press('Escape')
+
+        # calls: the New meeting dialog, a real call (fake camera) with made-up people around it from 1 to 12 with long names, raised hands, muted
+        # microphones, every side panel, the reaction bar, long chat messages, then the call's permanent record page
+        pg.evaluate("location.hash='#/calls'"); pg.wait_for_timeout(500); check(f'{name} calls page (empty)', pg, touch, w)
+        pg.evaluate("A.clMeeting()"); pg.wait_for_timeout(300); check(f'{name} new meeting dialog', pg, touch, w)
+        pg.evaluate("tkReset();rerender()"); pg.evaluate("location.hash='#/today'"); pg.wait_for_timeout(300); pg.evaluate("location.hash='#/talk'"); pg.wait_for_timeout(1500)
+        gid = pg.evaluate("(TK.rooms.find(r=>r.kind==='channel'&&r.name==='general'&&!String(r.id).startsWith('rm_a'))||{}).id||''")
+        if not gid: print('NOTE no general channel found for the call screens', pg.evaluate("JSON.stringify(TK.rooms.map(r=>[r.id,r.name]))"))
+        if gid:
+            pg.evaluate(f"location.hash='#/talk/{gid}'"); pg.wait_for_timeout(800); check(f'{name} chat with call buttons', pg, touch, w)
+            pg.evaluate(f"A.clStart({{dataset:{{room:'{gid}',kind:'video'}}}})"); pg.wait_for_timeout(2500)
+            if pg.evaluate("!!(CL.s&&!CL.s.over)"):
+                pg.evaluate("clPoll=async()=>{};clearTimeout(CL.s.timer)")
+                FAKE = """(n,hands,off)=>{const s=CL.s,me=tkMe(),L=['Adaeze Chukwuemeka-Okonkwo','Babatunde Oluwaseun','Chidinma Eze','Dayo','Everyone-With-A-Really-Long-Name-Indeed Junior','Femi Bello','Gina Musa','Hauwa Sani','Ifeanyi Obi','Jide Ola','Kemi Ade'];
+                  s.people=[{uid:me,name:(db.user&&db.user.name)||'Fit',present:true,state:{mic:true,cam:false,hand:false}}];
+                  for(let i=0;i<n-1;i++)s.people.push({uid:'u'+i,name:L[i%L.length],present:true,state:{mic:!off.includes(i),cam:false,hand:hands.includes(i),handAt:1e3+i}});
+                  s.reactOpen=false;clPaint()}"""
+                for n, hands, off in [(1, [], []), (2, [], [0]), (3, [0], []), (5, [0, 2], [1]), (9, [0, 3, 5], [2, 4]), (12, [0, 1, 2, 3, 4, 5], [1, 6])]:
+                    pg.evaluate(f"({FAKE})({n},{hands},{off})"); check(f'{name} call with {n} people', pg, touch, w)
+                pg.evaluate(f"({FAKE})(12,[0,1,2],[1])")
+                pg.evaluate("A.clPanel({dataset:{v:'people'},closest:()=>null})"); pg.wait_for_timeout(300); check(f'{name} call people panel with hands', pg, touch, w)
+                pg.evaluate("""(()=>{const s=CL.s;s.msgs=[];for(let i=0;i<30;i++)s.msgs.push({id:i+1,by:i%3?'u'+(i%5):tkMe(),name:i%3?'Adaeze Chukwuemeka-Okonkwo':'Me',body:i%4===0?'Averyveryveryveryveryveryveryveryveryveryveryveryveryverylongwordwithnospaces and https://example.com/a/very/long/path/that/goes/on/and/on?x=1':'Message number '+i,at:Date.now()-i*1000});s.msgs.push({id:99,cid:'c9',by:tkMe(),name:'Me',body:'Still sending',at:Date.now(),pending:true});s.msgs.push({id:98,cid:'c8',by:tkMe(),name:'Me',body:'Did not go',at:Date.now(),failed:'offline'});s.chatSeen=0})()""")
+                pg.evaluate("clPaint()"); check(f'{name} call with unread chat', pg, touch, w)
+                pg.evaluate("A.clPanel({dataset:{v:'chat'},closest:()=>null})"); pg.wait_for_timeout(300); check(f'{name} call chat panel', pg, touch, w)
+                pg.evaluate("A.clPanel({dataset:{v:'notes'},closest:()=>null})"); pg.wait_for_timeout(300); check(f'{name} call notes panel', pg, touch, w)
+                pg.evaluate("CL.s.panel='';CL.s.reactOpen=true;clPaint()"); pg.wait_for_timeout(200); check(f'{name} call reaction bar', pg, touch, w)
+                pg.evaluate("CL.s.reactOpen=false;CL.s.recording={id:'r1',by:'u1',byName:'Adaeze Chukwuemeka-Okonkwo'};CL.s.offline=true;clPaint()"); pg.wait_for_timeout(200); check(f'{name} call with banners (recording, weak connection)', pg, touch, w)
+                cid = pg.evaluate("CL.s.id")
+                pg.evaluate("""(async()=>{for(const b of ['A note with a very long word Averyveryveryveryveryveryveryveryveryveryveryveryverylongwordwithnospaces and a link https://example.com/a/very/long/path/that/goes/on/and/on?x=1','Short note'])await POST(WU('/calls/%s/notes'),{body:b});await POST(WU('/calls/%s/messages'),{body:'A chat line during the call',cid:'fit1'})})()""" % (cid, cid)); pg.wait_for_timeout(800)
+                pg.evaluate("CL.s.offline=false;CL.s.recording=null;clLeave(CL.s,{})"); pg.wait_for_timeout(800)
+                if pg.evaluate("!!document.querySelector('.ak-dialog')"): pg.keyboard.press('Escape')
+                pg.evaluate(f"location.hash='#/call/{cid}'"); pg.wait_for_timeout(900); check(f'{name} call record', pg, touch, w)
+                pg.evaluate("location.hash='#/calls'"); pg.wait_for_timeout(900); check(f'{name} calls page (history)', pg, touch, w)
+        pg.evaluate("tkReset();rerender()")
         pg.evaluate("location.hash='#/todos'"); pg.wait_for_timeout(300)
         pg.evaluate("(()=>{const t=W().todos[0];t.assignedBy={type:'person',id:'x'};t.assignee={type:'person',id:'me'};t.status='progress';W().files.push({id:'f_fit1',name:'quarterly-sales-report-final-version-2.xlsx',kind:'sheet',size:20480,by:'me',at:Date.now(),todo:t.id,text:''});showTodo(t.id)})()")
         pg.wait_for_timeout(500); check(f'{name} to-do panel with files', pg, touch, w)

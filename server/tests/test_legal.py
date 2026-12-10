@@ -72,3 +72,19 @@ def test_pages_say_what_aiki_really_asks_google_for(client, monkeypatch):
     assert "the files, emails, calendar entries" in client.get("/privacy").text
     monkeypatch.setattr(st, "google_read_access", False)
     assert "the files, calendar entries" in client.get("/privacy").text
+
+
+def test_privacy_page_describes_chat_and_calls_as_the_server_runs_them(client, monkeypatch):
+    s = get_settings()
+    t = client.get("/privacy").text
+    assert "Team chat:" in t and "cannot read private groups or one-to-one chats" in t
+    assert "Calls and meetings:" in t and "run by Google by default" in t and "recording is kept in our file storage" in t
+    monkeypatch.setattr(s, "call_stun_urls", "stun:stun.example.org:3478")
+    monkeypatch.setattr(s, "call_turn_urls", "turn:turn.example.org:3478")
+    monkeypatch.setattr(s, "call_recordings", False)
+    t = client.get("/privacy").text
+    assert "run by Google" not in t and "relay server is needed" in t and "recording is kept" not in t
+    monkeypatch.setattr(s, "calls", False)
+    t = client.get("/privacy").text
+    assert "Calls and meetings:" not in t and "Team chat:" in t
+    assert "audio or video calls" not in client.get("/about").text

@@ -60,12 +60,29 @@ def _page(title: str, body: str, other: tuple[str, str]) -> HTMLResponse:
     return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "Cache-Control": "public, max-age=300"})
 
 
+def _talk_and_calls(s) -> dict:
+    """The privacy page must describe team chat and calls exactly as this server runs them (calls and recordings can be switched off; the STUN helper is the operator's choice)."""
+    stun = [u.strip() for u in (s.call_stun_urls or "").split(",") if u.strip()]
+    google_stun = any("google.com" in u for u in stun)
+    relay = bool((s.call_turn_urls or "").strip())
+    calls = (f'<li><strong>Calls and meetings:</strong> every call or meeting keeps a permanent record that the people who could see the call can open: who was invited, who joined and left and for how long, the notes people added and the messages typed during the call. Nobody can edit or delete that record, and an administrator cannot open a private one-to-one call they were not on. '
+             f'Sound and picture go directly between the devices of the people on the call and are not stored on our servers'
+             + (", except when a relay server is needed to connect two devices, which passes the encrypted stream along without keeping it" if relay else "")
+             + ". To set up that direct connection, each device contacts a connection helper (a STUN server"
+             + (", run by Google by default" if google_stun else "")
+             + ") that learns the device's IP address."
+             + (' If someone chooses to record a call, everyone on it is told, and the recording is kept in our file storage until a workspace administrator deletes it; the call record then shows who deleted it and when.' if s.call_recordings else "")
+             + "</li>") if s.calls else ""
+    return {"calls": calls}
+
+
 @router.get("/privacy", response_class=HTMLResponse)
 def privacy():
     s = get_settings()
     n = escape(s.legal_name.strip() or "Aiki")
     c = _contact(s)
     g = _google_can_do()
+    tc = _talk_and_calls(s)
     body = f"""
 <p>This policy explains what information Aiki collects, why, who sees it, and the choices you have. Aiki is run by {n} ("we", "us"). Questions: {c}.</p>
 
@@ -77,6 +94,8 @@ Helpers are powered by Claude, an AI model from Anthropic.</p>
 <ul>
 <li><strong>Account details:</strong> your name, email address, time zone and language. If you sign up with a password, we store only a one-way hash of it, never the password. If you use Continue with Google, we store your Google account ID and email address.</li>
 <li><strong>Your workspace content:</strong> the to-dos, files, folders, chats and messages, routines, comments and settings you create or ask helpers to create, and what you upload.</li>
+<li><strong>Team chat:</strong> messages you send to channels, groups and one-to-one chats in a workspace. A channel can be read by everyone in the workspace (guests can read but not write). A group or one-to-one chat can be read only by the people in it. Workspace administrators cannot read private groups or one-to-one chats. Messages can be edited or deleted by their author, and the chat shows that they were.</li>
+{tc['calls']}
 <li><strong>Usage:</strong> how many helper actions you use and how much file storage you use.</li>
 <li><strong>Technical details:</strong> your IP address and browser type, kept with each signed-in session so you can see and end your sessions, and used to prevent abuse and for security.</li>
 <li><strong>Cookies:</strong> only the cookies that keep you signed in and complete a Google sign-in. We do not use advertising or tracking cookies.</li>
@@ -175,6 +194,7 @@ def terms():
 <li>send spam, scams or harassment, or send email you are not allowed to send;</li>
 <li>upload malware, or try to break, probe or overload Aiki or get around its limits;</li>
 <li>access someone else's account or data;</li>
+<li>record, copy or share a call or someone's messages in a way the law or the other people have not allowed (Aiki tells everyone on a call when it is being recorded, but you stay responsible for having the right to record);</li>
 <li>create content that is illegal, harmful or abusive, or use helpers in ways that Anthropic's or Google's usage rules forbid.</li>
 </ul>
 <p>We may limit or suspend access to protect Aiki and its users.</p>
@@ -230,6 +250,7 @@ def about():
 <li><strong>Chats:</strong> talk to a helper in plain language, privately or with your team.</li>
 <li><strong>Routines:</strong> set up work that runs on a schedule, such as a morning summary, and get the results in your Inbox.</li>
 <li><strong>Teams:</strong> invite people into a shared workspace with roles.</li>
+<li><strong>Team chat and calls:</strong> channels, groups and one-to-one chats{", and audio or video calls and meetings with up to " + str(get_settings().call_max_people) + " people, with raised hands, emoji reactions, notes and a chat inside each call. Every call keeps a permanent record" if get_settings().calls else ""}.</li>
 <li><strong>Google, if you choose:</strong> connect Gmail, Google Calendar and Google Drive so helpers can work with your email, schedule and documents.</li>
 </ul>
 

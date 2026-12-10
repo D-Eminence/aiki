@@ -24,7 +24,7 @@ const isAppend=(o,n)=>{try{const a=JSON.parse(o),b=JSON.parse(n);return Array.is
 const prefsOf=()=>({notif:db.settings.notif,mode:db.settings.mode,noteDismissed:!!db.settings.noteDismissed,chatNoteDismissed:!!db.settings.chatNoteDismissed,twofa:!!db.settings.twofa,onboarded:!!db.user.onboarded});
 const profOf=()=>({name:db.user.name,lang:db.user.lang,tz:db.user.tz});
 /* fill in anything an older saved copy of a workspace does not have yet */
-function ensureWs(ws){for(const c of Object.values(COLL))if(!Array.isArray(ws[c]))ws[c]=[];ws.rules=ws.rules||JSON.parse(JSON.stringify(DEFAULT_RULES));ws.scores=ws.scores||[];ws.ledger=ws.ledger||[];ws.policyAcks=ws.policyAcks||{};ws.pollVotes=ws.pollVotes||{};return ws}
+function ensureWs(ws){for(const c of Object.values(COLL))if(!Array.isArray(ws[c]))ws[c]=[];ws.rules=ws.rules||JSON.parse(JSON.stringify(DEFAULT_RULES));ws.scores=ws.scores||[];ws.ledger=ws.ledger||[];ws.policyAcks=ws.policyAcks||{};ws.pollVotes=ws.pollVotes||{};ws.calls=ws.calls||{live:[],soon:[]};ws.talk=ws.talk||{unread:0,stamp:0};return ws}
 const chatBusy=cid=>{const c=W().chats.find(x=>x.id===cid);return !!(c&&c.msgs.some(m=>m.state==='working'))};
 
 const Sync={
@@ -262,12 +262,14 @@ function applyMeta(m){
   if(!m)return false;const ws=W();let ch=false;
   const chg=new Set(),set=(k,v)=>{if(JSON.stringify(ws[k])!==JSON.stringify(v)){ws[k]=v;ch=true;chg.add(k)}};
   if(m.name!==undefined&&!(ws._nameDirty))set('name',m.name);
-  if(m.rules!==undefined)set('rules',m.rules);if(m.scores!==undefined)set('scores',m.scores);if(m.ledger!==undefined)set('ledger',m.ledger);if(m.policyAcks!==undefined)set('policyAcks',m.policyAcks);if(m.pollVotes!==undefined)set('pollVotes',m.pollVotes);
+  if(m.rules!==undefined)set('rules',m.rules);if(m.scores!==undefined)set('scores',m.scores);if(m.ledger!==undefined)set('ledger',m.ledger);if(m.policyAcks!==undefined)set('policyAcks',m.policyAcks);if(m.pollVotes!==undefined)set('pollVotes',m.pollVotes);const oldTalk=ws.talk,oldCalls=ws.calls;if(m.talk!==undefined)set('talk',m.talk);if(m.calls!==undefined)set('calls',m.calls);
   set('members',m.members);set('apps',m.apps);set('usage',m.usage);set('ai',m.ai);set('role',m.role);set('plan',m.plan);set('planStatus',m.planStatus);set('planRenews',m.planRenews);set('template',m.template);
   if(m.tz)ws.tz=m.tz;if(m.seq>ws.seq)ws.seq=m.seq;if(m.created)ws.created=m.created;
   if(db.settings.plan!==m.plan){db.settings.plan=m.plan;ch=true}
   if(['plan','planStatus','planRenews','members','usage'].some(k=>chg.has(k))){  // the billing screen caches limits and usage: keep it fresh
     if(typeof route!=='undefined'&&route&&route.name==='settings'&&['billing','members'].includes(route.params[0]))loadBilling();else SRV.billing=null}
+  if(chg.has('talk')&&typeof talkMetaChanged==='function')talkMetaChanged(oldTalk,ws.talk);
+  if(chg.has('calls')&&typeof callsMetaChanged==='function')callsMetaChanged(oldCalls,ws.calls);
   return ch}
 function afterRemote(n){
   refreshChrome();
