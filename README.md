@@ -22,6 +22,7 @@ Read this before you launch.
 | Accounts, sign-in, password reset, sessions, workspaces, invitations, roles | Built and tested (server tests and browser tests) |
 | Sync between devices, offline editing, live updates, private chats | Built and tested, including two browsers at once |
 | Files, uploads, editing, export, delete account | Built and tested |
+| Team work: reviews with star ratings, streaks, penalties, files on to-dos, policies to agree to | Built and tested (server tests and a two-person browser test). Penalty amounts in naira are **records only**: Aiki never collects money |
 | Claude helper with tools (to-dos, files, routines, email drafts) | Built. Tested against a **scripted fake of the Claude API**, not the live one |
 | Routines on a schedule, results to Inbox | Built and tested (claiming, no double runs). Real scheduled runs need a Claude key |
 | Gmail, Calendar, Drive | Built. Tested against a **fake Google**, not the live one |
@@ -231,6 +232,34 @@ on iPhone and iPad they explain Share > Add to Home Screen. Installed, it opens 
   worker, the saved app files and the saved workspace copy from that device (a device that stays offline keeps them until it connects).
 - The icons are in `web/src/icons`; `python web/make_icons.py` redraws them if the logo changes.
 
+## Teams: reviews, scores and policies
+
+These work in the online (signed-in) app. The offline single-user mode hides Scores and Policies.
+
+- **Assigning.** When someone gives a to-do to another person, the server records who gave it (`assignedBy`). Anyone involved can
+  edit it at any stage, with no need to mark it done. Only the person who assigned it, or an admin, can change the assignee, the
+  deadline, cancel it or delete it. To-dos you keep for yourself, give to a helper or leave unassigned need no review and do not score.
+- **Hand in and review.** The assignee presses **Submit for review** (status *In review*). Only the person who assigned it can finish
+  it: they give 1 to 5 stars and a comment (a comment is required below the "done well" rating, or when sending it back for rework).
+  If that person has left the workspace, an admin can review. A finished, reviewed to-do is closed; comments and files can still be added.
+  The server refuses every other route to *Done* (including the AI helper's `update_todo` tool).
+- **Files on to-dos.** Both sides can attach pictures, PDF, CSV, Excel and Word files (`png jpg jpeg gif webp pdf csv xls xlsx doc docx`,
+  checked by file signature, not just the name). Attachments are visible to everyone who can see the to-do and are deleted with it.
+- **Streaks and points.** A to-do handed in on time (before the end of its due day in the workspace time zone) and rated at or above
+  `goodStars` (default 3) earns points equal to the stars and adds 1 to the streak. Agreeing to a policy on time earns 1 point and adds 1.
+  A missed deadline, a low rating or a policy not agreed by its deadline sets the streak to 0.
+- **Penalties.** An admin switches each rule on or off in Scores > Penalty rules and sets points off and a naira amount (all off by default;
+  a miss still ends the streak). The server applies it by itself (`scoring.run_deadlines`, called by the scheduler tick every minute),
+  records it for the person and for whoever assigned the work or published the policy, and tells both in their Inbox. Points never go
+  below 0 and the record shows what was really taken. An admin can **waive** a penalty: points and naira come back, the streak does not.
+- **Policies.** Admins upload a policy file with an optional "agree by" date. Everyone else (not guests) reads it and presses
+  **I have read and agree**; the agreement is stored with the time. Admins see who has and has not agreed and can ask everyone again (new version).
+- **Who sees scores.** Each person sees their own score and record; admins see the whole team. The record of a penalty is also visible to
+  the person on the other side of it.
+- **Data.** Tables `member_stats`, `score_events`, `policy_acks` (migration `0004_team_reviews`; runs at start-up like the others),
+  with row-level security on for Supabase. API: `POST /api/w/{id}/todos/{tid}/review`, `POST /policies/{pid}/agree`,
+  `POST /policies/{pid}/renew`, `PUT /rules`, `POST /ledger/{eid}/waive`.
+
 ## Scaling
 
 - The web servers are stateless apart from the database and file storage, so you can run more than one.
@@ -271,15 +300,15 @@ business (the governing law is Nigeria), and get a lawyer to review them.
 ```bash
 cd server && pip install -r requirements-dev.txt
 export DATABASE_URL=postgresql://USER@localhost:5432/aiki_test   # a throwaway database: tests wipe it
-python -m pytest                                                 # ~160 tests: auth, sync, files, helper, follow-up, routines, Google, Google sign-in, email codes, billing
+python -m pytest                                                 # ~200 tests: auth, sync, files, helper, follow-up, routines, Google, Google sign-in, email codes, billing, team reviews and policies
 
 cd web && python build.py                                        # offline-app tests: python test/t1.py ... t11.py
 
 pip install playwright && playwright install chromium            # browser tests of the whole product
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
-for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile; do python $t.py; done
+for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team; do python $t.py; done
 # t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
-# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline;
+# t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies;
 # fit_audit.py opens every screen at ten device sizes and reports anything cut off or too small to tap (add `quick` for four sizes). (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)
 # Point a test at another server with AIKI_URL=http://localhost:8766
 ```

@@ -52,6 +52,7 @@ flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',sun:'<circle cx="12" cy="12" r="4"/
 moon:'<path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"/>',logout:'<path d="M10 4H5a1 1 0 00-1 1v14a1 1 0 001 1h5M15 8l4 4-4 4M19 12H9"/>',
 key:'<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',refresh:'<path d="M20 11a8 8 0 00-14-4M4 5v4h4M4 13a8 8 0 0014 4M20 19v-4h-4"/>',
 ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>',
+star:'<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z"/>',
 pin:'<path d="M12 21s7-6.2 7-11a7 7 0 00-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
 whatsapp:'<path d="M4 20l1.3-4.2A8 8 0 1112 20a8 8 0 01-3.8-.9L4 20z"/>'
 };
@@ -118,7 +119,9 @@ const ME=()=>({type:'person',id:'me'});
 function newWs(id,name){return {id,name,seq:100,helpers:[{id:'aiki',name:'Aiki',job:'Your main helper. Reads across your workspace and can suggest new helpers for special jobs.',abilities:['write_doc','plan','todo','routine','sheet','notes','email','followup','research'],scope:'Workspace',builtin:true,conc:1,instr:''}],todos:[],files:[],folders:[],inbox:[],routines:[],apps:{},spaces:[],members:[{id:'me',name:db.user.name||'You',email:db.user.email||'',role:'Owner',status:'active'}],chats:[],approvals:[],activity:[],customAbilities:[],usage:{day:dkey(),used:0},template:null,created:now()}}
 function fresh(){db={v:1,user:{name:'',email:'',lang:'en',tz:guessTz(),onboarded:false,signedOut:false},settings:{apiKey:'',webSearch:false,model:'claude-sonnet-5-5',mode:'default',notif:{push:true,email:true,whatsapp:false,quiet:false},twofa:false,plan:'free',noteDismissed:false,chatNoteDismissed:false},cur:'w1',ws:{}};db.ws.w1=newWs('w1','My workspace');return db}
 function load(){try{db=JSON.parse(localStorage.getItem(KEY))}catch(e){db=null}if(!db||db.v!==1)fresh();migrate()}
-function migrate(){for(const w of Object.values(db.ws)){w.customAbilities=w.customAbilities||[];w.approvals=w.approvals||[];w.activity=w.activity||[];w.usage=w.usage||{day:dkey(),used:0}}}
+/* how a workspace scores assigned work (the server holds the real values: these are what a fresh workspace starts with) */
+const DEFAULT_RULES={late:{on:false,points:5,naira:0},low:{on:false,points:3,naira:0},policy:{on:false,points:5,naira:0},rework:{on:false,points:2,naira:0},goodStars:3};
+function migrate(){for(const w of Object.values(db.ws)){w.policies=w.policies||[];w.customAbilities=w.customAbilities||[];w.approvals=w.approvals||[];w.activity=w.activity||[];w.usage=w.usage||{day:dkey(),used:0}}}
 let saveFail=false;
 function save(){if(SRV.on){Sync.touch();return}try{localStorage.setItem(KEY,JSON.stringify(db));saveFail=false}catch(e){if(!saveFail){saveFail=true;toast('Your browser storage is full. Delete files you do not need so Aiki can keep saving.','err')}}}
 let rq=false;

@@ -287,7 +287,15 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(inp.get("due") or "")):
                 st["due"] = inp["due"]
             ap = {"comments": [{"who": {"type": "helper", "id": ctx.helper_id}, "text": str(inp["comment"])[:2000], "at": store.now_ms()}]} if inp.get("comment") else None
-            store.update_entity(db, ws, row.id, set=st, append=ap, user_id=uid)
+            try:  # a to-do someone gave to somebody else still needs its review, whoever changes it
+                extra, submitted = store.check_todo_change(row.data or {}, st, uid, store.ROLE_RANK[store.role_of(db, ws.id, uid) or "member"])
+            except store.OpError as ex:
+                return _jr({"error": ex.message})
+            store.update_entity(db, ws, row.id, set={**st, **{k: v for k, v in extra.items() if v is not None}}, append=ap,
+                                unset=[k for k, v in extra.items() if v is None], user_id=uid)
+            if submitted:
+                from . import scoring
+                scoring.notify_submitted(db, ws, row, uid)
             store.log_activity(db, ws, f"Updated “{row.data.get('title')}”", ctx.helper_id, uid)
             return _jr({"updated": key})
         if name == "list_files":

@@ -20,6 +20,9 @@ IMAGE_EXT = {"png", "jpg", "jpeg", "gif", "webp", "svg"}
 DOC_EXT = {"txt", "md", "doc", "docx", "rtf", "json", "log"}
 INLINE_OK = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "application/pdf"}
 MAX_TEXT_EDIT = 1_500_000
+# What can be attached to a to-do or published as a workspace policy: pictures, PDF, CSV, Excel and Word.
+ATTACH_EXT = {"png", "jpg", "jpeg", "gif", "webp", "pdf", "csv", "xls", "xlsx", "doc", "docx"}
+ATTACH_ACCEPT = ",".join("." + e for e in sorted(ATTACH_EXT))
 
 
 def ext(name: str) -> str:
@@ -59,13 +62,29 @@ def sniff_ok(name: str, data: bytes) -> bool:
     return True
 
 
+def sniff_strict(name: str, data: bytes) -> bool:
+    """Like sniff_ok, and also checks Word and Excel files, which are zip files (.docx, .xlsx) or old OLE files (.doc, .xls)."""
+    e = ext(name)
+    if e in ("docx", "xlsx"):
+        return data[:4] == b"PK\x03\x04"
+    if e in ("doc", "xls"):
+        return data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    return sniff_ok(name, data)
+
+
 def create_file(db: Session, ws: Workspace, user: User, name: str, data: bytes, *, folder: str | None = None,
-                vis: str = "private", id: str | None = None, by: str | None = None) -> Entity:
+                vis: str = "private", id: str | None = None, by: str | None = None, link: dict | None = None) -> Entity:
+    """`link` ties the file to a to-do ({"todo": id}) or a policy ({"policy": True}). Those files are shared with the
+    workspace, live outside folders, and only the kinds in ATTACH_EXT are accepted."""
     s = get_settings()
     if len(data) > s.max_upload_mb * 1024 * 1024:
         raise HTTPException(413, detail={"code": "too_big", "message": f"Files can be up to {s.max_upload_mb} MB."})
     name = safe_name(name)
-    if not sniff_ok(name, data):
+    if link:
+        if ext(name) not in ATTACH_EXT:
+            raise HTTPException(415, detail={"code": "bad_type", "message": "You can attach pictures, PDF, CSV, Excel and Word files here."})
+        folder, vis = None, "shared"
+    if not (sniff_strict(name, data) if link else sniff_ok(name, data)):
         raise HTTPException(415, detail={"code": "bad_type", "message": f"“{name}” does not look like a real {ext(name).upper()} file."})
     plans.check_storage(db, ws, len(data))
     if folder:
@@ -80,6 +99,8 @@ def create_file(db: Session, ws: Workspace, user: User, name: str, data: bytes, 
     now = store.now_ms()
     d = {"name": name, "kind": kind_of(name), "folder": folder, "vis": "shared" if vis != "private" else "private", "size": len(data),
          "mime": guess_mime(name), "blob": True, "by": by or user.id, "at": now, "edited": now}
+    if link:
+        d.update(link)
     e = store.create_entity(db, ws, "file", d, user.id, id=fid)
     db.add(StoredFile(workspace_id=ws.id, file_id=fid, storage_key=key, size=len(data), mime=d["mime"],
                       sha256=hashlib.sha256(data).hexdigest(), uploaded_by=user.id))

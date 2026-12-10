@@ -34,14 +34,33 @@ def _out(e: Entity, uid: str) -> dict:
     return store._entity_out(e, uid)
 
 
+def _link(db: Session, c: Ctx, todo: str | None, policy) -> dict | None:
+    """A file for a to-do can come from the person who made it, whoever it is assigned to, whoever assigned it, and admins.
+    A file for a policy comes from an admin."""
+    if todo:
+        t = db.get(Entity, (c.ws.id, todo))
+        if not t or t.kind != "todo" or t.deleted:
+            raise err(404, "not_found", "That to-do was not found.")
+        d = t.data or {}
+        if c.rank < 2 and c.user.id not in {t.created_by, store.person_id(d.get("assignee")), store.person_id(d.get("assignedBy"))}:
+            raise err(403, "forbidden", "Only the people on this to-do can attach files to it.")
+        return {"todo": todo}
+    if policy and str(policy).lower() not in ("0", "false", ""):
+        c.need("admin")
+        return {"policy": True}
+    return None
+
+
 @router.post("")
 async def upload(request: Request, file: UploadFile = File(...), folder: str | None = Form(None), vis: str = Form("private"),
-                 id: str | None = Form(None), c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+                 id: str | None = Form(None), todo: str | None = Form(None), policy: str | None = Form(None),
+                 c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
     c.need("member")
     ratelimit.limit(request, "upload", 120, 600, c.user.id)
+    link = _link(db, c, todo, policy)
     cap = get_settings().max_upload_mb * 1024 * 1024
     data = await file.read(cap + 1)
-    e = F.create_file(db, c.ws, c.user, file.filename or "file", data, folder=folder, vis=vis, id=id)
+    e = F.create_file(db, c.ws, c.user, file.filename or "file", data, folder=folder, vis=vis, id=id, link=link)
     db.commit()
     return {"file": _out(e, c.user.id)}
 
@@ -62,6 +81,8 @@ class StartIn(BaseModel):
     vis: str = "private"
     id: str | None = Field(default=None, max_length=48)
     replace: str | None = Field(default=None, max_length=48)  # save new contents into this existing text file
+    todo: str | None = Field(default=None, max_length=48)  # attach to this to-do
+    policy: bool = False  # publish as a workspace policy (admins)
 
 
 def _chunk_bytes() -> int:
@@ -100,10 +121,14 @@ def start_upload(body: StartIn, request: Request, c: Ctx = Depends(workspace_ctx
         plans.check_storage(db, c.ws, max(0, body.size - (sf.size if sf else 0)))
     else:
         plans.check_storage(db, c.ws, body.size)  # checked again on completion; this fails early, before any upload
+    if body.todo or body.policy:
+        _link(db, c, body.todo, body.policy)
+        if F.ext(body.name) not in F.ATTACH_EXT:
+            raise err(415, "bad_type", "You can attach pictures, PDF, CSV, Excel and Word files here.")
     size = _chunk_bytes() or max(1, body.size)
     n = max(1, math.ceil(body.size / size))
     tok = sign({"w": c.ws.id, "u": c.user.id, "k": "up_" + secrets.token_hex(16), "name": body.name, "size": body.size, "n": n, "cs": size,
-                "folder": body.folder, "vis": body.vis, "id": body.id, "replace": body.replace}, UPLOAD_SALT)
+                "folder": body.folder, "vis": body.vis, "id": body.id, "replace": body.replace, "todo": body.todo, "policy": body.policy}, UPLOAD_SALT)
     return {"upload": tok, "chunkSize": size, "chunks": n}
 
 
@@ -152,7 +177,8 @@ def complete_upload(token: str, c: Ctx = Depends(workspace_ctx), db: Session = D
             raise err(415, "not_text", "That is not plain text.") from ex
         e = F.write_text(db, c.ws, e, c.user, text)
     else:
-        e = F.create_file(db, c.ws, c.user, u["name"] or "file", data, folder=u.get("folder"), vis=u.get("vis") or "private", id=u.get("id"))
+        e = F.create_file(db, c.ws, c.user, u["name"] or "file", data, folder=u.get("folder"), vis=u.get("vis") or "private", id=u.get("id"),
+                          link=_link(db, c, u.get("todo"), u.get("policy")))
     db.commit()
     return {"file": _out(e, c.user.id)}
 

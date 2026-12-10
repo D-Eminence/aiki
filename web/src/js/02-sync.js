@@ -2,11 +2,12 @@
    The app keeps a working copy of the workspace in `db` and edits it the way the offline app always did.
    This engine watches those edits, turns them into small changes ("ops") for the server, and folds
    changes made elsewhere (other devices, helpers, routines) back in without trampling unsent edits. */
-const COLL={helper:'helpers',ability:'customAbilities',space:'spaces',todo:'todos',folder:'folders',file:'files',inbox:'inbox',routine:'routines',chat:'chats',approval:'approvals',activity:'activity'};
-const NEWEST=new Set(['todo','file','inbox','routine','chat','approval','activity']);
-const HIDE={routine:['runs','next','last','lastError','running'],file:['size','mime','blob','text','sha','kind_locked'],approval:['sentAt','sentTo','sentError']};
+const COLL={helper:'helpers',ability:'customAbilities',space:'spaces',policy:'policies',todo:'todos',folder:'folders',file:'files',inbox:'inbox',routine:'routines',chat:'chats',approval:'approvals',activity:'activity'};
+const NEWEST=new Set(['todo','file','inbox','routine','chat','approval','activity','policy']);
+const HIDE={routine:['runs','next','last','lastError','running'],file:['size','mime','blob','text','sha','kind_locked','todo','policy'],approval:['sentAt','sentTo','sentError'],
+  todo:['assignedBy','submittedAt','firstSubmitted','review','doneAt','penLate','reworks'],policy:['penAt','ver','by','at']};
 const APPENDS=new Set(['comments','log','thread','steps']);
-const ORDER=['helper','ability','space','folder','todo','routine','chat','inbox','approval','activity'];
+const ORDER=['helper','ability','space','policy','folder','todo','routine','chat','inbox','approval','activity'];
 const CACHE_V=1;
 const OFFLINE_KEY='offline:copy';
 /* a tiny store for the on-device copy (IndexedDB). Separate from `idb`, which server mode points at the server's files. */
@@ -22,6 +23,8 @@ const dataOf=(kind,e)=>{const hide=HIDE[kind]||[],d={};for(const k in e){if(k===
 const isAppend=(o,n)=>{try{const a=JSON.parse(o),b=JSON.parse(n);return Array.isArray(a)&&Array.isArray(b)&&b.length>a.length&&JSON.stringify(b.slice(0,a.length))===o}catch(e){return false}};
 const prefsOf=()=>({notif:db.settings.notif,mode:db.settings.mode,noteDismissed:!!db.settings.noteDismissed,chatNoteDismissed:!!db.settings.chatNoteDismissed,twofa:!!db.settings.twofa,onboarded:!!db.user.onboarded});
 const profOf=()=>({name:db.user.name,lang:db.user.lang,tz:db.user.tz});
+/* fill in anything an older saved copy of a workspace does not have yet */
+function ensureWs(ws){for(const c of Object.values(COLL))if(!Array.isArray(ws[c]))ws[c]=[];ws.rules=ws.rules||JSON.parse(JSON.stringify(DEFAULT_RULES));ws.scores=ws.scores||[];ws.ledger=ws.ledger||[];ws.policyAcks=ws.policyAcks||{};return ws}
 const chatBusy=cid=>{const c=W().chats.find(x=>x.id===cid);return !!(c&&c.msgs.some(m=>m.state==='working'))};
 
 const Sync={
@@ -32,7 +35,7 @@ const Sync={
 
   /* ----- adopt a workspace copy: record what the server has so later edits show up as differences ----- */
   adopt(ws,cursor){
-    this.reset();this.cursor=cursor||0;
+    ensureWs(ws);this.reset();this.cursor=cursor||0;
     for(const kind of [...ORDER,'file'])for(const e of ws[COLL[kind]]||[])this.sh[kind].set(e.id,{f:fieldsOf(kind,e)});
     for(const c of ws.chats||[])for(const m of c.msgs||[])this.sh.msg.set(m.id,{f:fieldsOf('msg',m),parent:c.id});
     this.prof={...profOf(),prefs:JSON.stringify(prefsOf())}},
@@ -195,6 +198,7 @@ const Sync={
       if(!has){if(k in obj){delete obj[k];changed=true}delete sh.f[k];continue}
       if(ls!==rs){obj[k]=data[k];changed=true}
       sh.f[k]=rs}
+    if(kind==='todo')for(const k of HIDE.todo)if(k in obj&&!(k in data)){delete obj[k];changed=true}   // the server took it away (a to-do sent back, or reassigned)
     return changed},
   lost(){
     this.stop();SRV.ready=false;
@@ -233,7 +237,7 @@ const Sync={
       const j=JSON.parse(localStorage.getItem('aiki.srv.'+SRV.user.id+'.'+wid)||'null');
       if(!j||j.v!==CACHE_V||!j.ws||j.ws.id!==wid)return null;return j
     }catch(e){return null}},
-  revive(j){this.reset();for(const k in j.sh)this.sh[k]=new Map(j.sh[k]);this.cursor=j.cursor||0;this.prof=j.prof||null},
+  revive(j){ensureWs(j.ws);this.reset();for(const k in j.sh)this.sh[k]=new Map(j.sh[k]);this.cursor=j.cursor||0;this.prof=j.prof||null},
 
   /* ----- a copy of the open workspace, so the installed app can open with no connection ----- */
   offT:null,
@@ -258,6 +262,7 @@ function applyMeta(m){
   if(!m)return false;const ws=W();let ch=false;
   const chg=new Set(),set=(k,v)=>{if(JSON.stringify(ws[k])!==JSON.stringify(v)){ws[k]=v;ch=true;chg.add(k)}};
   if(m.name!==undefined&&!(ws._nameDirty))set('name',m.name);
+  if(m.rules!==undefined)set('rules',m.rules);if(m.scores!==undefined)set('scores',m.scores);if(m.ledger!==undefined)set('ledger',m.ledger);if(m.policyAcks!==undefined)set('policyAcks',m.policyAcks);
   set('members',m.members);set('apps',m.apps);set('usage',m.usage);set('ai',m.ai);set('role',m.role);set('plan',m.plan);set('planStatus',m.planStatus);set('planRenews',m.planRenews);set('template',m.template);
   if(m.tz)ws.tz=m.tz;if(m.seq>ws.seq)ws.seq=m.seq;if(m.created)ws.created=m.created;
   if(db.settings.plan!==m.plan){db.settings.plan=m.plan;ch=true}

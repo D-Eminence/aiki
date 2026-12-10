@@ -108,7 +108,8 @@ def tick() -> dict:
     for ws_id, rid, due in claimed:
         late = store.now_ms() - due
         runtime.background(POOL, _run_safe, ws_id, rid, late > MISSED_AFTER_MS, False, None)
-    return {"routines": len(claimed)}
+    from . import scoring
+    return {"routines": len(claimed), "deadlines": scoring.run_deadlines()}
 
 
 def housekeeping() -> dict:

@@ -14,8 +14,8 @@ async function ingestFile(file,o={}){
   if(file.size>25*1048576){toast(`${file.name} is bigger than 25 MB, so I skipped it.`,'err');return null}
   const kind=fileKind(file.name),asText=isTextName(file.name)&&file.size<=1.5*1048576;let rec;
   try{
-    if(asText){const t=(await file.text()).replace(/^﻿/,'');mut(()=>{rec=addFile({name:file.name,kind,folder:o.folder||null,size:file.size,text:t});logActivity(`You added ${file.name}`,'me')},{silent:true})}
-    else{mut(()=>{rec=addFile({name:file.name,kind,folder:o.folder||null,size:file.size,text:'',blob:true});logActivity(`You added ${file.name}`,'me')},{silent:true});await idb.put(rec.id,file)}
+    if(asText){const t=(await file.text()).replace(/^﻿/,'');mut(()=>{rec=addFile({name:file.name,kind,folder:o.folder||null,size:file.size,text:t,todo:o.todo||undefined});logActivity(`You added ${file.name}`,'me')},{silent:true})}
+    else{mut(()=>{rec=addFile({name:file.name,kind,folder:o.folder||null,size:file.size,text:'',blob:true,todo:o.todo||undefined});logActivity(`You added ${file.name}`,'me')},{silent:true});await idb.put(rec.id,file)}
   }catch(e){console.error(e);toast(`I could not read ${file.name}.`,'err');return null}
   return rec}
 async function uploadMany(files){let n=0;for(const f of files){if(await ingestFile(f,{folder:ui.folder}))n++}if(n){toast(n===1?'File added':n+' files added');rerender()}}
@@ -26,7 +26,7 @@ A.pickFile=()=>{const i=$('#fileinp');i&&i.click()};
 const FILTERS=[['all','All'],['doc','Documents'],['sheet','Sheets'],['image','Images'],['other','Other']];
 function tileHtml(f){const folder=f.folder&&folderById(f.folder);return `<div class="ak-filetile"><button type="button" class="tile-main" data-act="openFile" data-id="${f.id}" aria-label="Open ${esc(f.name)}"><div class="thumb"${f.kind==='image'?` data-thumb="${f.id}"`:''}>${ic(FILE_ICON[f.kind]||'files','ak-ic--lg')}</div><div class="name" title="${esc(f.name)}">${esc(f.name)}</div></button><div class="ak-row"><span class="ak-help ak-grow clip">${fmtSize(f.size||0)} · ${ago(f.edited||f.at)}${ui.fileQ||ui.fileFilter!=='all'?(folder?' · '+esc(folder.name):''):''}</span>${f.vis==='shared'?`<span class="ak-chip">Shared</span>`:''}<button type="button" class="iconbtn" style="min-width:36px;min-height:36px" data-act="fileMenu" data-id="${f.id}" aria-haspopup="menu" aria-label="Options for ${esc(f.name)}">${ic('more','ak-ic--sm')}</button></div></div>`}
 function filesBody(){const ws=W(),q=(ui.fileQ||'').toLowerCase().trim(),F=ui.fileFilter,flat=!!q||F!=='all';
-  const fl=ws.files.filter(f=>(ui.folder?f.folder===ui.folder:(flat?true:!f.folder))&&(F==='all'||f.kind===F||(F==='other'&&!['doc','sheet','image'].includes(f.kind)))&&(!q||f.name.toLowerCase().includes(q))).sort((a,b)=>(b.edited||b.at)-(a.edited||a.at));
+  const fl=ws.files.filter(f=>(!(f.todo||f.policy)||!!q)&&(ui.folder?f.folder===ui.folder:(flat?true:!f.folder))&&(F==='all'||f.kind===F||(F==='other'&&!['doc','sheet','image'].includes(f.kind)))&&(!q||f.name.toLowerCase().includes(q))).sort((a,b)=>(b.edited||b.at)-(a.edited||a.at));
   const folders=!ui.folder&&!flat?ws.folders.slice().sort((a,b)=>a.name.localeCompare(b.name)):[];
   const drop=`<div class="ak-drop${ws.files.length?' compact':''}" data-act="pickFile" role="button" tabindex="0" data-key="row" id="dropzone">${ic('up','ak-ic--lg')}<strong>Drop files here, or tap to choose</strong><span class="ak-help">CSV, text, images and PDFs. Up to 25 MB each. Helpers can read CSV and text files.</span></div>`;
   let h='';

@@ -146,10 +146,10 @@ def create_app() -> FastAPI:
         return resp
 
     from .landing import landing_response, wants_app
-    from .routers import apps, auth, billing, chat, files, google_signin, internal, legal, meta, sync, workspaces, account
+    from .routers import apps, auth, billing, chat, files, google_signin, internal, legal, meta, sync, team, workspaces, account
     from . import pwa
     for r in (auth.router, workspaces.router, sync.router, files.router, chat.router, apps.router, billing.router, meta.router, account.router,
-              internal.router, google_signin.router, legal.router, pwa.router):
+              internal.router, google_signin.router, legal.router, pwa.router, team.router):
         app.include_router(r)
 
     @app.get("/healthz")

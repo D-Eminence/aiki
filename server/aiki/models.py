@@ -224,3 +224,50 @@ class UploadChunk(Base):
     n: Mapped[int] = mapped_column(Integer, primary_key=True)
     data: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+
+
+class MemberStat(Base):
+    """A person's running score in one workspace: points, the streak they are on and their best streak, and the naira
+    amount recorded against them by penalties. Rebuilt from nothing but the events below, so it can be audited."""
+    __tablename__ = "member_stats"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    points: Mapped[int] = mapped_column(Integer, default=0)
+    streak: Mapped[int] = mapped_column(Integer, default=0)
+    best: Mapped[int] = mapped_column(Integer, default=0)
+    naira: Mapped[int] = mapped_column(BigInteger, default=0)  # recorded, never collected
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class ScoreEvent(Base):
+    """One line in the record: points earned, or a miss / penalty. Both the person it is about and the person on the
+    other side (whoever assigned the work or published the policy) can see it, and so can admins."""
+    __tablename__ = "score_events"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("sv"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # earn | penalty | miss (a miss resets the streak and has no amount)
+    reason: Mapped[str] = mapped_column(String(12))  # on_time | policy_ok | late | low | rework | policy
+    points: Mapped[int] = mapped_column(Integer, default=0)
+    naira: Mapped[int] = mapped_column(BigInteger, default=0)
+    ref_type: Mapped[str] = mapped_column(String(8), default="todo")  # todo | policy
+    ref_id: Mapped[str] = mapped_column(String(64), default="")
+    title: Mapped[str] = mapped_column(String(200), default="")
+    other_id: Mapped[str | None] = mapped_column(String(32), nullable=True)  # the person on the other side
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    waived_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    waived_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    __table_args__ = (Index("ix_score_events_ws_time", "workspace_id", "created_at"), Index("ix_score_events_ref", "workspace_id", "ref_id"))
+
+
+class PolicyAck(Base):
+    """Someone's "I have read and agree" for one version of a workspace policy."""
+    __tablename__ = "policy_acks"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    policy_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    ver: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)

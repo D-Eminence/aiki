@@ -13,10 +13,10 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from ..models import Connection, Entity, Membership, StoredFile, User, Workspace, new_id, utcnow
+from ..models import Connection, Entity, Membership, PolicyAck, StoredFile, User, Workspace, new_id, utcnow
 from . import bus
 from . import plans
 
@@ -38,17 +38,20 @@ KINDS: dict[str, tuple[str | None, str, bool]] = {
     "msg": (None, "member", False),
     "approval": ("approvals", "member", True),
     "activity": ("activity", "member", True),
+    "policy": ("policies", "admin", True),
 }
 PRIVATE_KINDS = {"chat", "msg", "inbox", "approval"}  # visible only to their owner
 SERVER_ONLY: dict[str, set[str]] = {
     "routine": {"runs", "next", "last", "lastError", "running"},
-    "file": {"size", "mime", "blob", "text", "sha", "kind_locked"},
+    "file": {"size", "mime", "blob", "text", "sha", "kind_locked", "todo", "policy"},
+    "todo": {"assignedBy", "submittedAt", "firstSubmitted", "review", "doneAt", "penLate", "reworks"},
+    "policy": {"penAt", "ver", "by", "at"},
     "approval": {"sentAt", "sentTo", "sentError"},
     "msg": set(),
 }
 MAX_ENTITY_BYTES = 200_000
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,48}$")
-PERSON_KEYS = {"assignee", "who", "from"}
+PERSON_KEYS = {"assignee", "who", "from", "assignedBy"}
 APPEND_FIELDS = {"comments", "log", "thread", "steps", "runs"}
 
 
@@ -164,6 +167,95 @@ def sched_text(r: dict) -> str:
     return "On " + ", ".join(names[d][:3] for d in days) + f" at {t}"
 
 
+# ---------------------------------------------------------------- assigned work: who reviews, and when it is late
+def person_id(p) -> str | None:
+    return p.get("id") if isinstance(p, dict) and p.get("type") == "person" and isinstance(p.get("id"), str) else None
+
+
+def needs_review(d: dict) -> bool:
+    """A to-do that someone gave to somebody else is not finished until the person who gave it has reviewed it.
+    Your own to-dos, helper to-dos and unassigned ones need no review."""
+    a, b = person_id(d.get("assignee")), person_id(d.get("assignedBy"))
+    return bool(a and b and a != b)
+
+
+def deadline_ms(ws: Workspace, due: str | None) -> int | None:
+    """The end of the due day in the workspace's time zone (a to-do due on the 12th is late from the 13th, 00:00)."""
+    if not due or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(due)):
+        return None
+    try:
+        y, m, d = (int(x) for x in str(due).split("-"))
+        end = datetime(y, m, d, tzinfo=_zone(ws.tz)) + timedelta(days=1)
+        return int(end.timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+def track(e: Entity, ws: Workspace):
+    """Sets when the scheduler must look at this to-do or policy next: when its deadline passes. next_run_at is the
+    column routines use; the scheduler picks by kind, so the same indexed column serves all three."""
+    d = e.data or {}
+    nxt = None
+    if e.deleted:
+        nxt = None
+    elif e.kind == "todo":
+        if needs_review(d) and d.get("status") in ("todo", "progress", "blocked") and not d.get("penLate"):
+            nxt = deadline_ms(ws, d.get("due"))
+    elif e.kind == "policy":
+        if d.get("penAt") != d.get("ver", 1):
+            nxt = deadline_ms(ws, d.get("due"))
+    e.next_run_at = nxt
+
+
+def check_todo_change(old: dict, st: dict, uid: str, rank: int, *, deleting: bool = False) -> tuple[dict, bool]:
+    """The rules for a to-do that is assigned to somebody else. `st` holds the fields about to be set (canonical ids).
+    Returns (extra fields the server sets, whether this hands the work in for review). A value of None in the extras
+    means "remove that field". Raises OpError when the change is not allowed."""
+    extra: dict = {}
+    submitted = False
+    req = needs_review(old)
+    boss = rank >= 2 or uid == person_id(old.get("assignedBy"))
+    closed = old.get("status") == "done" and bool(old.get("review"))
+    if deleting:
+        if req and not boss:
+            raise OpError("forbidden", "Only the person who assigned this, or an admin, can delete it.")
+        return extra, False
+    if "assignee" in st:
+        new_a = st["assignee"]
+        if person_id(new_a) != person_id(old.get("assignee")) or (new_a or {}).get("type") != (old.get("assignee") or {}).get("type"):
+            if closed:
+                raise OpError("forbidden", "This to-do is fully done and closed. Add a new to-do instead.")
+            if req and not boss:
+                raise OpError("forbidden", "Only the person who assigned this, or an admin, can change who it is assigned to.")
+            extra["assignedBy"] = {"type": "person", "id": uid} if person_id(new_a) and person_id(new_a) != uid else None
+            for f in ("submittedAt", "firstSubmitted", "review", "doneAt", "penLate", "reworks"):
+                extra[f] = None
+            if old.get("status") in ("review", "done"):
+                st["status"] = "progress"
+            req = bool(person_id(new_a) and person_id(new_a) != uid)
+    if "due" in st and st["due"] != old.get("due"):
+        if closed:
+            raise OpError("forbidden", "This to-do is fully done and closed.")
+        if req and not boss:
+            raise OpError("forbidden", "Only the person who assigned this, or an admin, can change the deadline.")
+    if "status" in st and st["status"] != old.get("status"):
+        new, was = st["status"], old.get("status")
+        if closed:
+            raise OpError("forbidden", "This to-do is fully done and closed. Add a new to-do instead.")
+        if req and new == "done":
+            raise OpError("review_needed", "This to-do needs a review before it is fully done. Hand it in for review first.")
+        if req and new == "cancelled" and not boss:
+            raise OpError("forbidden", "Only the person who assigned this, or an admin, can cancel it.")
+        if req and new == "review":
+            now = now_ms()
+            extra["submittedAt"] = now
+            extra["firstSubmitted"] = old.get("firstSubmitted") or now
+            submitted = True
+        elif req and was == "review":
+            extra["submittedAt"] = None
+    return extra, submitted
+
+
 # ---------------------------------------------------------------- change numbers
 def next_change(db: Session, ws_id: str) -> int:
     """Hands out the next change number. Locks the workspace row until commit, so numbers commit in order."""
@@ -218,7 +310,13 @@ def meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
                       "platformKey": plans.uses_platform_key(ws)},
             "ai": {"enabled": plans.ai_available(ws), "ownKey": plans.has_own_key(ws), "model": (ws.settings or {}).get("model") or "",
                    "webSearch": bool((ws.settings or {}).get("webSearch"))},
-            "created": int(ws.created_at.timestamp() * 1000)}
+            "created": int(ws.created_at.timestamp() * 1000), **_team_meta(db, ws, user, role)}
+
+
+def _team_meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
+    from . import scoring
+    return {"rules": scoring.get_rules(ws), "scores": scoring.scores_for(db, ws, user.id, role),
+            "ledger": scoring.ledger_for(db, ws, user.id, role), "policyAcks": scoring.acks_for(db, ws, user.id, role)}
 
 
 def _entity_out(e: Entity, uid: str) -> dict:
@@ -291,7 +389,7 @@ def create_entity(db: Session, ws: Workspace, kind: str, data: dict, user_id: st
     """Create an entity from server code (agent, scheduler, routers). `data` uses canonical user ids."""
     change = change or next_change(db, ws.id)
     prefix = {"todo": "t", "folder": "d", "file": "f", "inbox": "i", "routine": "r", "chat": "c", "msg": "m", "approval": "a",
-              "activity": "l", "helper": "h", "ability": "x", "space": "s"}[kind]
+              "activity": "l", "helper": "h", "ability": "x", "space": "s", "policy": "p"}[kind]
     id = id or new_id(prefix)
     d = _clean(kind, dict(data))
     d["id"] = id
@@ -306,6 +404,8 @@ def create_entity(db: Session, ws: Workspace, kind: str, data: dict, user_id: st
                created_at=utcnow(), updated_at=utcnow())
     if kind == "routine":
         _routine_fix(e, d, user_tz=ws.tz, creating=True)
+    if kind in ("todo", "policy"):
+        track(e, ws)
     db.add(e)
     db.flush()
     return e
@@ -319,7 +419,7 @@ def _pos_counter(db: Session) -> int:
     return n
 
 
-def update_entity(db: Session, ws: Workspace, id: str, *, set: dict | None = None, append: dict | None = None,
+def update_entity(db: Session, ws: Workspace, id: str, *, set: dict | None = None, append: dict | None = None, unset: list | None = None,
                   user_id: str | None = None, change: int | None = None, force: bool = False) -> Entity | None:
     """Change an entity from server code. `force` allows touching server-only fields."""
     e = db.get(Entity, (ws.id, id), with_for_update=True)
@@ -331,6 +431,8 @@ def update_entity(db: Session, ws: Workspace, id: str, *, set: dict | None = Non
         d[k] = v
     for k, items in (append or {}).items():
         d[k] = list(d.get(k) or []) + list(items)
+    for k in unset or ():
+        d.pop(k, None)
     e.data = d
     e.rev += 1
     e.change_id = change
@@ -338,6 +440,8 @@ def update_entity(db: Session, ws: Workspace, id: str, *, set: dict | None = Non
     e.updated_at = utcnow()
     if e.kind == "routine":
         _routine_fix(e, d, user_tz=ws.tz, creating=False, server=True)
+    if e.kind in ("todo", "policy"):
+        track(e, ws)
     db.flush()
     return e
 
@@ -352,6 +456,11 @@ def delete_entity(db: Session, ws: Workspace, id: str, change: int | None = None
     ids = [e]
     if e.kind == "chat":
         ids += list(db.execute(select(Entity).where(Entity.workspace_id == ws.id, Entity.parent_id == e.id, Entity.deleted.is_(False))).scalars())
+    if e.kind == "todo":  # files attached to the to-do go with it
+        ids += list(db.execute(select(Entity).where(Entity.workspace_id == ws.id, Entity.kind == "file", Entity.deleted.is_(False),
+                                                    Entity.data["todo"].as_string() == e.id)).scalars())
+    if e.kind == "policy":
+        db.execute(delete(PolicyAck).where(PolicyAck.workspace_id == ws.id, PolicyAck.policy_id == e.id))
     for x in ids:
         x.deleted = True
         x.data = {"id": x.id}
@@ -409,6 +518,24 @@ def _routine_fix(e: Entity, d: dict, user_tz: str, creating: bool, server: bool 
     e.next_run_at = nxt if d["on"] else None
 
 
+def _policy_fields(db: Session, ws: Workspace, d: dict):
+    title = str(d.get("title") or "").strip()[:120]
+    if not title:
+        raise OpError("bad_data", "Give the policy a title.")
+    d["title"] = title
+    d["desc"] = str(d.get("desc") or "")[:2000]
+    due = d.get("due") or None
+    if due is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(due)):
+        raise OpError("bad_data", "That date is not valid.")
+    d["due"] = due
+    fid = d.get("fileId") or None
+    if fid:
+        f = db.get(Entity, (ws.id, str(fid)))
+        if not f or f.kind != "file" or f.deleted or not (f.data or {}).get("policy"):
+            raise OpError("bad_data", "Upload the policy file first, then save the policy.")
+    d["fileId"] = fid
+
+
 # ---------------------------------------------------------------- applying client ops
 def _can_see(e: Entity, uid: str) -> bool:
     return e.owner_id is None or e.owner_id == uid
@@ -429,7 +556,7 @@ def apply_ops(db: Session, ws: Workspace, user: User, role: str, ops: list[dict]
                 raise OpError("forbidden", "You do not have permission to do that here.")
             sp = db.begin_nested()
             try:
-                created_activity |= _one(db, ws, user, op, k, id_, change, ai_on, out)
+                created_activity |= _one(db, ws, user, op, k, id_, change, ai_on, out, rank)
                 sp.commit()
             except Exception:
                 sp.rollback()
@@ -447,7 +574,7 @@ def apply_ops(db: Session, ws: Workspace, user: User, role: str, ops: list[dict]
     return out
 
 
-def _one(db, ws, user, op, k, id_, change, ai_on, out) -> bool:
+def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
     uid = user.id
     row = db.get(Entity, (ws.id, id_), with_for_update=True)
     if row is not None and row.kind != k:
@@ -460,8 +587,10 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out) -> bool:
         if row and not row.deleted:
             if k == "helper" and (row.data or {}).get("builtin"):
                 raise OpError("forbidden", "The main helper cannot be deleted.")
-            if row.owner_id is None and k in ("file", "folder") and row.created_by not in (uid, None) and ROLE_RANK[role_of(db, ws.id, uid) or "member"] < 2:
+            if row.owner_id is None and k in ("file", "folder") and row.created_by not in (uid, None) and rank < 2:
                 raise OpError("forbidden", "Only the owner or an admin can delete that.")
+            if k == "todo":
+                check_todo_change(row.data or {}, {}, uid, rank, deleting=True)
             out["purge"] += delete_entity(db, ws, id_, change)
         return False
     created_activity = False
@@ -489,6 +618,15 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out) -> bool:
             data["runs"] = []
         if k == "approval":
             data["state"] = "pending"
+        if k == "todo":
+            who = person_id(data.get("assignee"))
+            if who and who != uid:  # you gave this to somebody else, so you are the one who reviews it
+                data["assignedBy"] = {"type": "person", "id": uid}
+                if data.get("status") in ("review", "done"):
+                    data["status"] = "todo"
+        if k == "policy":
+            _policy_fields(db, ws, data)
+            data.update(ver=1, by=uid, at=now_ms())
         if k == "msg":
             parent_owner = db.get(Entity, (ws.id, parent)).owner_id
             create_entity(db, ws, k, data, uid, id=id_, parent=parent, owner=parent_owner, change=change)
@@ -522,8 +660,18 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out) -> bool:
             pass
     if k == "file" and "vis" in st and row.created_by not in (uid, None):
         st.pop("vis")
+    extra, submitted = ({}, False)
+    if k == "todo":
+        extra, submitted = check_todo_change(d, st, uid, rank)
     for f, v in st.items():
         d[f] = v
+    for f, v in extra.items():
+        if v is None:
+            d.pop(f, None)
+        else:
+            d[f] = v
+    if k == "policy":
+        _policy_fields(db, ws, d)
     for f, items in ap.items():
         cur = list(d.get(f) or [])
         for it in items if isinstance(items, list) else []:
@@ -543,6 +691,11 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out) -> bool:
     row.change_id = change
     row.updated_by = uid
     row.updated_at = utcnow()
+    if k in ("todo", "policy"):
+        track(row, ws)
+    if submitted:
+        from . import scoring
+        scoring.notify_submitted(db, ws, row, uid)
     return created_activity
 
 

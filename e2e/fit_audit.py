@@ -15,7 +15,7 @@ if QUICK:
     DEVICES = [d for d in DEVICES if d[0] in ('phone-320', 'iphone-14-pro-max', 'ipad-portrait', 'laptop-1366')]
 PUBLIC = ['/', '/about', '/privacy', '/terms']
 APP = ['today', 'chat', 'todos', 'files', 'inbox', 'routines', 'helpers', 'abilities', 'apps', 'spaces', 'settings/profile', 'settings/appearance',
-       'settings/workspace', 'settings/members', 'settings/billing', 'settings/notifications', 'settings/security', 'settings/data', 'settings/developer', 'settings/about']
+       'scores', 'policies', 'settings/workspace', 'settings/members', 'settings/billing', 'settings/notifications', 'settings/security', 'settings/data', 'settings/developer', 'settings/about']
 
 PROBE = r"""(()=>{
  const vw=innerWidth, out=[], small=[], zoom=[], clipped=[];
@@ -80,6 +80,17 @@ with sync_playwright() as p:
             pg.evaluate(f"location.hash='#/{r}'"); check(f'{name} #{r}', pg, touch, w)
         pg.evaluate("location.hash='#/todos'"); pg.wait_for_timeout(300)
         pg.evaluate("A.newTodo()"); check(f'{name} new to-do dialog', pg, touch, w); pg.keyboard.press('Escape')
+        # team work: a policy card, the add-policy dialog, a to-do panel with files and the review dialog
+        pg.evaluate("location.hash='#/policies'"); pg.wait_for_timeout(300)
+        pg.evaluate("W().policies=[{id:'p_fit',title:'Staff code of conduct and how we handle customer money',desc:'Read the whole document before you agree.',fileId:'f_none',due:'2031-01-31',by:'x',ver:2,at:Date.now()}];W().policyAcks={p_fit:{ver:2,mine:null,agreed:[],missing:['x']}};rerender()")
+        check(f'{name} policy card', pg, touch, w)
+        pg.evaluate("A.newPolicy()"); check(f'{name} add policy dialog', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("W().policies=[];W().policyAcks={};rerender()")
+        pg.evaluate("location.hash='#/todos'"); pg.wait_for_timeout(300)
+        pg.evaluate("(()=>{const t=W().todos[0];t.assignedBy={type:'person',id:'x'};t.assignee={type:'person',id:'me'};t.status='progress';W().files.push({id:'f_fit1',name:'quarterly-sales-report-final-version-2.xlsx',kind:'sheet',size:20480,by:'me',at:Date.now(),todo:t.id,text:''});showTodo(t.id)})()")
+        pg.wait_for_timeout(500); check(f'{name} to-do panel with files', pg, touch, w)
+        pg.evaluate("(()=>{const t=W().todos[0];t.assignedBy={type:'person',id:'me'};t.assignee={type:'person',id:'me'};t.status='review';openReview(t.id)})()")
+        pg.wait_for_timeout(300); check(f'{name} review dialog', pg, touch, w); pg.keyboard.press('Escape'); pg.evaluate("closeDrawer()")
         if w < 768:
             pg.evaluate("A.moreSheet()"); check(f'{name} More menu', pg, touch, w); pg.keyboard.press('Escape')
         pg.evaluate("openPalette()"); check(f'{name} search', pg, touch, w); pg.keyboard.press('Escape')
