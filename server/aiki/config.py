@@ -51,6 +51,15 @@ class Settings(BaseSettings):
     # Which Google apps people may connect: any of gmail, gcal, gdrive (comma separated). An app that is left out shows as "Coming soon".
     # Each one also needs its own API switched on in Google Cloud (Gmail API, Google Calendar API, Google Drive API) before it can work.
     google_apps: str = "gmail,gcal,gdrive"
+    # How Google Drive is read. "picked" = people choose the files in Google's file picker and Aiki asks only for the drive.file
+    # permission (not sensitive or restricted, so no security assessment). "all" = read their whole Drive (drive.readonly, restricted;
+    # only with GOOGLE_READ_ACCESS=true). "auto" = all when read access is on, otherwise picked.
+    google_drive_access: str = "auto"
+    # The file picker needs two more things from Google Cloud: a browser API key with the Google Picker API enabled
+    # (GOOGLE_PICKER_KEY, not secret), and the project number (not the project id). The project number is the digits at the start
+    # of GOOGLE_CLIENT_ID, so it is only set here when yours does not begin with it. Without both, picked-file Drive shows as "Coming soon".
+    google_picker_key: str = ""
+    google_project_number: str = ""
     # "Continue with Google" on the sign-in and sign-up screens. Uses the same Google client as the apps above, but only asks
     # for the basic profile scopes (openid, email, profile). Needs BASE_URL + /api/auth/google/callback registered in Google Cloud.
     google_signin: bool = True
@@ -135,6 +144,17 @@ class Settings(BaseSettings):
     @property
     def google_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret)
+
+    @property
+    def google_app_id(self) -> str:
+        """The Google Cloud project number the file picker needs as its app id: set by hand, or the digits before the first dash
+        of the OAuth client id (123456789012-abc.apps.googleusercontent.com). Empty when neither gives digits."""
+        n = self.google_project_number.strip() or self.google_client_id.strip().split("-", 1)[0]
+        return n if n.isdigit() else ""
+
+    @property
+    def google_picker_ready(self) -> bool:
+        return bool(self.google_picker_key.strip() and self.google_app_id)
 
     @property
     def google_signin_enabled(self) -> bool:

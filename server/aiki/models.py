@@ -191,6 +191,19 @@ class Connection(Base):
     __table_args__ = (UniqueConstraint("workspace_id", "user_id", "app_id", name="uq_conn"),)
 
 
+class DrivePick(Base):
+    """A Google Drive file the person chose in Google's file picker, so helpers may read it (drive.file access).
+    Only these ids can be read through Aiki. Taking a file off the list stops Aiki using it; Google itself keeps the
+    per-file grant until the person disconnects Drive or removes Aiki in their Google account."""
+
+    __tablename__ = "drive_picks"
+    connection_id: Mapped[str] = mapped_column(ForeignKey("connections.id", ondelete="CASCADE"), primary_key=True)
+    file_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    name: Mapped[str] = mapped_column(String(300), default="")
+    mime: Mapped[str] = mapped_column(String(120), default="")
+    picked_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
 class UsageDay(Base):
     __tablename__ = "usage_days"
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)

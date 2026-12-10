@@ -11,10 +11,21 @@ from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
 
 from ..config import get_settings
+from ..services import google
 
 router = APIRouter(tags=["legal"])
 
-UPDATED = "9 December 2026"
+
+def _google_can_do() -> dict:
+    """What this server really asks Google for. The pages must say the same, or Google's verification and the people reading them are misled."""
+    rd, dm = google.reading_enabled(), google.drive_mode()
+    drive_long = {"picked": ", and read the Drive files you choose in Google's file picker (a helper cannot see anything else in your Drive)",
+                  "all": ", and find and read your Drive files (read only)"}.get(dm or "", "")
+    drive_short = {"picked": "you pick the files in Google's file picker, and a helper can read only those files (read only) when you ask it to. Aiki cannot see anything else in your Drive. Taking a file off the list stops helpers using it.",
+                   "all": "a helper can search and read your files (read only) when you ask it to."}.get(dm or "", "")
+    return {"rd": rd, "dm": dm, "drive_long": drive_long, "drive_short": drive_short}
+
+UPDATED = "10 December 2026"
 CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
 CSS = """
@@ -54,6 +65,7 @@ def privacy():
     s = get_settings()
     n = escape(s.legal_name.strip() or "Aiki")
     c = _contact(s)
+    g = _google_can_do()
     body = f"""
 <p>This policy explains what information Aiki collects, why, who sees it, and the choices you have. Aiki is run by {n} ("we", "us"). Questions: {c}.</p>
 
@@ -74,7 +86,7 @@ Helpers are powered by Claude, an AI model from Anthropic.</p>
 <p>You can use Google in two ways. Each one asks for your permission on a Google screen, and you can say no.</p>
 <ul>
 <li><strong>Continue with Google (sign-in):</strong> we receive your name, email address and Google account ID, only to create your account or sign you in.</li>
-<li><strong>Connecting Gmail, Google Calendar or Google Drive (optional):</strong> depending on what you connect, a helper can send email you have approved, read and search your email, see your calendar events, and find and read your Drive files. A helper uses this only to do the task you asked for. Email is never sent until you approve it.</li>
+<li><strong>Connecting Gmail, Google Calendar or Google Drive (optional):</strong> depending on what you connect, a helper can send email you have approved, {"read and search your email, " if g["rd"] else ""}see your calendar events{g["drive_long"]}.{"" if g["rd"] else " Aiki does not read or search your inbox."} A helper uses this only to do the task you asked for. Email is never sent until you approve it.</li>
 </ul>
 <p>We store the connection (an access token and a refresh token) encrypted, so you do not have to sign in again for every task. Content a helper reads from Google is sent to Anthropic to produce the helper's answer. It can appear in the helper's reply or in the to-dos and files the helper creates for you, and it is then kept with your workspace content like anything else you save.</p>
 <p><strong>Limited Use.</strong> Aiki's use and transfer to any other app of information received from Google APIs adheres to the
@@ -92,7 +104,7 @@ Helpers are powered by Claude, an AI model from Anthropic.</p>
 <h2>5. Who we share it with</h2>
 <p>We do not sell your information. We use these service providers to run Aiki, and they handle your information only for us:</p>
 <ul>
-<li><strong>Anthropic</strong> (Claude): receives your messages and, when a task needs them, the files, emails or calendar and Drive content a helper reads, to produce replies. See <a href="https://www.anthropic.com/legal/privacy" rel="noopener">Anthropic's privacy policy</a>.</li>
+<li><strong>Anthropic</strong> (Claude): receives your messages and, when a task needs them, the files, {"emails, " if g["rd"] else ""}calendar entries or Drive content a helper reads, to produce replies. See <a href="https://www.anthropic.com/legal/privacy" rel="noopener">Anthropic's privacy policy</a>.</li>
 <li><strong>Google:</strong> only when you sign in with Google or connect a Google app.</li>
 <li><strong>Supabase:</strong> our database and file storage.</li>
 <li><strong>Vercel:</strong> hosting.</li>
@@ -202,6 +214,7 @@ def about():
     """The public home page that Google's app verification asks for: what Aiki is, what it does with Google data, and links to the policies."""
     s = get_settings()
     c = _contact(s)
+    g = _google_can_do()
     html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Aiki: a workspace where AI helpers do the work</title>
 <meta name="description" content="Aiki is a workspace where you say what you need and an AI helper does it: to-dos, files, chats and routines. Optional Gmail, Google Calendar and Google Drive connections. Email is only sent after you approve it.">
@@ -224,9 +237,9 @@ def about():
 <p>Aiki asks for Google access only for features you turn on, and Google shows you each permission before you agree.</p>
 <ul>
 <li><strong>Continue with Google:</strong> Aiki receives your name and email address to create your account or sign you in.</li>
-<li><strong>Gmail:</strong> a helper can search and read your email when you ask it to, and can send an email from your account only after you approve it.</li>
+<li><strong>Gmail:</strong> {"a helper can search and read your email when you ask it to, and can send an email from your account only after you approve it." if g["rd"] else "a helper can send an email from your account only after you approve it. Aiki does not read or search your inbox."}</li>
 <li><strong>Google Calendar:</strong> a helper can see your events (read only) when you ask what is coming up.</li>
-<li><strong>Google Drive:</strong> a helper can search and read your files (read only) when you ask it to.</li>
+{"<li><strong>Google Drive:</strong> " + g["drive_short"] + "</li>" if g["dm"] else ""}
 </ul>
 <p>Aiki uses this information only to do what you asked. It does not sell it, does not use it for advertising, and does not use it to train AI models. You can disconnect any Google app in Aiki under Apps, or remove Aiki in your Google Account settings, at any time.</p>
 <p>Aiki's use and transfer to any other app of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. Read the full <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Service</a>.</p>

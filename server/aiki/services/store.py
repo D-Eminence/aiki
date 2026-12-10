@@ -318,8 +318,16 @@ def apps_map(db: Session, ws: Workspace, uid: str) -> dict:
     for c in rows:
         if c.scope == "personal" and c.user_id != uid:
             continue
-        out[c.app_id] = {"state": "warn" if c.state != "on" else "on", "at": int(c.created_at.timestamp() * 1000),
-                         "scope": c.scope, "account": c.account_email, "live": True}
+        e = {"state": "warn" if c.state != "on" else "on", "at": int(c.created_at.timestamp() * 1000),
+             "scope": c.scope, "account": c.account_email, "live": True}
+        if c.app_id == "gdrive":
+            # what helpers may do with this Drive: "all" (whole Drive), "picked" (only the listed files) or "off" (reconnect)
+            from . import google
+            acc = google.drive_access(c)
+            e.update(access=acc or "off", mine=c.user_id == uid)
+            if acc == "picked":
+                e["files"] = [{"id": p.file_id, "name": p.name, "mime": p.mime, "at": int(p.picked_at.timestamp() * 1000)} for p in google.picks(db, c)]
+        out[c.app_id] = e
     return out
 
 

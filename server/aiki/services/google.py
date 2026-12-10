@@ -1,8 +1,9 @@
 """Google: sign-in with consent, then Gmail, Calendar and Drive on the person's behalf.
 
-Scopes are the narrowest that do the job: Gmail can read and send, Calendar and Drive are read only.
-Gmail scopes are "restricted" by Google: before real customers use them, the Google Cloud project must pass
-Google's OAuth verification. Until then, Google limits the app to 100 test users you list in the console.
+Scopes are the narrowest that do the job: Gmail can read and send, Calendar is read only, and Drive is either the files the
+person picks in Google's file picker (drive.file, not sensitive or restricted) or, with full read access switched on, read only.
+Gmail reading and whole-Drive reading are "restricted" by Google: before real customers use them, the Google Cloud project must
+pass Google's OAuth verification and a security assessment. Until then, Google limits the app to 100 test users you list in the console.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import Connection, utcnow
+from ..models import Connection, DrivePick, utcnow
 from ..security import decrypt, encrypt, sign, unsign
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -24,23 +25,56 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 USERINFO = "https://openidconnect.googleapis.com/v1/userinfo"
 API = {"gmail": "https://gmail.googleapis.com/gmail/v1/users/me", "gcal": "https://www.googleapis.com/calendar/v3", "gdrive": "https://www.googleapis.com/drive/v3"}
+DRIVE_ALL = "https://www.googleapis.com/auth/drive.readonly"
+DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
 APP_SCOPES = {
     "gmail": ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.readonly"],
     "gcal": ["https://www.googleapis.com/auth/calendar.readonly"],
-    "gdrive": ["https://www.googleapis.com/auth/drive.readonly"],
+    "gdrive": [DRIVE_ALL],  # what "all" mode asks for; "picked" mode asks for DRIVE_FILE instead (see app_scopes)
 }
 GOOGLE_APPS = set(APP_SCOPES)
-READ_SCOPES = {"https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/drive.readonly"}  # Google calls these "restricted"
+READ_SCOPES = {"https://www.googleapis.com/auth/gmail.readonly", DRIVE_ALL}  # Google calls these "restricted"
+PICK_LIMIT = 100  # files one connection can share with helpers
+PICK_BATCH = 20  # files one picker session can add
+PICK_MIMES = ["application/vnd.google-apps.document", "application/vnd.google-apps.spreadsheet", "application/vnd.google-apps.presentation",
+              "text/plain", "text/csv", "text/markdown", "text/x-markdown", "application/json"]  # what drive_read can turn into text
 
 
 def reading_enabled() -> bool:
     return get_settings().google_read_access
 
 
+def drive_mode() -> str | None:
+    """How new Drive connections work on this server: "all" (whole Drive, read only), "picked" (only files the person picks)
+    or None (Drive is not available: picked files need the file picker set up first)."""
+    s = get_settings()
+    want = (s.google_drive_access or "auto").strip().lower()
+    if want not in ("all", "picked"):
+        want = "all" if reading_enabled() else "picked"
+    if want == "all" and not reading_enabled():
+        want = "picked"
+    if want == "picked" and not s.google_picker_ready:
+        return None
+    return want
+
+
 def app_scopes(app_id: str) -> list[str]:
-    """The scopes we ask for. Without read access, Gmail is send-only and Drive is not offered."""
+    """The scopes we ask for. Without read access, Gmail is send-only. Drive asks for the picked-files permission or for read-only
+    access to the whole Drive, depending on drive_mode()."""
+    if app_id == "gdrive":
+        m = drive_mode()
+        return [DRIVE_ALL] if m == "all" else [DRIVE_FILE] if m == "picked" else []
     full = APP_SCOPES[app_id]
     return full if reading_enabled() else [x for x in full if x not in READ_SCOPES]
+
+
+def drive_access(conn: Connection) -> str | None:
+    """What helpers may do with this Drive connection right now: "all" (search and read the whole Drive), "picked" (only the files
+    the person chose) or None (switched off here, or granted under a mode this server no longer uses: reconnect)."""
+    granted = set((conn.scopes or "").split())
+    if DRIVE_ALL in granted:
+        return "all" if drive_mode() == "all" else None
+    return "picked" if DRIVE_FILE in granted else None
 
 
 def allowed_apps() -> set[str]:
@@ -284,7 +318,54 @@ def calendar_events(db: Session, conn: Connection, days: int, tz: str) -> list[d
              "end": (e.get("end") or {}).get("dateTime") or (e.get("end") or {}).get("date"), "where": e.get("location", "")} for e in j.get("items", [])]
 
 
+# ---- Drive files the person picked (drive.file) ----
+def picks(db: Session, conn: Connection) -> list[DrivePick]:
+    from sqlalchemy import select
+    return list(db.scalars(select(DrivePick).where(DrivePick.connection_id == conn.id).order_by(DrivePick.picked_at.desc(), DrivePick.name)))
+
+
+def picker_token(db: Session, conn: Connection) -> str:
+    """A short-lived access token for the browser's file picker. Only given for a connection that holds nothing wider than
+    drive.file, so the page that shows the picker can never use it to read the rest of the Drive or to touch Gmail."""
+    granted = set((conn.scopes or "").split())
+    if drive_access(conn) != "picked" or DRIVE_ALL in granted or granted - {DRIVE_FILE, "openid", "email", "profile"}:
+        raise GoogleError("This Drive connection does not use the file picker.")
+    return access_token(db, conn)
+
+
+def pick_files(db: Session, conn: Connection, ids: list[str]) -> list[DrivePick]:
+    """Check each id with Google (it only answers for files the person really picked) and add it to the list."""
+    have = {p.file_id: p for p in picks(db, conn)}
+    ids = list(dict.fromkeys(ids))
+    if not ids or len(ids) > PICK_BATCH or any(not re.fullmatch(r"[A-Za-z0-9_-]{6,80}", i or "") for i in ids):
+        raise GoogleError("Choose between 1 and %d files." % PICK_BATCH)
+    if len(have) + len([i for i in ids if i not in have]) > PICK_LIMIT:
+        raise GoogleError(f"Helpers can use up to {PICK_LIMIT} files. Remove some first.")
+    out: list[DrivePick] = []
+    for fid in ids:
+        try:
+            meta = _get(db, conn, API["gdrive"] + f"/files/{fid}", {"fields": "id,name,mimeType,trashed", "supportsAllDrives": "true"})
+        except GoogleError as e:
+            if e.reconnect or e.message not in ("That was not found.", "Google says Aiki does not have permission for that."):
+                raise
+            raise GoogleError("Google did not give Aiki access to that file. Open the picker and choose it again.") from e  # drive.file only covers picked files
+        if meta.get("trashed"):
+            raise GoogleError("That file is in the Drive bin.")
+        if str(meta.get("mimeType", "")) == "application/vnd.google-apps.folder":
+            raise GoogleError("Choose files, not folders.")
+        row = have.get(fid) or DrivePick(connection_id=conn.id, file_id=fid)
+        row.name, row.mime, row.picked_at = str(meta.get("name") or "(untitled)")[:300], str(meta.get("mimeType") or "")[:120], utcnow()
+        if fid not in have:
+            db.add(row)
+        out.append(row)
+    db.flush()
+    return out
+
+
 def drive_search(db: Session, conn: Connection, query: str) -> list[dict]:
+    if drive_access(conn) == "picked":
+        q = (query or "").strip().lower()[:100]
+        return [{"id": p.file_id, "name": p.name, "mimeType": p.mime} for p in picks(db, conn) if not q or q in p.name.lower()][:15]
     q = query.replace("\\", "\\\\").replace("'", "\\'")[:100]
     j = _get(db, conn, API["gdrive"] + "/files", {"q": f"name contains '{q}' and trashed=false", "pageSize": 15, "fields": "files(id,name,mimeType,modifiedTime)"})
     return j.get("files", [])
@@ -293,12 +374,14 @@ def drive_search(db: Session, conn: Connection, query: str) -> list[dict]:
 def drive_read(db: Session, conn: Connection, fid: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{6,80}", fid):
         return "(bad file id)"
-    meta = _get(db, conn, API["gdrive"] + f"/files/{fid}", {"fields": "name,mimeType"})
+    if drive_access(conn) == "picked" and not db.get(DrivePick, (conn.id, fid)):
+        return "(that file was not shared with Aiki. The person can choose it in Apps > Google Drive.)"
+    meta = _get(db, conn, API["gdrive"] + f"/files/{fid}", {"fields": "name,mimeType", "supportsAllDrives": "true"})
     mt = meta.get("mimeType", "")
-    if mt == "application/vnd.google-apps.document":
+    if mt in ("application/vnd.google-apps.document", "application/vnd.google-apps.presentation"):
         return _get(db, conn, API["gdrive"] + f"/files/{fid}/export", {"mimeType": "text/plain"}, raw=True)[:30000]
     if mt == "application/vnd.google-apps.spreadsheet":
         return _get(db, conn, API["gdrive"] + f"/files/{fid}/export", {"mimeType": "text/csv"}, raw=True)[:30000]
     if mt.startswith("text/") or mt in ("application/json", "text/csv"):
-        return _get(db, conn, API["gdrive"] + f"/files/{fid}", {"alt": "media"}, raw=True)[:30000]
+        return _get(db, conn, API["gdrive"] + f"/files/{fid}", {"alt": "media", "supportsAllDrives": "true"}, raw=True)[:30000]
     return "(this kind of file cannot be read as text)"

@@ -137,7 +137,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  if (url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname === '/drive-picker') return;  // the Drive picker page is always live: it needs a fresh token
   if (req.mode === 'navigate') return e.respondWith(page(e, req, url));
   if (url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/icons/')) e.respondWith(fixed(req).catch(() => Response.error()));
 });

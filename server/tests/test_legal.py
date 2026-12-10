@@ -43,3 +43,32 @@ def test_about_page_is_the_public_home_page(client, monkeypatch):
     assert "Google API Services User Data Policy" in t and "Limited Use" in t
     assert 'href="/privacy"' in t and 'href="/terms"' in t and 'href="/"' in t and "mailto:help@example.com" in t
     assert "default-src 'none'" in r.headers["content-security-policy"] and "<script" not in t
+
+
+def test_pages_say_what_aiki_really_asks_google_for(client, monkeypatch):
+    """The policy must match the permissions Google is asked for: reading email only when it is switched on, Drive as this server has it."""
+    from aiki.services import google
+    st = get_settings()
+    monkeypatch.setattr(st, "google_client_id", "805379827797-abc.apps.googleusercontent.com")
+    monkeypatch.setattr(st, "google_picker_key", "AIzaSyFakeKeyForTests")
+    for reading, drive in ((True, "all"), (False, "picked")):
+        monkeypatch.setattr(st, "google_read_access", reading)
+        monkeypatch.setattr(st, "google_drive_access", "auto")
+        assert google.drive_mode() == drive
+        for path in ("/privacy", "/about"):
+            t = client.get(path).text
+            assert ("search and read your email" in t or "read and search your email" in t) is reading, path
+            assert ("does not read or search your inbox" in t) is (not reading), path
+            assert ("choose in Google's file picker" in t or "pick the files in Google's file picker" in t) is (drive == "picked"), path
+            assert ("search and read your files" in t or "find and read your Drive files" in t) is (drive == "all"), path
+    # Drive not offered at all (no picker keys, no read access): the pages do not promise it
+    monkeypatch.setattr(st, "google_picker_key", "")
+    assert google.drive_mode() is None
+    for path in ("/privacy", "/about"):
+        t = client.get(path).text
+        assert "file picker" not in t and "your Drive files" not in t and "read your files" not in t, path
+    # and the Anthropic line names email only when email can be read
+    monkeypatch.setattr(st, "google_read_access", True)
+    assert "the files, emails, calendar entries" in client.get("/privacy").text
+    monkeypatch.setattr(st, "google_read_access", False)
+    assert "the files, calendar entries" in client.get("/privacy").text

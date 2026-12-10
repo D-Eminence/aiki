@@ -80,6 +80,11 @@ GOOGLE_CALLS: list[str] = []
 GSIGN: dict = {"sub": "g-e2e-1", "email": "e2e.user@gmail.com", "email_verified": True, "name": "Gina Google"}
 
 
+DRIVE_FILES = {"e2edoc00001": {"id": "e2edoc00001", "name": "Product plan", "mimeType": "application/vnd.google-apps.document"},
+               "e2esheet001": {"id": "e2esheet001", "name": "Budget 2027", "mimeType": "application/vnd.google-apps.spreadsheet"},
+               "e2etext0001": {"id": "e2etext0001", "name": "notes.txt", "mimeType": "text/plain"}}
+
+
 def fgoogle(req: httpx.Request):
     u = str(req.url)
     GOOGLE_CALLS.append(req.method + " " + u.split("?")[0])
@@ -87,6 +92,9 @@ def fgoogle(req: httpx.Request):
         form = parse_qs(req.content.decode())
         if form.get("grant_type") == ["refresh_token"]:
             return httpx.Response(200, json={"access_token": "ya29.refreshed", "expires_in": 3600})
+        if form.get("code") == ["drivefile"]:  # a person who approved only the picked-files Drive permission
+            return httpx.Response(200, json={"access_token": "ya29.first", "refresh_token": "1//r", "expires_in": 3600,
+                                             "scope": "openid email https://www.googleapis.com/auth/drive.file"})
         return httpx.Response(200, json={"access_token": "ya29.first", "refresh_token": "1//r", "expires_in": 3600,
                                          "scope": "openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/drive.readonly"})
     if "openidconnect" in u:
@@ -95,6 +103,9 @@ def fgoogle(req: httpx.Request):
         return httpx.Response(200, json={})
     if u.endswith("/messages/send"):
         return httpx.Response(200, json={"id": "sent1"})
+    m = re.match(r"https://www\.googleapis\.com/drive/v3/files/([A-Za-z0-9_-]+)$", u.split("?")[0])
+    if m and m.group(1) in DRIVE_FILES:  # Google only answers for files the person really picked
+        return httpx.Response(200, json=DRIVE_FILES[m.group(1)])
     return httpx.Response(404, json={})
 
 

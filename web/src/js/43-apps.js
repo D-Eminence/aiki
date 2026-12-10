@@ -25,6 +25,7 @@ V.apps={title:()=>'Apps',render(el){
   <div class="ak-tabs" role="tablist" aria-label="Connect for" style="margin-bottom:var(--space-4)">${[['personal','Personal'],['workspace','Workspace']].map(([v,l])=>`<button type="button" role="tab" aria-selected="${ui.appTab===v}" data-act="appTab" data-v="${v}">${l}</button>`).join('')}</div>
   <p class="ak-help" style="margin:-8px 0 var(--space-4)">${ui.appTab==='personal'?'Personal connections are for your own account and only you can use them.':'Workspace connections are shared with everyone in this workspace.'} New connections you make here are saved as <strong>${appScope()}</strong>.</p>
   <div class="toolbar" role="search"><input class="ak-input" type="search" placeholder="Search apps" aria-label="Search apps" value="${esc(ui.appQ||'')}" data-in="appQ"><div class="wrap-row" role="group" aria-label="Category">${cats.map(c=>`<button type="button" class="ak-pill" data-act="appCat" data-v="${c}" aria-pressed="${ui.appCat===c}">${c}</button>`).join('')}</div></div>
+  ${drivePanel()}
   <div id="apps-body">${appsBody()}</div></div>`}};
 
 /* ---------- Spaces ---------- */

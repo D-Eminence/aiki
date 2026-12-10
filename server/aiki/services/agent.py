@@ -180,9 +180,12 @@ def tool_defs(helper: dict, ws: Workspace, connected: set[str]) -> list[dict]:
     if "gcal" in connected and ab & {"plan", "todo", "routine"}:
         T.append({"name": "list_calendar_events", "description": "List upcoming Google Calendar events (read only).",
                   "input_schema": S({"days": {"type": "integer", "description": "How many days ahead, 1 to 30"}})})
-    if "gdrive" in connected and google.reading_enabled() and ab & {"sheet", "notes", "write_doc"}:
-        T += [{"name": "drive_search", "description": "Search Google Drive file names (read only).", "input_schema": S({"query": {"type": "string"}}, ["query"])},
-              {"name": "drive_read", "description": "Read a Google Drive file by id as text.", "input_schema": S({"id": {"type": "string"}}, ["id"])}]
+    if ab & {"sheet", "notes", "write_doc"} and ("gdrive:all" in connected or "gdrive:picked" in connected):
+        picked = "gdrive:picked" in connected
+        T += [{"name": "drive_search", "description": ("List the Google Drive files the person chose to share with Aiki, optionally by name (read only). Only those files exist for you."
+                                                       if picked else "Search Google Drive file names (read only)."), "input_schema": S({"query": {"type": "string"}}, ["query"] if not picked else [])},
+              {"name": "drive_read", "description": ("Read one of the shared Google Drive files by id as text." if picked else "Read a Google Drive file by id as text."),
+               "input_schema": S({"id": {"type": "string"}}, ["id"])}]
     if "research" in ab and (ws.settings or {}).get("webSearch"):
         T.append({"type": "web_search_20250305", "name": "web_search", "max_uses": 3})
     return T
@@ -348,8 +351,8 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
             ctx.blocks.append({"type": "approval", "id": a.id})
             return _jr({"status": "waiting for the person to approve; nothing has been sent"})
         conns = _conns(db, ws.id, uid)
-        if name in ("search_email", "read_email", "drive_search", "drive_read") and not google.reading_enabled():
-            return _jr({"error": "Reading email and Drive is switched off on this server"})
+        if name in ("search_email", "read_email") and not google.reading_enabled():
+            return _jr({"error": "Reading email is switched off on this server"})
         if name in ("search_email", "read_email"):
             if "gmail" not in conns:
                 return _jr({"error": "Gmail is not connected"})
@@ -363,8 +366,13 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
         if name in ("drive_search", "drive_read"):
             if "gdrive" not in conns:
                 return _jr({"error": "Google Drive is not connected"})
+            if not google.drive_access(conns["gdrive"]):
+                return _jr({"error": "Reading Drive is switched off for this connection. The person can reconnect Google Drive in Apps."})
             if name == "drive_search":
-                return _jr(google.drive_search(db, conns["gdrive"], str(inp.get("query") or "")))
+                found = google.drive_search(db, conns["gdrive"], str(inp.get("query") or ""))
+                if not found and google.drive_access(conns["gdrive"]) == "picked":
+                    return _jr({"files": [], "note": "No shared Drive files match. The person can share files under Apps, Google Drive, Choose files. You cannot see any other file in their Drive."})
+                return _jr(found)
             return google.drive_read(db, conns["gdrive"], str(inp.get("id") or ""))
     return _jr({"error": "Unknown tool"})
 
@@ -409,7 +417,11 @@ def converse(ctx: Ctx, messages: list[dict], *, on_step=None, should_stop=None, 
         user = db.get(User, ctx.user_id)
         helper = _helper(db, ws.id, ctx.helper_id)
         custom = [dict(e.data) for e in store.entities(db, ws.id, "ability")]
-        connected = set(_conns(db, ws.id, user.id))
+        conns = _conns(db, ws.id, user.id)
+        connected = set(conns)
+        if "gdrive" in conns:  # how much of the Drive helpers may read: the whole thing, only picked files, or nothing
+            from . import google
+            connected.add("gdrive:" + (google.drive_access(conns["gdrive"]) or "off"))
         key, own = key_for(ws), plans.has_own_key(ws)
         model = model_for(ws)
         tools = tool_defs(helper, ws, connected)

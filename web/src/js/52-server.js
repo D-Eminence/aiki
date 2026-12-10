@@ -27,7 +27,7 @@ function applyAppsConfig(){
   const T={
     gmail:read?{desc:'Search and read your email, and send email you have approved.',perms:['Search and read your messages and threads (read only)','Send email, only after you approve each one']}:{desc:'Send the emails you approve.',perms:['Send email, only after you approve each one']},
     gcal:{desc:'See your upcoming events.',perms:['See your events (read only)']},
-    gdrive:{desc:'Find and read your files.',perms:['Search file names and read file contents (read only)']}};
+    gdrive:c.googleDrive==='picked'?{desc:'Choose the files helpers may read.',perms:["See and read only the files you choose in Google's file picker (read only)",'Nothing else in your Drive']}:{desc:'Find and read your files.',perms:['Search file names and read file contents (read only)']}};
   for(const a of APPS)if(T[a.id])Object.assign(a,T[a.id])}
 function loadPlansFromConfig(){const p=SRV.cfg&&SRV.cfg.plans;if(!p)return;PLANS=Object.fromEntries(Object.entries(p).map(([id,x])=>[id,{name:x.name,price:x.price,limit:x.limit,perks:x.perks,purchasable:x.purchasable}]))}
 const lastWsKey=()=>'aiki.cur.'+(SRV.user?SRV.user.id:'');
@@ -190,7 +190,7 @@ function serverSaveText(f,v){
 
 /* ---------- apps: real Google connections ---------- */
 /* "Gmail, Google Calendar and Google Drive": only the apps this server has switched on (GOOGLE_APPS) */
-function liveAppNames(){const n=APPS.filter(a=>LIVE_APPS.has(a.id)).map(a=>a.id==='gmail'&&SRV.cfg.googleReading===false?'Gmail (sending)':a.name);return n.length>1?n.slice(0,-1).join(', ')+' and '+n[n.length-1]:(n[0]||'')}
+function liveAppNames(){const n=APPS.filter(a=>LIVE_APPS.has(a.id)).map(a=>a.id==='gmail'&&SRV.cfg.googleReading===false?'Gmail (sending)':a.id==='gdrive'&&SRV.cfg.googleDrive==='picked'?'Google Drive (files you choose)':a.name);return n.length>1?n.slice(0,-1).join(', ')+' and '+n[n.length-1]:(n[0]||'')}
 function appsBanner(){
   if(!SRV.cfg.google)return `<div class="ak-banner ak-banner--warn" style="margin-bottom:var(--space-4)">${ic('info','ak-ic--sm')}<span><strong>Google is not connected to this server yet.</strong> The person who runs Aiki needs to add Google sign-in details first. The README explains how.</span></div>`;
   return `<div class="ak-banner ak-banner--info" style="margin-bottom:var(--space-4)">${ic('info','ak-ic--sm')}<span><strong>${liveAppNames()?liveAppNames()+(LIVE_APPS.size>1?' connect':' connects')+' for real.':'No apps can be connected yet.'}</strong> Helpers only read what a task needs, and email is sent only after you approve it. The other apps are coming soon.</span></div>`}
@@ -214,8 +214,12 @@ async function handleReturnParams(){
     history.replaceState(null,'',location.pathname+'#/apps');route=parseHash();
     if(ws&&ws!==db.cur&&SRV.workspaces.some(w=>w.id===ws)){try{await loadWorkspace(ws)}catch(e){}}else await Sync.pull().catch(()=>{});
     const MSG={state:'That sign-in link expired. Try connecting again.',access:'You do not have access to that workspace.',denied:`${name} was not connected because you did not allow access.`,scopes:`${name} needs all of its permissions ticked at Google. Connect again and keep them ticked.`,google:'Google could not finish the connection. Try again in a moment.',limit:'Your plan does not allow another app. See plans to add more.'};
-    if(err)toast(MSG[err]||'The connection did not finish.','err');else toast(`${name} is connected`);
-    renderCurrent(true);return}
+    if(err)toast(MSG[err]||'The connection did not finish.','err');else toast(app==='gdrive'&&SRV.cfg.googleDrive==='picked'?'Google Drive is connected. Now choose the files helpers may read.':`${name} is connected`);
+    renderCurrent(true);
+    /* straight after connecting Drive for the first time, open Google's picker: that is the step that matters next */
+    const dg=(W().apps||{}).gdrive;
+    if(!err&&app==='gdrive'&&SRV.cfg.googleDrive==='picked'&&dg&&dg.access==='picked'&&dg.mine&&!(dg.files||[]).length)setTimeout(()=>{if(route.name==='apps')openDrivePicker()},400);
+    return}
   const ref=q.get('reference')||q.get('trxref')||sp.get('reference')||sp.get('trxref');
   if(route.name==='settings'&&route.params[0]==='billing'&&ref||(ref&&sp.get('reference'))){
     history.replaceState(null,'',location.pathname+'#/settings/billing');route=parseHash();

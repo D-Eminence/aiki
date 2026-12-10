@@ -357,3 +357,9 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .popt .onum{flex:none;font:600 13px/18px var(--font-sans);color:var(--ink-muted);white-space:nowrap}
 .pwho{font-size:14px}.pwho summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}.pwho div{padding:2px 0;overflow-wrap:anywhere}
 .ak-row[data-orow]{flex-wrap:nowrap}.ak-row[data-orow] .ak-input{flex:1;min-width:0}
+
+/* the Google Drive file picker is shown in a frame over the app */
+.dpick{position:fixed;inset:0;z-index:140;background:rgba(20,18,16,.55)}
+.dpick iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent}
+.dpick-stuck{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,calc(100vw - 32px));box-sizing:border-box;background:var(--surface-card);color:var(--ink);border-radius:var(--radius-lg);padding:var(--space-5);text-align:center}
+.dpick-stuck[hidden]{display:none}
