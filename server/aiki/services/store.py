@@ -229,6 +229,21 @@ def track(e: Entity, ws: Workspace):
     e.next_run_at = nxt
 
 
+SHARE_MSG = "Only an admin can give work to everyone or pin it so that everybody can see it."
+
+
+def _share_flags(d: dict) -> None:
+    """`everyone` and `pinned` are plain on/off switches. Work for everyone has no single person on it, so nobody is scored on it."""
+    for f in ("everyone", "pinned"):
+        if f in d and not d[f]:
+            d.pop(f)
+        elif d.get(f):
+            d[f] = True
+    if d.get("everyone"):
+        d["assignee"] = None
+        d.pop("assignedBy", None)
+
+
 def check_todo_change(old: dict, st: dict, uid: str, rank: int, *, deleting: bool = False) -> tuple[dict, bool]:
     """The rules for a to-do that is assigned to somebody else. `st` holds the fields about to be set (canonical ids).
     Returns (extra fields the server sets, whether this hands the work in for review). A value of None in the extras
@@ -242,6 +257,9 @@ def check_todo_change(old: dict, st: dict, uid: str, rank: int, *, deleting: boo
         if req and not boss:
             raise OpError("forbidden", "Only the person who assigned this, or an admin, can delete it.")
         return extra, False
+    for f in ("everyone", "pinned"):
+        if f in st and bool(st[f]) != bool(old.get(f)) and rank < 2:
+            raise OpError("forbidden", SHARE_MSG)
     if "assignee" in st:
         new_a = st["assignee"]
         if person_id(new_a) != person_id(old.get("assignee")) or (new_a or {}).get("type") != (old.get("assignee") or {}).get("type"):
@@ -295,6 +313,54 @@ def role_of(db: Session, ws_id: str, user_id: str) -> str | None:
 
 def _visible(q, uid: str):
     return q.where((Entity.owner_id.is_(None)) | (Entity.owner_id == uid))
+
+
+# ---- who may see a to-do ------------------------------------------------------------------------------------------
+# Admins and owners see all work. Everybody else sees the to-dos they are on (assigned to them, assigned by them, or added by
+# them), the ones an admin assigned to everyone, and the ones an admin pinned. A pinned to-do can be read by all but only
+# changed by the people on it; one assigned to everyone can be worked on by all.
+def on_todo(d: dict, created_by: str | None, uid: str) -> bool:
+    return uid in {created_by, person_id(d.get("assignee")), person_id(d.get("assignedBy"))}
+
+
+def todo_visible(d: dict, created_by: str | None, uid: str, rank: int) -> bool:
+    return rank >= 2 or on_todo(d, created_by, uid) or bool(d.get("everyone")) or bool(d.get("pinned"))
+
+
+def todo_editable(d: dict, created_by: str | None, uid: str, rank: int) -> bool:
+    return rank >= 2 or on_todo(d, created_by, uid) or bool(d.get("everyone"))
+
+
+def withheld(db: Session, ws_id: str, rows: list, uid: str, rank: int) -> set[str]:
+    """Ids of the rows this person must not receive: other people's to-dos, the files attached to them, and what the workspace
+    log says about them (it names the to-dos). Admins and owners are shown everything."""
+    if rank >= 2:
+        return set()
+    todos = {e.id: e for e in rows if e.kind == "todo"}
+    asked = {(e.data or {}).get("todo") for e in rows if e.kind == "file" and (e.data or {}).get("todo")} - set(todos)
+    if asked:
+        for t in db.execute(select(Entity).where(Entity.workspace_id == ws_id, Entity.kind == "todo", Entity.id.in_(asked))).scalars():
+            todos[t.id] = t
+    hidden = {i for i, t in todos.items() if not todo_visible(t.data or {}, t.created_by, uid, rank)}
+    out = {e.id for e in rows if e.id in hidden}
+    for e in rows:
+        if e.kind == "file" and (e.data or {}).get("todo") in hidden:
+            out.add(e.id)
+        elif e.kind == "activity" and e.created_by not in (uid, None):
+            out.add(e.id)
+    return out
+
+
+def entities_for(db: Session, ws_id: str, kind: str, uid: str, rank: int) -> list[Entity]:
+    """Like `entities`, for one person: what they own or share, minus what `withheld` keeps from them."""
+    rows = entities(db, ws_id, kind, uid)
+    hide = withheld(db, ws_id, rows, uid, rank)
+    return [e for e in rows if e.id not in hide]
+
+
+def todos_for(db: Session, ws_id: str, uid: str, rank: int) -> list[Entity]:
+    """The to-dos this person may see (what the helpers work from when they act for them)."""
+    return [e for e in entities(db, ws_id, "todo") if todo_visible(e.data or {}, e.created_by, uid, rank)]
 
 
 def member_rows(db: Session, ws: Workspace) -> list:
@@ -353,7 +419,8 @@ def meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
 
 def _team_meta(db: Session, ws: Workspace, user: User, role: str, rows: list | None = None) -> dict:
     from . import polls, scoring, talk, calls
-    return {"rules": scoring.get_rules(ws), "scores": scoring.scores_for(db, ws, user.id, role, rows),
+    stats = scoring.stats_of(db, ws)  # read once for the person's own numbers and the leaderboard
+    return {"rules": scoring.get_rules(ws), "scores": scoring.scores_for(db, ws, user.id, role, rows, stats), "board": scoring.board_for(db, ws, user.id, rows, stats),
             "ledger": scoring.ledger_for(db, ws, user.id, role), "policyAcks": scoring.acks_for(db, ws, user.id, role),
             "pollVotes": polls.results_for(db, ws, user.id, role), "talk": talk.meta_for(db, ws, user, role), "calls": calls.meta_for(db, ws, user, role)}
 
@@ -371,7 +438,10 @@ def snapshot(db: Session, ws: Workspace, user: User, role: str) -> dict:
     out["cursor"] = cursor
     coll: dict[str, list] = {c: [] for c, _, _ in KINDS.values() if c}
     msgs: dict[str, list] = {}
+    hide = withheld(db, ws.id, rows, user.id, ROLE_RANK[role])
     for e in rows:
+        if e.id in hide:
+            continue
         d = to_client(e.kind, e.data or {}, user.id)
         if e.kind == "msg":
             msgs.setdefault(e.parent_id or "", []).append(d)
@@ -392,9 +462,10 @@ def pull(db: Session, ws: Workspace, user: User, role: str, cursor: int) -> dict
                       .order_by(Entity.change_id, Entity.pos).limit(2000)).scalars().all()
     ups, dels = [], []
     last = cursor
+    hide = withheld(db, ws.id, [e for e in rows if not e.deleted], user.id, ROLE_RANK[role])
     for e in rows:
         last = max(last, e.change_id)
-        if e.deleted:
+        if e.deleted or e.id in hide:  # a to-do that was given to somebody else, or taken off this person, is removed from their screen
             dels.append({"k": e.kind, "id": e.id, "parent": e.parent_id})
         else:
             ups.append(_entity_out(e, user.id))
@@ -637,7 +708,9 @@ def _doc_fields(db: Session, ws: Workspace, d: dict, uid: str, rank: int, doc_id
 
 
 # ---------------------------------------------------------------- applying client ops
-def _can_see(e: Entity, uid: str) -> bool:
+def _can_see(e: Entity, uid: str, rank: int = 2) -> bool:
+    if e.kind == "todo" and not todo_visible(e.data or {}, e.created_by, uid, rank):
+        return False
     return e.owner_id is None or e.owner_id == uid
 
 
@@ -665,7 +738,7 @@ def apply_ops(db: Session, ws: Workspace, user: User, role: str, ops: list[dict]
         except OpError as e:
             cur = db.get(Entity, (ws.id, id_)) if isinstance(id_, str) else None
             ent = None
-            if cur and _can_see(cur, user.id):
+            if cur and _can_see(cur, user.id, rank):
                 ent = _entity_out(cur, user.id) if not cur.deleted else {"k": cur.kind, "id": cur.id, "deleted": True, "parent": cur.parent_id}
             out["rejected"].append({"k": k, "id": id_, "code": e.code, "message": e.message, "current": ent})
     if created_activity:
@@ -679,8 +752,10 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
     row = db.get(Entity, (ws.id, id_), with_for_update=True)
     if row is not None and row.kind != k:
         raise OpError("bad_op", "Wrong kind")
-    if row is not None and not _can_see(row, uid):
+    if row is not None and not _can_see(row, uid, rank):
         raise OpError("not_found", "Not found")
+    if k == "todo" and row is not None and not todo_editable(row.data or {}, row.created_by, uid, rank):
+        raise OpError("forbidden", "This to-do is pinned for everyone to read. Only the people on it, or an admin, can change it.")
     if k == "msg" and ai_on and not op.get("del"):
         raise OpError("server_owned", "Messages are written by the server")
     if op.get("del"):
@@ -721,6 +796,9 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
         if k == "approval":
             data["state"] = "pending"
         if k == "todo":
+            if (data.get("everyone") or data.get("pinned")) and rank < 2:
+                raise OpError("forbidden", SHARE_MSG)
+            _share_flags(data)
             who = person_id(data.get("assignee"))
             if who and who != uid:  # you gave this to somebody else, so you are the one who reviews it
                 data["assignedBy"] = {"type": "person", "id": uid}
@@ -787,6 +865,8 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
             d.pop(f, None)
         else:
             d[f] = v
+    if k == "todo":
+        _share_flags(d)
     if k == "policy":
         _policy_fields(db, ws, d)
     new_file = None

@@ -18,7 +18,7 @@ function wsFromSnapshot(s){
   for(const c of Object.values(COLL))w[c]=s[c]||[];
   w.chats.forEach(c=>{c.msgs=c.msgs||[]});
   w.files.forEach(f=>{f.text=''});
-  Object.assign(w,{members:s.members||[],apps:s.apps||{},usage:s.usage||{},ai:s.ai||{enabled:false},role:s.role,plan:s.plan,planStatus:s.planStatus,planRenews:s.planRenews,tz:s.tz,rules:s.rules,scores:s.scores,ledger:s.ledger,policyAcks:s.policyAcks,pollVotes:s.pollVotes,talk:s.talk||{unread:0,stamp:0},calls:s.calls||{live:[],soon:[]}});
+  Object.assign(w,{members:s.members||[],apps:s.apps||{},usage:s.usage||{},ai:s.ai||{enabled:false},role:s.role,plan:s.plan,planStatus:s.planStatus,planRenews:s.planRenews,tz:s.tz,rules:s.rules,scores:s.scores,board:s.board||{tiers:[],rows:[]},ledger:s.ledger,policyAcks:s.policyAcks,pollVotes:s.pollVotes,talk:s.talk||{unread:0,stamp:0},calls:s.calls||{live:[],soon:[],upcoming:[]}});
   return ensureWs(w)}
 function applyAppsConfig(){
   // Say exactly what the server really does with each Google app. The words come from the server (the same settings that decide what is asked of Google);

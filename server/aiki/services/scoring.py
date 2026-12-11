@@ -316,10 +316,36 @@ def _pid(uid: str | None, viewer: str) -> str | None:
     return "me" if uid == viewer else uid
 
 
-def scores_for(db: Session, ws: Workspace, viewer: str, role: str, rows: list | None = None) -> list[dict]:
+# The streak ladder on the leaderboard: a streak is how many times in a row work was handed in on time and done well.
+TIERS = [("diamond", "Diamond", 30), ("gold", "Gold", 15), ("silver", "Silver", 7), ("bronze", "Bronze", 3), ("copper", "Copper", 1)]
+
+
+def tier_of(streak: int) -> str | None:
+    return next((t[0] for t in TIERS if streak >= t[2]), None)
+
+
+def stats_of(db: Session, ws: Workspace) -> dict:
+    return {s.user_id: s for s in db.scalars(select(MemberStat).where(MemberStat.workspace_id == ws.id))}
+
+
+def board_for(db: Session, ws: Workspace, viewer: str, rows: list | None = None, stats: dict | None = None) -> dict:
+    """Everyone's streak, for everyone in the workspace. Only streaks: points and penalties are private to the person and the admins,
+    because a penalty takes points off and the total would give it away."""
+    stats = stats_of(db, ws) if stats is None else stats
+    out = []
+    for m in (r[0] for r in (store.member_rows(db, ws) if rows is None else rows)):
+        if m.role == "guest":
+            continue
+        s = stats.get(m.user_id)
+        streak = s.streak if s else 0
+        out.append({"id": _pid(m.user_id, viewer), "streak": streak, "best": s.best if s else 0, "tier": tier_of(streak)})
+    return {"tiers": [{"id": t[0], "name": t[1], "min": t[2]} for t in TIERS], "rows": out}
+
+
+def scores_for(db: Session, ws: Workspace, viewer: str, role: str, rows: list | None = None, stats: dict | None = None) -> list[dict]:
     """`rows` is the member list (Membership, User pairs) when the caller already has it, so it is not read twice."""
     admin = store.ROLE_RANK[role] >= 2
-    stats = {s.user_id: s for s in db.scalars(select(MemberStat).where(MemberStat.workspace_id == ws.id))}
+    stats = stats_of(db, ws) if stats is None else stats
     out = []
     for m in (r[0] for r in (store.member_rows(db, ws) if rows is None else rows)):
         if m.role == "guest" or not (admin or m.user_id == viewer):

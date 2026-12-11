@@ -225,8 +225,10 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
         ws = db.get(Workspace, ctx.ws_id)
         user = db.get(User, ctx.user_id)
         uid = user.id
+        rank = store.ROLE_RANK[store.role_of(db, ws.id, uid) or "member"]
+        mine = lambda: store.todos_for(db, ws.id, uid, rank)  # noqa: E731  a helper only knows the work its person may see
         if name == "list_todos":
-            rows = [e for e in store.entities(db, ws.id, "todo") if not inp.get("status") or e.data.get("status") == inp["status"]]
+            rows = [e for e in mine() if not inp.get("status") or e.data.get("status") == inp["status"]]
             return _jr([{"key": e.data.get("key"), "title": e.data.get("title"), "status": e.data.get("status"), "priority": e.data.get("priority"),
                          "due": e.data.get("due")} for e in rows[:60]])
         if name == "list_overdue":
@@ -236,7 +238,7 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
                                                               .where(Membership.workspace_id == ws.id)).all()}
             now_ms = store.now_ms()
             out, resting = [], 0
-            for e in store.entities(db, ws.id, "todo"):
+            for e in mine():
                 d = e.data or {}
                 due = str(d.get("due") or "")
                 if d.get("status") in ("done", "cancelled") or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due) or due >= today:
@@ -258,8 +260,8 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
             return _jr({"today": today, "overdue": out[:40], "notShownBecauseChasedRecently": resting})
         if name == "mark_followed_up":
             key = str(inp.get("key") or "")
-            row = next((e for e in store.entities(db, ws.id, "todo") if e.data.get("key") == key or e.id == key), None)
-            if not row:
+            row = next((e for e in mine() if e.data.get("key") == key or e.id == key), None)
+            if not row or not store.todo_editable(row.data or {}, row.created_by, uid, rank):
                 return _jr({"error": "No to-do with that key"})
             note = str(inp.get("note") or "").strip()[:300] or "Chased about this."
             store.update_entity(db, ws, row.id, set={"followedUp": store.now_ms(), "updated": store.now_ms()},
@@ -277,7 +279,7 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
             return _jr({"created": e.data["key"]})
         if name == "update_todo":
             key = str(inp.get("key") or "")
-            row = next((e for e in store.entities(db, ws.id, "todo") if e.data.get("key") == key or e.id == key), None)
+            row = next((e for e in mine() if e.data.get("key") == key or e.id == key), None)
             if not row:
                 return _jr({"error": "No to-do with that key"})
             st: dict = {"updated": store.now_ms()}
@@ -291,7 +293,9 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
                 st["due"] = inp["due"]
             ap = {"comments": [{"who": {"type": "helper", "id": ctx.helper_id}, "text": str(inp["comment"])[:2000], "at": store.now_ms()}]} if inp.get("comment") else None
             try:  # a to-do someone gave to somebody else still needs its review, whoever changes it
-                extra, submitted = store.check_todo_change(row.data or {}, st, uid, store.ROLE_RANK[store.role_of(db, ws.id, uid) or "member"])
+                if not store.todo_editable(row.data or {}, row.created_by, uid, rank):
+                    return _jr({"error": "That to-do is pinned for everyone to read. Only the people on it, or an admin, can change it."})
+                extra, submitted = store.check_todo_change(row.data or {}, st, uid, rank)
             except store.OpError as ex:
                 return _jr({"error": ex.message})
             was_done = (row.data or {}).get("status") == "done"
@@ -306,11 +310,11 @@ def _exec(name: str, inp: dict, ctx: Ctx) -> str:
             store.log_activity(db, ws, f"Updated “{row.data.get('title')}”", ctx.helper_id, uid)
             return _jr({"updated": key})
         if name == "list_files":
-            rows = store.entities(db, ws.id, "file", uid)
+            rows = store.entities_for(db, ws.id, "file", uid, rank)
             return _jr([{"name": e.data.get("name"), "kind": e.data.get("kind"), "size": e.data.get("size")} for e in rows[:80]])
         if name == "read_file":
             want = str(inp.get("name") or "").lower()
-            row = next((e for e in store.entities(db, ws.id, "file", uid) if str(e.data.get("name", "")).lower() == want), None)
+            row = next((e for e in store.entities_for(db, ws.id, "file", uid, rank) if str(e.data.get("name", "")).lower() == want), None)
             if not row:
                 return _jr({"error": "File not found"})
             got = F.read_bytes(db, ws.id, row.id)

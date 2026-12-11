@@ -296,6 +296,19 @@ def test_a_meeting_about_to_start_shows_up_in_sync_data_for_the_invited_people(t
     assert [x["id"] for x in tunde.snap()["calls"]["soon"]] == [cid] and zainab.snap()["calls"]["soon"] == []
 
 
+def test_meetings_in_the_next_day_are_listed_for_the_home_countdown_but_only_the_next_fifteen_minutes_count_as_soon(team):
+    amina, tunde, zainab = team["amina"], team["tunde"], team["zainab"]
+    ms = lambda **kw: int((utcnow() + timedelta(**kw)).timestamp() * 1000)
+    near = start(amina, people=[uid(tunde)], title="Stand-up", scheduledFor=ms(minutes=10))["call"]["id"]
+    later = start(amina, people=[uid(tunde)], title="Stock count", scheduledFor=ms(hours=5))["call"]["id"]
+    start(amina, people=[uid(tunde)], title="Next week", scheduledFor=ms(days=3))
+    calls = tunde.snap()["calls"]
+    assert [x["id"] for x in calls["upcoming"]] == [near, later]                  # soonest first, nothing beyond 24 hours
+    assert [x["id"] for x in calls["soon"]] == [near]                             # the floating banner is unchanged
+    assert calls["upcoming"][1]["title"] == "Stock count" and calls["upcoming"][1]["at"] > calls["upcoming"][0]["at"]
+    assert zainab.snap()["calls"]["upcoming"] == []                               # not invited, not shown
+
+
 def test_a_meeting_in_a_chat_leaves_a_line_there_and_can_be_cancelled_by_who_set_it_up(team):
     amina, tunde = team["amina"], team["tunde"]
     rid = dm(amina, tunde)
@@ -425,7 +438,7 @@ def test_calls_can_be_switched_off(team, monkeypatch):
     monkeypatch.setattr(get_settings(), "calls", False)
     assert amina.c.post(amina.url("/calls"), json={"roomId": dm(amina, tunde)}).status_code == 404
     assert amina.c.get(amina.url("/calls")).status_code == 404
-    assert amina.snap()["calls"] == {"live": [], "soon": []}
+    assert amina.snap()["calls"] == {"live": [], "soon": [], "upcoming": []}
 
 
 def test_another_workspace_cannot_see_or_join_a_call(team, signup):

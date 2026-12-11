@@ -75,7 +75,7 @@ def test_person_ids_are_translated_per_viewer(me, signup):
     inv = me.c.post(me.url("/invites"), json={"email": "tunde@example.com", "role": "member"}).json()
     tok = inv["link"].split("#/invite/")[1]
     assert other.c.post(f"/api/invites/{tok}/accept").status_code == 200
-    me.push([{"k": "todo", "id": "t_a", "create": todo("t_a", assignee={"type": "person", "id": "me"})}])
+    me.push([{"k": "todo", "id": "t_a", "create": todo("t_a", assignee={"type": "person", "id": "me"}, pinned=True)}])  # pinned: the member can read it too
     mine = me.snap()["todos"][0]["assignee"]["id"]
     from aiki.db import session_scope
     from aiki.models import Entity
@@ -144,7 +144,9 @@ def test_roles_limit_what_people_can_change(me, signup):
     assert push(mem, [{"k": "helper", "id": "h_x", "create": {"name": "X", "abilities": []}}])["rejected"][0]["code"] == "forbidden"
     assert push(gst, [{"k": "todo", "id": "t_g", "create": todo("t_g")}])["rejected"][0]["code"] == "forbidden"
     assert gst.get(me.url("/snapshot")).json()["role"] == "guest"
-    assert len(gst.get(me.url("/snapshot")).json()["todos"]) == 1  # guests can read
+    assert gst.get(me.url("/snapshot")).json()["todos"] == []  # a guest, like a member, only sees work that is theirs, for everyone or pinned
+    assert not push(me.c, [{"k": "todo", "id": "t_m", "set": {"pinned": True}}])["rejected"]
+    assert len(gst.get(me.url("/snapshot")).json()["todos"]) == 1
     assert not push(me.c, [{"k": "helper", "id": "h_x", "create": {"name": "X", "abilities": []}}])["rejected"]
     assert push(me.c, [{"k": "helper", "id": "aiki", "del": True}])["rejected"][0]["code"] == "forbidden"
 

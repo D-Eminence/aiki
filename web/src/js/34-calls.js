@@ -12,7 +12,7 @@ Object.assign(IC,{
 const CL={s:null,det:{},hist:null,histErr:'',dismissed:new Set(),tick:null,more:false};
 const clU=(s,p)=>'/api/w/'+encodeURIComponent(s.ws)+p;
 const clSid=()=>Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,8);
-const clMeta=()=>((W()||{}).calls)||{live:[],soon:[]};
+const clMeta=()=>((W()||{}).calls)||{live:[],soon:[],upcoming:[]};
 const clLiveIn=rid=>clMeta().live.find(c=>c.roomId===rid)||null;
 const clSupported=()=>typeof RTCPeerConnection!=='undefined'&&!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
 const clDur=sec=>{sec=Math.max(0,Math.round(sec));const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return h?`${h}:${pad(m)}:${pad(s)}`:`${m}:${pad(s)}`};

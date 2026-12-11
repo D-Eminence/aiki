@@ -270,17 +270,19 @@ def detail(db: Session, call: Call, uid: str) -> dict:
 
 
 def meta_for(db: Session, ws: Workspace, user: User, role: str) -> dict:
-    """What travels with every sync: calls going on now that this person may join, and meetings about to start."""
+    """What travels with every sync: calls going on now that this person may join, meetings about to start (the next 15 minutes), and
+    the meetings coming up in the next 24 hours, which the Home screen counts down to."""
     if not get_settings().calls:
-        return {"live": [], "soon": []}
+        return {"live": [], "soon": [], "upcoming": []}
     now = utcnow()
     soon_to = now + timedelta(minutes=15)
-    cand = db.execute(select(Call).where(Call.workspace_id == ws.id, or_(Call.status == "live", (Call.status == "scheduled") & (Call.scheduled_for <= soon_to)))
+    day_to = now + timedelta(hours=24)
+    cand = db.execute(select(Call).where(Call.workspace_id == ws.id, or_(Call.status == "live", (Call.status == "scheduled") & (Call.scheduled_for <= day_to)))
                       .order_by(Call.created_at.desc()).limit(40)).scalars().all()
     if not cand:
-        return {"live": [], "soon": []}
+        return {"live": [], "soon": [], "upcoming": []}
     rooms, mine = visible_ids(db, ws, user.id)
-    live, soon = [], []
+    live, soon, upcoming = [], [], []
     for c in cand:
         ok = (c.room_id in rooms) if c.room_id else (c.created_by == user.id or c.id in mine)
         if not ok:
@@ -294,8 +296,13 @@ def meta_for(db: Session, ws: Workspace, user: User, role: str) -> dict:
             live.append({"id": c.id, "title": c.title, "kind": c.kind, "by": c.created_by, "byName": c.created_by_name, "roomId": c.room_id, "n": n,
                          "on": bool(me and _alive(me, now))})
         else:
-            soon.append({"id": c.id, "title": c.title, "kind": c.kind, "at": ms(c.scheduled_for), "byName": c.created_by_name})
-    return {"live": live[:8], "soon": soon[:5]}
+            row = {"id": c.id, "title": c.title, "kind": c.kind, "at": ms(c.scheduled_for), "byName": c.created_by_name}
+            if c.scheduled_for <= soon_to:
+                soon.append(row)
+            if c.scheduled_for >= now - timedelta(minutes=30):  # a meeting nobody started is not "coming up" half an hour after its time
+                upcoming.append(row)
+    upcoming.sort(key=lambda r: r["at"])
+    return {"live": live[:8], "soon": soon[:5], "upcoming": upcoming[:8]}
 
 
 # ------------------------------------------------------------------ recordings

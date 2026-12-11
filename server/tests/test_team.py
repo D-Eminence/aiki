@@ -334,11 +334,13 @@ def test_both_sides_attach_every_allowed_kind_and_see_each_others_files(team):
         assert r.status_code == 200, (name, r.text)
         f = r.json()["file"]["data"]
         assert f["todo"] == "t_job" and f["vis"] == "shared" and f["folder"] is None
-    for who in (amina, tunde, zainab):
+    for who in (amina, tunde):
         files = [f for f in who.snap()["files"] if f.get("todo") == "t_job"]
         assert len(files) == len(cases)
+    assert [f for f in zainab.snap()["files"] if f.get("todo") == "t_job"] == []  # not on this to-do, so its files are not hers either
     fid = next(f["id"] for f in tunde.snap()["files"] if f["name"] == "c.csv")
     assert amina.c.get(amina.url(f"/files/{fid}/content")).text.startswith("a,b")
+    assert zainab.c.get(zainab.url(f"/files/{fid}/content")).status_code == 404
 
 
 def test_attachment_checks(team):
@@ -485,3 +487,23 @@ def test_check_todo_change_is_the_single_gate():
     assert not sub
     assert store.needs_review(old) and not store.needs_review({"assignee": {"type": "person", "id": "u1"}, "assignedBy": {"type": "person", "id": "u1"}})
     assert not store.needs_review({"assignee": {"type": "helper", "id": "aiki"}})
+
+
+def test_the_leaderboard_shows_every_members_streak_and_tier_but_no_points_or_penalties(team):
+    from aiki.db import session_scope
+    amina, tunde, zainab = team["amina"], team["tunde"], team["zainab"]
+    with session_scope() as db:
+        for who, streak, best, pts, nai in ((tunde, 31, 40, 12, 3000), (zainab, 7, 9, 2, 500), (amina, 0, 3, 0, 0)):
+            st = scoring._stat(db, amina.wid, uid(who))
+            st.streak, st.best, st.points, st.naira = streak, best, pts, nai
+    for viewer in (amina, tunde, zainab):
+        board = viewer.snap()["board"]
+        assert [t["id"] for t in board["tiers"]] == ["diamond", "gold", "silver", "bronze", "copper"] and [t["min"] for t in board["tiers"]] == [30, 15, 7, 3, 1]
+        mine = {r["id"]: r for r in board["rows"]}
+        assert set(mine) == {"me", *(uid(x) for x in (amina, tunde, zainab) if x is not viewer)}
+        assert {k for r in board["rows"] for k in r} == {"id", "streak", "best", "tier"}  # never points or money
+        by = {("me" if x is viewer else uid(x)): x for x in (amina, tunde, zainab)}
+        assert mine["me" if viewer is tunde else uid(tunde)]["tier"] == "diamond" and mine["me" if viewer is zainab else uid(zainab)]["tier"] == "silver"
+        assert mine["me" if viewer is amina else uid(amina)]["tier"] is None
+    assert [s["id"] for s in tunde.snap()["scores"]] == ["me"]  # the private numbers stay private
+    assert {r["tier"] for r in [{"tier": scoring.tier_of(n)} for n in (0, 1, 2, 3, 6, 7, 14, 15, 29, 30, 500)]} == {None, "copper", "bronze", "silver", "gold", "diamond"}

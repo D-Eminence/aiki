@@ -17,6 +17,13 @@ const iAmBoss=t=>isAdmin()||personIdOf(t.assignedBy)==='me';
 const closedTodo=t=>t.status==='done'&&!!t.review;
 /* the person who assigned it reviews it; an admin can step in when that person has left */
 const canReview=t=>{if(!needsReview(t))return false;const b=personIdOf(t.assignedBy);return b==='me'||(isAdmin()&&!memberOf(b))};
+/* work for everyone, pinned work, and who may change what: the server decides, this only shows it. Members are sent just the to-dos that are theirs, given to everyone or pinned. */
+const whoVal=t=>t.everyone?'everyone':t.assignee?t.assignee.type+':'+t.assignee.id:'none';
+const onTodo=t=>personIdOf(t.assignee)==='me'||personIdOf(t.assignedBy)==='me'||(!t.assignee&&!t.pinned&&!t.everyone);
+const canEditTodo=t=>!SRV.on||isAdmin()||!!t.everyone||onTodo(t);
+const READ_ONLY='This to-do is pinned for everyone to read. Only the people on it, or an admin, can change it.';
+const editGuard=t=>canEditTodo(t)||(toast(READ_ONLY,'err'),false);
+const todoAv=(t,a,sz)=>t.everyone?`<span class="ak-avatar ${sz}" title="Everyone" role="img" aria-label="Everyone">${ic('users','ak-ic--sm')}</span>`:avatarHtml(a,sz);
 const filesOf=t=>W().files.filter(f=>f.todo===t.id);
 const statusLabel=t=>t.status==='done'&&t.review?'Fully done':SN[t.status];
 const reviewQueue=()=>SRV.on?W().todos.filter(t=>t.status==='review'&&canReview(t)):[];
@@ -111,7 +118,7 @@ A.tdOpenFile=async el=>{
   else if(extOf(f.name)==='pdf')dialog({title:f.name,wide:true,body:`<iframe title="${esc(f.name)}" src="${u}" style="width:100%;height:65vh;border:1px solid var(--border-hairline);border-radius:var(--radius-md);background:var(--surface-card)"></iframe>`,actions:[{label:'Download',kind:'secondary',close:false,fn:()=>{dl(f);return false}},{label:'Close',kind:'ghost'}]});
   else dl(f)};
 A.tdFileDel=el=>{const f=fileById(el.dataset.id);if(!f)return;confirmDlg({title:'Remove this file?',text:`“${f.name}” will be deleted for everyone on this to-do.`,label:'Remove file',danger:true,fn:()=>{const u=urlCache.get(f.id);if(u){URL.revokeObjectURL(u);urlCache.delete(f.id)}idb.del(f.id);mut(()=>{W().files=W().files.filter(x=>x.id!==f.id)});toast('File removed');if(ui.drawer)renderDrawer(true)}})};
-function todoBadges(t){const n=filesOf(t).length;return (n?`<span class="due" title="${plural(n,'file')}">${ic('clip','ak-ic--sm')}${n}</span>`:'')+(t.review?`<span class="due">${starsHtml(t.review.stars)}</span>`:needsReview(t)&&t.status==='review'?`<span class="due">${ic('clock','ak-ic--sm')}Review</span>`:'')}
+function todoBadges(t){const n=filesOf(t).length;return (t.everyone?`<span class="due">${ic('users','ak-ic--sm')}Everyone</span>`:t.pinned?`<span class="due">${ic('pin','ak-ic--sm')}Pinned</span>`:'')+(n?`<span class="due" title="${plural(n,'file')}">${ic('clip','ak-ic--sm')}${n}</span>`:'')+(t.review?`<span class="due">${starsHtml(t.review.stars)}</span>`:needsReview(t)&&t.status==='review'?`<span class="due">${ic('clock','ak-ic--sm')}Review</span>`:'')}
 
 /* ---------- Scores ---------- */
 const moneyN=n=>'₦'+Math.round(n||0).toLocaleString('en-NG');
@@ -141,12 +148,25 @@ async function saveRules(patch){try{const j=await PUT(WU('/rules'),{rules:patch}
 A.ruleToggle=el=>{const r=el.dataset.r,cur=rulesOf()[r];saveRules({[r]:{...cur,on:!cur.on}})};
 CH.ruleNum=el=>{const r=el.dataset.r,f=el.dataset.f,v=Number(el.value);if(!Number.isInteger(v)||v<0||v>(f==='points'?1000:1e8)){toast('Use a whole number, 0 or more.','err');rerender();return}saveRules({[r]:{...rulesOf()[r],[f]:v}})};
 CH.ruleGood=el=>saveRules({goodStars:+el.value});
+Object.assign(IC,{gem:'<path d="M6 4h12l4 5-10 11L2 9z"/><path d="M2 9h20M9 4l-2 5 5 11 5-11-2-5"/>'});
+const tierChip=(id,tiers)=>{const t=(tiers||[]).find(x=>x.id===id);return t?`<span class="tier tier--${t.id}">${ic('gem','ak-ic--sm')}${esc(t.name)}</span>`:`<span class="tier tier--none">No streak yet</span>`};
+/* everyone's streak, for everyone: ranked, with the tier each streak has reached */
+function leaderboardCard(){
+  const ws=W(),b=ws.board||{tiers:[],rows:[]};if(!SRV.on||!b.rows.length)return '';
+  const rows=b.rows.slice().sort((x,y)=>y.streak-x.streak||y.best-x.best),nameOf=id=>id==='me'?(db.user.name||'You'):((memberOf(id)||{}).name||'Someone');
+  let rank=0,prev=null;const ranked=rows.map((r,i)=>{if(r.streak!==prev){rank=i+1;prev=r.streak}return {...r,rank}});
+  const me=rows.find(r=>r.id==='me'),up=me&&b.tiers.slice().reverse().find(t=>t.min>me.streak),ladder=b.tiers.slice().reverse();
+  return `<section class="ak-card flush lb" style="margin-bottom:var(--space-4)" aria-labelledby="h-lb"><div class="ak-row" style="padding:var(--space-3) var(--space-4);flex-wrap:wrap"><h2 class="ak-h3" id="h-lb" style="margin:0">Leaderboard</h2><span class="ak-help">Streaks in ${esc(ws.name)}</span></div>
+   ${me?`<div class="lrow lb-me"><div class="grow"><div class="t">${me.streak?`You are ${tierChip(me.tier,b.tiers)}`:'Start your streak'}</div><div class="s">${up?`${plural(up.min-me.streak,'more on-time job')} to reach ${esc(up.name)}.`:me.streak?'You are at the top tier. Keep it going.':''}</div></div></div>`:''}
+   <ol class="lb-list" style="list-style:none;margin:0;padding:0">${ranked.map(r=>{const m=r.id==='me'?{type:'person',...personOf('me')}:{type:'person',...(memberOf(r.id)||{name:'Someone'})};return `<li class="lrow lb-row${r.id==='me'?' me':''}"><span class="lb-rank" aria-label="Rank ${r.rank}">${r.rank}</span>${avatarHtml(m,'ak-avatar--sm')}<div class="grow"><div class="t clip">${esc(nameOf(r.id))}${r.id==='me'?' (you)':''}</div><div class="s clip">Best streak ${r.best}</div></div>${tierChip(r.tier,b.tiers)}<span class="lb-n" title="Streak"><b>${r.streak}</b> in a row</span></li>`}).join('')}</ol>
+   <div class="lb-key" role="note"><span class="ak-help">Tiers by streak:</span>${ladder.map(t=>`<span class="tier tier--${t.id}">${esc(t.name)} ${t.min}+</span>`).join('')}</div></section>`}
 V.scores={title:()=>'Scores',render(el){
   const ws=W(),admin=isAdmin(),mine=(ws.scores||[]).find(s=>s.id==='me')||{points:0,streak:0,best:0,naira:0},led=ws.ledger||[];
   const tile=(n,l,s)=>`<div class="ak-card ak-stat"><span class="num">${n}</span><span class="lbl">${l}</span><span class="sub">${s}</span></div>`;
   const team=(ws.scores||[]).slice().sort((a,b)=>b.streak-a.streak||b.points-a.points);
   el.innerHTML=`<div class="page">${pageHead('Scores','Streaks, reviews and penalties on assigned work and policies')}
-   <div class="ak-stats three" style="margin-bottom:var(--space-4)">${tile(mine.streak,'Your streak','on time and done well, in a row')}${tile(mine.points,'Your points','Best streak: '+mine.best)}${tile(moneyN(mine.naira),'Penalties recorded',mine.naira?'Recorded against you':'None')}</div>
+   <div class="ak-stats three" style="margin-bottom:var(--space-4)">${tile(mine.streak,'Your streak',(()=>{const r=((W().board||{}).rows||[]).find(x=>x.id==='me');return r&&r.tier?esc(((W().board.tiers||[]).find(t=>t.id===r.tier)||{}).name||'')+' tier · in a row':'on time and done well, in a row'})())}${tile(mine.points,'Your points','Best streak: '+mine.best)}${tile(moneyN(mine.naira),'Penalties recorded',mine.naira?'Recorded against you':'None')}</div>
+   ${leaderboardCard()}
    ${admin?`<div class="ak-card flush" style="margin-bottom:var(--space-4)"><div class="ak-row" style="padding:var(--space-3) var(--space-4)"><h2 class="ak-h3" style="margin:0">Team</h2></div>${team.length?team.map(s=>{const m=s.id==='me'?{type:'person',...personOf('me')}:{type:'person',...(memberOf(s.id)||{name:'Someone'})};return `<div class="lrow">${avatarHtml(m,'ak-avatar--sm')}<div class="grow"><div class="t clip">${esc(m.name)}${s.id==='me'?' (you)':''}</div><div class="s clip">${plural(s.points,'point')} · best streak ${s.best}${s.naira?' · '+moneyN(s.naira)+' recorded':''}</div></div><span class="ak-chip ak-chip--${s.streak?'done':'todo'}" title="Streak">${s.streak} in a row</span></div>`}).join(''):'<div class="lrow ak-muted">No team members yet.</div>'}</div>`:''}
    <div class="ak-card ak-stack" style="margin-bottom:var(--space-4)"><h2 class="ak-h3" style="margin:0">How scores work</h2><ul style="margin:0;padding-left:1.2em;font-size:14px" class="ak-stack">${ruleLines().map(l=>`<li>${esc(l)}</li>`).join('')}</ul><span class="ak-help">To-dos you give to helpers, or leave unassigned, do not count.</span></div>
    <div class="ak-card flush" style="margin-bottom:var(--space-4)"><div class="ak-row" style="padding:var(--space-3) var(--space-4)"><h2 class="ak-h3" style="margin:0">${admin?'Record':'Your record'}</h2></div>${led.length?led.map(e=>ledgerRow(e,admin)).join(''):`<div class="lrow ak-muted">${admin?'Nothing recorded yet.':'Nothing recorded yet. Finish work someone gave you, on time and well, to start a streak.'}</div>`}</div>

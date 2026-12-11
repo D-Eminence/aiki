@@ -293,6 +293,20 @@ These work in the online (signed-in) app. The offline single-user mode hides Sco
   **I have read and agree**; the agreement is stored with the time. Admins see who has and has not agreed and can ask everyone again (new version).
 - **Who sees scores.** Each person sees their own score and record; admins see the whole team. The record of a penalty is also visible to
   the person on the other side of it.
+- **Leaderboard.** Everyone in the workspace sees everyone's *streak* (never points or penalties, because a penalty takes points off) on
+  Scores, ranked, with a tier: Copper from 1, Bronze 3, Silver 7, Gold 15, Diamond 30 (`scoring.TIERS`; the server sends the list, so the
+  screen never carries its own copy). Guests are left out.
+- **Who sees which to-do.** Owners and admins see all work. Everyone else (members and guests) is only sent the to-dos they are on (assigned
+  to them, assigned by them, or added by them), the ones an admin **assigned to everyone** and the ones an admin **pinned**. This is done
+  in the server for the snapshot, for incremental pulls (a to-do taken off someone is sent as a delete), for writes (a to-do you cannot
+  see is "not found"), for the files attached to it, for the activity log (a member sees only their own entries) and for the helpers'
+  tools. A pinned to-do is read-only for people who are not on it; work for everyone can be worked on by all. Only an admin can set
+  `everyone` or `pinned`. Work for everyone has no single assignee, so it is never scored.
+- **Home alerts.** Today shows a "Needs your attention" card: work given to you with a live countdown to the end of its due day and the
+  penalty the workspace rules attach, reviews and policies waiting on you, meetings in the next 24 hours (`calls.upcoming`), live calls and
+  unread messages. Reminders (toast, plus a browser pop-up when Aiki is in another tab and Settings > Notifications allows it) come at 3 hours,
+  1 hour, 15 minutes and when the deadline passes, once each; a warning bar follows you to other screens while a deadline is under 3 hours
+  away. All of this is worked out in the browser, so it only runs while Aiki is open; the server still records the penalty by itself.
 - **Data.** Tables `member_stats`, `score_events`, `policy_acks` (migration `0004_team_reviews`; runs at start-up like the others),
   with row-level security on for Supabase. API: `POST /api/w/{id}/todos/{tid}/review`, `POST /policies/{pid}/agree`,
   `POST /policies/{pid}/renew`, `PUT /rules`, `POST /ledger/{eid}/waive`.

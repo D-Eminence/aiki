@@ -27,6 +27,10 @@ def _file(db: Session, c: Ctx, fid: str) -> Entity:
     e = db.get(Entity, (c.ws.id, fid))
     if not e or e.kind != "file" or e.deleted or not (e.owner_id is None or e.owner_id == c.user.id):
         raise err(404, "not_found", "File not found.")
+    if c.rank < 2 and (e.data or {}).get("todo"):  # a file on somebody else's to-do is as private as the to-do
+        t = db.get(Entity, (c.ws.id, e.data["todo"]))
+        if t and not store.todo_visible(t.data or {}, t.created_by, c.user.id, c.rank):
+            raise err(404, "not_found", "File not found.")
     return e
 
 
