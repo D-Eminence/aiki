@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     landing_page: bool = True  # LANDING_PAGE: show the welcome page at "/" to people who have not signed in
     pwa: bool = True  # PWA: let people install Aiki on their device and open it with no connection. false removes it and clears devices that have it
     legal_contact_email: str = "aikiworkflow@gmail.com"
+    # Who may open /admin: a comma-separated list of email addresses. Empty (the default) switches /admin off. The person must be signed in
+    # with that address AND have confirmed it (Google sign-in, or the email code), so nobody can claim an admin address by typing it.
+    admin_emails: str = ""
     # false (default) = people cannot add their own Claude API key. The platform key (ANTHROPIC_API_KEY) does all the work, nobody sees
     # a key field, and a key that was saved earlier is ignored. true = workspace owners and admins may add their own key.
     # Set it with ALLOW_OWN_API_KEY (the name the README uses); ALLOW_OWN_KEY works too.
@@ -152,6 +155,10 @@ class Settings(BaseSettings):
                 if len(self.cron_secret) < 16:
                     raise ValueError("On Vercel, set CRON_SECRET (16+ random characters) and call /api/internal/tick on a schedule, or routines will never run")
         return self
+
+    @property
+    def admin_set(self) -> set[str]:
+        return {e.strip().lower() for e in self.admin_emails.replace(";", ",").split(",") if e.strip()}
 
     @property
     def is_serverless(self) -> bool:

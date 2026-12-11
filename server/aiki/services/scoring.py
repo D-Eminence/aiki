@@ -316,11 +316,12 @@ def _pid(uid: str | None, viewer: str) -> str | None:
     return "me" if uid == viewer else uid
 
 
-def scores_for(db: Session, ws: Workspace, viewer: str, role: str) -> list[dict]:
+def scores_for(db: Session, ws: Workspace, viewer: str, role: str, rows: list | None = None) -> list[dict]:
+    """`rows` is the member list (Membership, User pairs) when the caller already has it, so it is not read twice."""
     admin = store.ROLE_RANK[role] >= 2
     stats = {s.user_id: s for s in db.scalars(select(MemberStat).where(MemberStat.workspace_id == ws.id))}
     out = []
-    for m in db.scalars(select(Membership).where(Membership.workspace_id == ws.id).order_by(Membership.created_at)):
+    for m in (r[0] for r in (store.member_rows(db, ws) if rows is None else rows)):
         if m.role == "guest" or not (admin or m.user_id == viewer):
             continue
         s = stats.get(m.user_id)

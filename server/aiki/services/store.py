@@ -297,11 +297,15 @@ def _visible(q, uid: str):
     return q.where((Entity.owner_id.is_(None)) | (Entity.owner_id == uid))
 
 
-def members_list(db: Session, ws: Workspace, uid: str) -> list[dict]:
-    rows = db.execute(select(Membership, User).join(User, User.id == Membership.user_id)
+def member_rows(db: Session, ws: Workspace) -> list:
+    """The workspace's members as (Membership, User) pairs, oldest first."""
+    return db.execute(select(Membership, User).join(User, User.id == Membership.user_id)
                       .where(Membership.workspace_id == ws.id).order_by(Membership.created_at)).all()
+
+
+def members_list(db: Session, ws: Workspace, uid: str, rows: list | None = None) -> list[dict]:
     out = []
-    for m, u in rows:
+    for m, u in (member_rows(db, ws) if rows is None else rows):
         out.append({"id": "me" if u.id == uid else u.id, "uid": u.id, "name": u.name or u.email.split("@")[0],
                     "email": u.email, "role": ROLE_LABEL[m.role], "status": "active"})
     from ..models import Invitation
@@ -335,20 +339,21 @@ def apps_map(db: Session, ws: Workspace, uid: str) -> dict:
 
 
 def meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
+    rows = member_rows(db, ws)  # read once: the member list and the scores both need it
     p = plans.plan_of(ws)
     return {"id": ws.id, "name": ws.name, "template": ws.template, "role": role, "plan": ws.plan, "planStatus": ws.plan_status,
             "planRenews": int(ws.plan_renews_at.timestamp() * 1000) if ws.plan_renews_at else None,
-            "seq": ws.todo_seq, "tz": ws.tz, "members": members_list(db, ws, user.id), "apps": apps_map(db, ws, user.id),
+            "seq": ws.todo_seq, "tz": ws.tz, "members": members_list(db, ws, user.id, rows), "apps": apps_map(db, ws, user.id),
             "usage": {"day": plans.today_key(ws), "used": plans.used_today(db, ws), "limit": p["actions_per_day"],
                       "platformKey": plans.uses_platform_key(ws)},
             "ai": {"enabled": plans.ai_available(ws), "ownKey": plans.has_own_key(ws), "model": (ws.settings or {}).get("model") or "",
                    "webSearch": bool((ws.settings or {}).get("webSearch"))},
-            "created": int(ws.created_at.timestamp() * 1000), **_team_meta(db, ws, user, role)}
+            "created": int(ws.created_at.timestamp() * 1000), **_team_meta(db, ws, user, role, rows)}
 
 
-def _team_meta(db: Session, ws: Workspace, user: User, role: str) -> dict:
+def _team_meta(db: Session, ws: Workspace, user: User, role: str, rows: list | None = None) -> dict:
     from . import polls, scoring, talk, calls
-    return {"rules": scoring.get_rules(ws), "scores": scoring.scores_for(db, ws, user.id, role),
+    return {"rules": scoring.get_rules(ws), "scores": scoring.scores_for(db, ws, user.id, role, rows),
             "ledger": scoring.ledger_for(db, ws, user.id, role), "policyAcks": scoring.acks_for(db, ws, user.id, role),
             "pollVotes": polls.results_for(db, ws, user.id, role), "talk": talk.meta_for(db, ws, user, role), "calls": calls.meta_for(db, ws, user, role)}
 

@@ -51,6 +51,8 @@ def init_engine(url: str | None = None) -> Engine:
         else:
             kw.update(pool_size=10, max_overflow=20, pool_recycle=1800)
     _engine = create_engine(url, **kw)
+    from . import metrics
+    metrics.attach(_engine)
     if url.startswith("sqlite"):
         @event.listens_for(_engine, "connect")
         def _fk(dbapi, _):  # pragma: no cover

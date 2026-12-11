@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import base64
 import logging
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -28,11 +30,22 @@ def run_migrations():
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "migrations"))
     cfg.attributes["configure_logger"] = False
+    # Almost every start-up finds the database already up to date. One small query says so; running Alembic itself costs
+    # several round trips to the database before it reaches the same answer, and every cold start on Vercel pays for it.
+    try:
+        from alembic.script import ScriptDirectory
+        head = ScriptDirectory.from_config(cfg).get_current_head()
+        with engine().connect() as c:
+            if [r[0] for r in c.exec_driver_sql("select version_num from alembic_version")] == [head]:
+                return
+    except Exception:  # noqa: BLE001  (no table yet, or anything unexpected: let Alembic do the work)
+        pass
     command.upgrade(cfg, "head")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    t0 = time.perf_counter()
     s = get_settings()
     init_engine()
     if s.auto_migrate:
@@ -41,10 +54,13 @@ async def lifespan(app: FastAPI):
     bus.set_loop(asyncio.get_running_loop())
     bus.start_listener()
     from .services import scheduler
-    scheduler.recover_stuck()
+    if not s.is_serverless:  # on Vercel the scheduled tick does this (housekeeping), so a cold start does not wait for a scan of every message
+        scheduler.recover_stuck()
     # On Vercel a background thread would be frozen between requests: routines run from /api/internal/tick instead.
     if s.run_scheduler and s.env != "test" and not s.is_serverless:
         scheduler.start()
+    from . import metrics
+    metrics.COLD_START_MS = (time.perf_counter() - t0) * 1000
     yield
     scheduler.stop()
 
@@ -85,9 +101,22 @@ class StreamLargeResponses:
         await self.app(scope, receive, wrapped)
 
 
+_stamp: dict = {}
+
+
 def _web_version(s) -> float | None:
     """Version stamp of the web app: web/dist/aiki.html when it exists, otherwise web/src, which is then built in
-    memory (Vercel deploys from git, where web/dist is not committed). None when neither is there."""
+    memory (Vercel deploys from git, where web/dist is not committed). None when neither is there.
+    On Vercel the files cannot change while the instance lives, so the answer is worked out once, not on every request."""
+    if s.is_serverless and "v" in _stamp:
+        return _stamp["v"]
+    v = _web_version_now(s)
+    if s.is_serverless:
+        _stamp["v"] = v
+    return v
+
+
+def _web_version_now(s) -> float | None:
     p = s.web_path
     if p.exists():
         return p.stat().st_mtime
@@ -132,9 +161,17 @@ def create_app() -> FastAPI:
     async def val_exc(request: Request, exc: RequestValidationError):
         return JSONResponse({"error": {"code": "invalid", "message": "Some of that was not valid. Check what you entered."}}, status_code=422)
 
+    from . import metrics
+
     @app.middleware("http")
     async def headers(request: Request, call_next):
+        t0 = time.perf_counter()
+        stats = metrics.begin()
         resp: Response = await call_next(request)
+        ms = (time.perf_counter() - t0) * 1000
+        route = getattr(request.scope.get("route"), "path", None) or ("/" if request.url.path == "/" else "(no route)")
+        metrics.record(request.method + " " + route, ms, resp.status_code, stats)
+        resp.headers["Server-Timing"] = metrics.header(ms, stats)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -146,10 +183,10 @@ def create_app() -> FastAPI:
         return resp
 
     from .landing import landing_response, wants_app
-    from .routers import apps, auth, billing, calls, chat, files, google_signin, internal, legal, meta, sync, team, talk, workspaces, account
+    from .routers import admin, apps, auth, billing, calls, chat, files, google_signin, internal, legal, meta, sync, team, talk, workspaces, account
     from . import pwa
     for r in (auth.router, workspaces.router, sync.router, files.router, chat.router, apps.router, billing.router, meta.router, account.router,
-              internal.router, google_signin.router, legal.router, pwa.router, team.router, talk.router, calls.router):
+              internal.router, google_signin.router, legal.router, pwa.router, team.router, talk.router, calls.router, admin.router):
         app.include_router(r)
 
     @app.get("/healthz")
@@ -169,8 +206,15 @@ def create_app() -> FastAPI:
             return HTMLResponse("<h1>Aiki server is running</h1><p>The web app has not been built. Run <code>python build.py</code> in the web folder.</p>", status_code=200)
         if _page.get("m") != m:
             html = s.web_path.read_text(encoding="utf-8") if s.web_path.exists() else _build_from_src()
-            _page.update(m=m, html=html, csp=_csp(html))
-        return HTMLResponse(_page["html"], headers={"Content-Security-Policy": _page["csp"], "Cache-Control": "no-cache", "X-Aiki-Page": "app"})
+            body = html.encode("utf-8")
+            _page.update(m=m, html=html, csp=_csp(html), etag='"' + hashlib.sha1(body).hexdigest()[:20] + '"', body=body, gz=gzip.compress(body, 6))
+        h = {"Content-Security-Policy": _page["csp"], "Cache-Control": "no-cache", "ETag": _page["etag"], "Vary": "Accept-Encoding", "X-Aiki-Page": "app"}
+        # "no-cache" means: ask first. With the ETag the answer to "is my copy still the newest?" is a few bytes, not the whole 800 KB app.
+        if _page["etag"] in [t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")]:
+            return Response(status_code=304, headers=h)
+        if "gzip" in request.headers.get("accept-encoding", ""):
+            return Response(_page["gz"], media_type="text/html; charset=utf-8", headers={**h, "Content-Encoding": "gzip"})
+        return Response(_page["body"], media_type="text/html; charset=utf-8", headers=h)
 
     @app.get("/home", response_class=HTMLResponse)
     def home():

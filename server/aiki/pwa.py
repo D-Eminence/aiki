@@ -57,7 +57,7 @@ const SHELL = 'aiki-shell-' + V;
 const APP = '/__app', LANDING = '/__landing';           // cache keys, not real addresses
 const PAGES = new Set(['/about', '/privacy', '/terms']);
 const WARM = ['/?app=1', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png', '/about', '/privacy', '/terms'];
-const SLOW_MS = 5000;
+const SLOW_MS = 2500;  // a slow network (or a server waking up) should not leave a blank tab: after this long the saved copy opens, and the new one is kept for next time
 
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
@@ -137,7 +137,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname === '/drive-picker') return;  // the Drive picker page is always live: it needs a fresh token
+  if (url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname === '/drive-picker' || url.pathname === '/admin') return;  // the Drive picker page is always live (it needs a fresh token), and so is the admin page
   if (req.mode === 'navigate') return e.respondWith(page(e, req, url));
   if (url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/icons/')) e.respondWith(fixed(req).catch(() => Response.error()));
 });

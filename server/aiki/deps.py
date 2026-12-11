@@ -4,11 +4,12 @@ from __future__ import annotations
 from datetime import timedelta
 
 from fastapi import Depends, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import get_db
-from .models import AuthSession, User, Workspace, utcnow
+from .models import AuthSession, Membership, User, Workspace, utcnow
 from .security import unsign
 from .services import store
 
@@ -36,10 +37,11 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     if via_cookie and request.method not in ("GET", "HEAD", "OPTIONS"):
         if request.headers.get(CSRF_HEADER) != CSRF_VALUE:
             raise HTTPException(403, detail={"code": "csrf", "message": "Request blocked."})
-    s = db.get(AuthSession, p.get("s"))
+    # the session and its person in ONE query: every request pays a round trip to the database for each query it runs
+    row = db.execute(select(AuthSession, User).join(User, User.id == AuthSession.user_id).where(AuthSession.id == str(p.get("s") or ""))).first()
+    s, u = row if row else (None, None)
     if not s or s.revoked_at or s.expires_at < utcnow() or s.user_id != p.get("u"):
         raise HTTPException(401, detail={"code": "revoked", "message": "Your session ended. Sign in again."})
-    u = db.get(User, s.user_id)
     if not u or u.disabled:
         raise HTTPException(401, detail={"code": "revoked", "message": "Your session ended. Sign in again."})
     if utcnow() - s.last_used_at > timedelta(minutes=10):
@@ -63,8 +65,10 @@ class Ctx:
 
 
 def workspace_ctx(wid: str, user: User = Depends(current_user), db: Session = Depends(get_db)) -> Ctx:
-    ws = db.get(Workspace, wid)
-    role = store.role_of(db, wid, user.id) if ws else None
+    # the workspace and this person's role in it in ONE query
+    row = db.execute(select(Workspace, Membership.role).outerjoin(Membership, (Membership.workspace_id == Workspace.id) & (Membership.user_id == user.id))
+                     .where(Workspace.id == wid)).first()
+    ws, role = row if row else (None, None)
     if not ws or not role:  # same answer for "missing" and "not yours"
         raise HTTPException(404, detail={"code": "not_found", "message": "Workspace not found."})
     return Ctx(ws, user, role)
