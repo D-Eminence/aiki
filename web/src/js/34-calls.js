@@ -18,6 +18,9 @@ const clSupported=()=>typeof RTCPeerConnection!=='undefined'&&!!(navigator.media
 const clDur=sec=>{sec=Math.max(0,Math.round(sec));const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return h?`${h}:${pad(m)}:${pad(s)}`:`${m}:${pad(s)}`};
 const clLong=sec=>{sec=Math.max(0,Math.round(sec));if(sec<60)return sec+' s';const m=Math.round(sec/60);return m<60?m+' min':Math.floor(m/60)+' h '+pad(m%60)+' min'};
 const clWhen=ms=>ms?new Date(ms).toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',hour12:true}).replace(/\bam\b/,'AM').replace(/\bpm\b/,'PM'):'';
+// A meeting's time is shown the same way to everyone: in West Africa Time (Lagos, WAT), with the viewer's own time beside it only when that is different.
+const clSched=ms=>{if(!ms)return '';const f=(t,z)=>new Date(t).toLocaleString('en-GB',{timeZone:z,weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',hour12:true}).replace(/\bam\b/,'AM').replace(/\bpm\b/,'PM');
+  const w=f(ms,'Africa/Lagos')+' WAT';return new Date(ms).getTimezoneOffset()===-60?w:w+' ('+f(ms)+' your time)'};
 const clTime=ms=>ms?new Date(ms).toLocaleTimeString('en-GB',{hour:'numeric',minute:'2-digit',hour12:true}).toUpperCase():'';
 const clKindWord=c=>c.kind==='audio'?'Audio call':'Video call';
 const clTitle=c=>c.title||(c.roomKind==='channel'&&c.roomName?'#'+c.roomName:c.roomId?clKindWord(c):'Meeting');

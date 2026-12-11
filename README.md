@@ -27,7 +27,7 @@ Read this before you launch.
 | Calls and meetings (audio and video, screen sharing, hands, reactions, chat, notes, recording) | Built and tested with real browsers on this machine using a fake camera and microphone (real WebRTC between three browsers, one a phone-sized screen; ten people on one call with eight of them as stand-ins that send no sound or picture). **Not tested across the real internet, between real phones, on real mobile networks or with a TURN relay.** Some networks need the relay (`CALL_TURN_*`) |
 | Claude helper with tools (to-dos, files, routines, email drafts) | Built. Tested against a **scripted fake of the Claude API**, not the live one |
 | Routines on a schedule, results to Inbox | Built and tested (claiming, no double runs). Real scheduled runs need a Claude key |
-| Gmail, Calendar, Drive (Drive files the person picks in Google's file picker, or the whole Drive read-only) | Built. Tested against a **fake Google**, not the live one. The real Google Picker has never been opened from here, because this workspace cannot reach Google |
+| Gmail (send only, after the person approves each email), Calendar (events, read only), Drive (only the files the person picks in Google's file picker) | Built. Tested against a **fake Google**, not the live one. The real Google Picker has never been opened from here, because this workspace cannot reach Google |
 | Paystack plans, webhook, cancel | Built. Tested against a **fake Paystack**, not the live one |
 | Email (SMTP) | Built. Tested with an in-memory outbox, **not a real mail server** |
 | S3 file storage | Written, **not tested against a real bucket** |
@@ -145,7 +145,7 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `SECRET_KEY`, `DATABASE_URL`, `BASE_URL` | Required in production. `BASE_URL` is the public https address |
 | `ANTHROPIC_API_KEY` | The platform's Claude key. Optional: without it, each workspace can add its own key in Settings |
 | `DEFAULT_MODEL` | Model used when a workspace does not choose one |
-| `LEGAL_NAME`, `LEGAL_CONTACT_EMAIL` | Who runs the service, and the contact address, shown on the `/privacy` and `/terms` pages |
+| `LEGAL_NAME`, `LEGAL_CONTACT_EMAIL` | Who runs the service, and the contact address, shown on the `/about`, `/privacy` and `/terms` pages. Defaults `AIKI WORKSPACE` and `aikiworkflow@gmail.com`: set your own if you run your own copy |
 | `LANDING_PAGE` | `true` (default) = people who are not signed in see a welcome page at `/`; `/?app=1` always opens the app. `false` = `/` opens the app, as before |
 | `PWA` | `true` (default) = people can install Aiki on a phone or computer and open it with no connection. `false` = switches it off and clears it from devices that already have it |
 | `ALLOW_OWN_API_KEY` | `false` (default) = people cannot add their own Claude key; the platform key does everything. `true` = workspace owners may add one |
@@ -153,8 +153,8 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `GOOGLE_SIGNIN` | `false` hides "Continue with Google" on the sign-in and sign-up screens. Default `true` |
 | `GOOGLE_APPS` | Which Google apps can be connected: any of `gmail`, `gcal`, `gdrive`. Default all three. An app left out shows as "Coming soon" |
 | `FREE_FOR_ALL` | `true` (default) = the Free plan has no limits. `false` = the Free limits in `plans.py` apply. Paid plans always keep theirs |
-| `GOOGLE_READ_ACCESS` | `false` = send-only Gmail and no whole-Drive reading: avoids Google's restricted scopes (see above). Drive still works through the file picker if that is set up. Default `true` |
-| `GOOGLE_DRIVE_ACCESS` | `auto` (default) = the whole Drive read-only while `GOOGLE_READ_ACCESS=true`, files the person picks once it is `false`. `picked` forces the picker (even with reading on, so Gmail search can stay on while Drive stays small). `all` is whole-Drive read-only, and is ignored when reading is off |
+| `GOOGLE_READ_ACCESS` | `false` (default) = Gmail is send-only and Aiki never reads or searches the inbox or the whole Drive, so it asks for no Google "restricted" scope (see below). Drive works through the file picker. `true` = also ask for `gmail.readonly` (email search) and `drive.readonly`; only set it after Google's security assessment, and after adding those two scopes to your consent screen |
+| `GOOGLE_DRIVE_ACCESS` | `picked` (default) = only the files the person picks in Google's file picker (`drive.file`). `auto` = the whole Drive read-only while `GOOGLE_READ_ACCESS=true`, otherwise picked. `all` = whole-Drive read-only, ignored when reading is off |
 | `GOOGLE_PICKER_KEY` | A browser API key for the Google Picker (not secret; see the Google steps). Without it, picked-file Drive shows as "Coming soon" |
 | `GOOGLE_PROJECT_NUMBER` | The Google Cloud project number (digits, not the project id). Leave empty: it is read from the start of `GOOGLE_CLIENT_ID` (`123456789012-abc.apps.googleusercontent.com` gives `123456789012`). Set it only if yours does not start that way |
 | `CALLS` | `true` (default) = calls and meetings are on. `false` = the Calls page, call buttons and the call routes switch off (team chat stays on) |
@@ -181,7 +181,7 @@ Two ways, and you can use both:
 
 ### Google (Gmail, Calendar, Drive)
 1. In Google Cloud Console create a project, then APIs and services > enable the Gmail API, Google Calendar API and Google Drive API.
-2. OAuth consent screen: add your app name, support email, privacy policy and terms links. Add the scopes the app asks for: `gmail.send`, `calendar.events.readonly`, `drive.file`, and (only when `GOOGLE_READ_ACCESS=true`) `gmail.readonly` and, for whole-Drive reading, `drive.readonly`.
+2. OAuth consent screen: add your app name, support email, privacy policy and terms links. Add exactly the scopes the app asks for: `openid`, `email`, `profile`, `gmail.send`, `calendar.events.readonly` and `drive.file`. Add `gmail.readonly` and `drive.readonly` only if you set `GOOGLE_READ_ACCESS=true` (they are restricted: see below).
 3. Credentials > Create OAuth client ID > Web application. Add **both** authorised redirect URIs (exactly, with https): `BASE_URL/api/apps/google/callback` (connecting Gmail, Calendar, Drive) and `BASE_URL/api/auth/google/callback` ("Continue with Google").
 4. Put the client id and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
    **For Drive files people pick** (the lighter way to offer Drive): APIs and services > enable the **Google Picker API**. Credentials > Create credentials > **API key**, then restrict it: API restrictions = Google Picker API only; Website restrictions = `BASE_URL/*` and `https://docs.google.com/*`. Put it in `GOOGLE_PICKER_KEY`. A browser API key is not a secret, but the restrictions are what keep it yours. Nothing else is needed: the project number comes from your client id.
@@ -196,28 +196,36 @@ Two ways, and you can use both:
 |---|---|---|
 | `calendar.events.readonly` (see events only: not your list of calendars or their settings; connections made earlier with `calendar.readonly` keep working) | Sensitive | Google's app verification |
 | `gmail.send` (send approved email) | Sensitive | Google's app verification |
-| `gmail.readonly` (search and read email) | **Restricted** | Verification **plus an annual third-party security assessment (CASA)** |
+| `gmail.readonly` (search and read email; only with `GOOGLE_READ_ACCESS=true`) | **Restricted** | Verification **plus an annual third-party security assessment (CASA)** |
 | `drive.file` (only files the person picks in Google's file picker) | Non-sensitive | No scope review by Google |
-| `drive.readonly` (find and read the whole Drive, only with `GOOGLE_DRIVE_ACCESS=all`) | **Restricted** | Verification **plus the same assessment** |
+| `drive.readonly` (find and read the whole Drive, only with `GOOGLE_READ_ACCESS=true` and `GOOGLE_DRIVE_ACCESS=all` or `auto`) | **Restricted** | Verification **plus the same assessment** |
 
 Until Google verifies the app, only people you list as test users can connect (and in "Testing" mode Google expires their
 connection after about a week), and everyone else sees an "unverified app" warning. Verification needs a privacy policy, a
 public home page, and a demo video of the permissions in use. The security assessment for restricted scopes is the slow and
 costly part. Check Google's current rules and prices before you plan a launch date.
 
-That is why there is a switch. **`GOOGLE_READ_ACCESS=false`** makes Aiki ask Google only for the two sensitive scopes plus the
-non-sensitive `drive.file`: Gmail becomes send-only (helpers still draft emails and you approve and send them), Calendar stays, and
-helpers get no email-search tool. Google Drive switches to **picked files**: the person presses "Choose files" under Apps, Google
-Drive, picks files in Google's own picker, and helpers can search and read only those files, never anything else in the Drive.
-(Without `GOOGLE_PICKER_KEY` Drive shows as "coming soon" instead.) You can launch publicly on the lighter verification, then set it
-back to `true` (the default) once you have been through the assessment. People who connected Gmail under the old setting keep working,
-and the helpers simply stop using the reading tools while the switch is off.
+That is why the code defaults are **`GOOGLE_READ_ACCESS=false`** and **`GOOGLE_DRIVE_ACCESS=picked`**. With them Aiki asks Google only for the two
+sensitive scopes plus the non-sensitive `drive.file`: Gmail is send-only (helpers draft emails, you approve each one, then it is sent; helpers have no
+email-search tool), Calendar shows events read only, and Google Drive is **picked files**: the person presses "Choose files" under Apps, Google Drive,
+picks files in Google's own picker, and helpers can search and read only those files, never anything else in the Drive. (Without `GOOGLE_PICKER_KEY`
+Drive shows as "coming soon".) The `/about`, `/privacy` and `/terms` pages and the connect screens say exactly this, and they are built from the same
+settings, so they follow the switches. To offer email search and whole-Drive reading later, set `GOOGLE_READ_ACCESS=true` once you have been through
+the assessment and added the two restricted scopes to your consent screen.
+
+**People who connected under the old, broader permission.** A Gmail or Drive connection that still holds `gmail.readonly` or `drive.readonly` while the
+server no longer asks for them keeps working for what is allowed (helpers do not use the extra permission), and the Apps page shows **"Reconnect to use the
+narrower permission"** on it. Reconnecting first revokes the old token with Google, then sends the person to the consent screen for the narrower permission.
+Disconnecting, deleting a workspace and deleting an account also revoke the tokens with Google.
+
+The three settings together for the narrow setup, and what the pages show: `GOOGLE_READ_ACCESS=false`, `GOOGLE_DRIVE_ACCESS=picked`, `LEGAL_NAME=AIKI WORKSPACE`
+(plus `LEGAL_CONTACT_EMAIL`). Change the date `UPDATED` in `server/aiki/routers/legal.py` whenever you change what the pages say.
 
 How picked files work, and what to expect:
 - Only the person who connected Drive can choose files for that connection. Readable types only: Google Docs, Sheets and Slides, and text, CSV, JSON and Markdown files. At most 20 files per picking session and 100 per connection.
 - The picker opens in a full-screen frame inside Aiki (its page, `/drive-picker`, has its own content-security policy listing Google's picker hosts). The server hands it a token that holds only `drive.file`, and checks every picked file with Google before it is stored in `drive_picks`.
 - Taking a file off the list stops helpers using it. Google keeps the per-file permission until the person disconnects Drive (or removes Aiki in their Google account), because Google offers no way for an app to withdraw one file.
-- Someone who connected the whole Drive earlier must disconnect and reconnect once the server is in picked mode, because their old connection never held `drive.file`.
+- Someone who connected the whole Drive earlier sees "Reconnect to use the narrower permission" on Google Drive. Reconnecting revokes the old token and asks for `drive.file` only; then they choose their files.
 - If the picker shows a blank frame on your real Google project, open the browser console: it names any host the policy blocked, and the list is `PICKER_CSP` in `server/aiki/routers/apps.py`.
 
 ### Paystack (plans, in naira)
@@ -367,12 +375,12 @@ Not done, and worth knowing:
 
 ## Legal text you must provide
 
-Aiki serves **draft** Terms of Service and Privacy Policy at `/terms` and `/privacy` (source: `server/aiki/routers/legal.py`),
+Aiki serves a public About page and **draft** Terms of Service and Privacy Policy at `/about`, `/terms` and `/privacy` (plain server-rendered HTML that link to each other, each with a "Last updated" date; source: `server/aiki/routers/legal.py`),
 written from what the code does: Anthropic, Google, Supabase, Vercel, Brevo and Paystack as service providers, Google data used
 only for the features people ask for (with the Google "Limited Use" statement), account deletion, and the Nigeria Data Protection
 Act 2023. They are linked from the sign-in and sign-up screens and from Settings > About. Set `LEGAL_NAME` and
-`LEGAL_CONTACT_EMAIL` so they show who runs the service and how to reach you. Google needs these two links on the OAuth consent
-screen (Branding page) before it lets you publish the app. They are drafts: read them, change anything that is not true for your
+`LEGAL_CONTACT_EMAIL` so they show who runs the service and how to reach you. Google needs these links on the OAuth consent
+screen (Branding page: home page `/about`, privacy policy `/privacy`, terms `/terms`) before it lets you publish the app. They are drafts: read them, change anything that is not true for your
 business (the governing law is Nigeria), and get a lawyer to review them.
 
 ## Tests

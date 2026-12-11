@@ -15,7 +15,7 @@ from ..db import get_db
 from ..deps import Ctx, current_user, err, workspace_ctx
 from ..models import Connection, Entity, Invitation, Membership, StoredFile, User, Workspace, utcnow
 from ..security import encrypt, hash_token, random_token
-from ..services import mailer, plans, store
+from ..services import google, mailer, plans, store
 from ..services.storage import get_storage
 from .auth import _accept, norm_email, user_out
 
@@ -83,6 +83,8 @@ def purge_workspace(db: Session, ws: Workspace):
             paystack.cancel_subscription(ws)
         except Exception as e:  # noqa: BLE001
             log.warning("could not cancel subscription for %s: %s", ws.id, e)
+    for conn in db.scalars(select(Connection).where(Connection.workspace_id == ws.id)).all():
+        google.revoke(conn)  # end Aiki's access with Google too, not only our copy of the token
     db.execute(delete(Entity).where(Entity.workspace_id == ws.id))
     db.delete(ws)
 

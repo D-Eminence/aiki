@@ -67,12 +67,12 @@ button{cursor:pointer}
 
 /* overlays */
 .overlay{position:fixed;inset:0;z-index:100;background:rgba(20,18,16,.55);display:flex;align-items:center;justify-content:center;padding:var(--space-4);animation:fade .15s ease-out}
-.overlay .ak-dialog{max-height:calc(100dvh - 32px);overflow:auto;position:relative}
+.overlay .ak-dialog{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;position:relative}
 .overlay .ak-dialog.wide{width:640px}
 .dlg-x{position:absolute;top:12px;right:12px}
 .dlg-title{margin:0;font:700 22px/28px var(--font-display);padding-right:40px}
 .dlg-sub{margin:4px 0 0;color:var(--ink-muted);font-size:14px;line-height:20px}
-@media(max-width:767px){.overlay{align-items:flex-end;padding:0}.overlay .ak-dialog,.overlay .ak-dialog.wide{width:100%;max-height:92dvh;border-radius:var(--radius-lg) var(--radius-lg) 0 0;padding-bottom:calc(var(--space-5) + env(safe-area-inset-bottom))}}
+@media(max-width:767px){.overlay{align-items:flex-end;padding:0}.overlay .ak-dialog,.overlay .ak-dialog.wide{width:100%;max-height:92vh;max-height:92dvh;border-radius:var(--radius-lg) var(--radius-lg) 0 0;padding-bottom:calc(var(--space-5) + env(safe-area-inset-bottom))}}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .pop{position:fixed;z-index:130}
 .pop .ak-menu{width:auto;min-width:230px;max-width:min(340px,92vw);max-height:70vh;overflow:auto}
@@ -284,6 +284,19 @@ a.ak-btn,a.ak-pill,a.ak-chip,a.ak-nav,.ak-thread-li{text-decoration:none}
 .overlay .ak-dialog .dlg-body{overflow:auto;flex:1 1 auto;min-height:0;padding:4px;margin:-4px}
 .overlay .ak-dialog footer{flex:none;flex-wrap:wrap}
 .overlay .ak-dialog.palette{overflow:hidden}
+/* a sheet whose form is taller than the screen scrolls inside; a soft shadow at the top or bottom edge shows there is more to reach */
+.overlay .ak-dialog:not(.palette) .dlg-body{background:linear-gradient(var(--surface-raised) 30%,transparent) 0 0/100% 28px no-repeat local,linear-gradient(transparent,var(--surface-raised) 70%) 0 100%/100% 28px no-repeat local,radial-gradient(farthest-side at 50% 0,rgba(0,0,0,.16),transparent) 0 0/100% 10px no-repeat scroll,radial-gradient(farthest-side at 50% 100%,rgba(0,0,0,.16),transparent) 0 100%/100% 10px no-repeat scroll}
+/* a phone on its side has very little height: tighter sheet so the form gets most of it */
+@media(max-height:520px){.overlay .ak-dialog,.overlay .ak-dialog.wide{padding:var(--space-4);gap:var(--space-2);max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px)}.overlay{padding:8px}.dlg-title{font-size:20px;line-height:26px}}
+/* two short fields that stay side by side even on a phone (a choice of two or three words each) */
+.two.keep{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* date and time fields: they may shrink with the column they are in, and iPhones draw them at the same height and alignment as the other fields */
+input[type=date],input[type=time],input[type=datetime-local]{min-width:0;max-width:100%}
+@supports (-webkit-touch-callout:none){input[type=date],input[type=time],input[type=datetime-local]{-webkit-appearance:none;appearance:none;display:block;min-height:var(--tap-min);line-height:24px;text-align:left}input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and-time-value,input[type=datetime-local]::-webkit-date-and-time-value{text-align:left;min-height:24px}}
+/* new meeting: quick times and the error under the date field */
+.cl-quick{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.cl-quick .ak-btn{white-space:normal;text-align:left;height:auto}
+.cl-err{color:var(--danger);font-weight:600}
 
 .ak-thread-li[aria-current="true"]{background:var(--primary-soft);color:var(--on-primary-soft)}
 .ak-thread-li[aria-current="true"] .ak-help{color:inherit}
@@ -534,3 +547,4 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   .cl-body.sharing .cl-grid.strip{flex:0 0 104px;grid-template-columns:none;grid-template-rows:1fr;grid-auto-rows:auto;grid-auto-flow:column;grid-auto-columns:140px;overflow-x:auto;overflow-y:hidden}
 }
 @media(max-width:520px){.cl-bar.many{flex-wrap:wrap}.cl-bar.many .cl-b{flex:1 1 calc(25% - 6px);max-width:none;min-height:52px}}
+.cl-zl{font:600 14px/20px var(--font-sans);margin-top:var(--space-1)}

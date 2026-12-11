@@ -36,6 +36,14 @@ def connect(app_id: str, body: ConnectIn, c: Ctx = Depends(workspace_ctx), db: S
     if scope == "workspace":
         c.need("admin")
     plans.check_apps(db, c.ws, app_id)
+    # Reconnecting a connection that was made with a broader permission (gmail.readonly or drive.readonly, which Aiki no longer
+    # asks for): end the old permission with Google now, before the person agrees to the narrower one.
+    mine = db.scalar(select(Connection).where(Connection.workspace_id == c.ws.id, Connection.user_id == c.user.id, Connection.app_id == app_id))
+    if mine and google.holds_broader(mine):
+        google.drop_broader(db, mine)
+        store.log_activity(db, c.ws, f"Ended the old, broader Google permission for {app_id} so it can be connected again with the narrower one", "aiki", c.user.id)
+        store.next_change(db, c.ws.id)
+        db.commit()
     return {"url": google.auth_url(c.ws.id, c.user.id, app_id, scope)}
 
 

@@ -1,7 +1,9 @@
-"""The Privacy Policy and Terms of Service pages, at /privacy and /terms.
+"""The About page, Privacy Policy and Terms of Service, at /about, /privacy and /terms.
 
-These are drafts written from what the code does. Read them, change what is not true for your business, and have a lawyer
-review them. The name and contact address come from LEGAL_NAME and LEGAL_CONTACT_EMAIL.
+They are plain server-rendered HTML (no script), they link to each other, and what they say about Google comes from the same settings
+that decide what Aiki asks Google for, so the pages cannot drift from the app. The operator's name and contact address come from
+LEGAL_NAME and LEGAL_CONTACT_EMAIL. These are drafts written from what the code does: read them, change what is not true for your
+business, and have a lawyer review them. Change UPDATED whenever the wording changes.
 """
 from __future__ import annotations
 
@@ -15,34 +17,42 @@ from ..services import google
 
 router = APIRouter(tags=["legal"])
 
-
-def _google_can_do() -> dict:
-    """What this server really asks Google for. The pages must say the same, or Google's verification and the people reading them are misled."""
-    rd, dm = google.reading_enabled(), google.drive_mode()
-    drive_long = {"picked": ", and read the Drive files you choose in Google's file picker (a helper cannot see anything else in your Drive)",
-                  "all": ", and find and read your Drive files (read only)"}.get(dm or "", "")
-    drive_short = {"picked": "you pick the files in Google's file picker, and a helper can read only those files (read only) when you ask it to. Aiki cannot see anything else in your Drive. Taking a file off the list stops helpers using it.",
-                   "all": "a helper can search and read your files (read only) when you ask it to."}.get(dm or "", "")
-    return {"rd": rd, "dm": dm, "drive_long": drive_long, "drive_short": drive_short}
-
-UPDATED = "10 December 2026"
+UPDATED = "11 December 2026"
+# Google requires this sentence, word for word, wherever an app explains how it uses Google user data. The connect screens of the
+# app say the same thing (from the same constant, via /api/config).
+LIMITED_USE = google.LIMITED_USE
+GOOGLE_POLICY_URL = "https://developers.google.com/terms/api-services-user-data-policy"
+GOOGLE_PERMISSIONS_URL = "https://myaccount.google.com/permissions"
 CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
 CSS = """
 :root{color-scheme:light dark}
 body{margin:0;font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:Canvas;color:CanvasText}
 main{max-width:720px;margin:0 auto;padding:24px 20px 64px}
-header{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
-header a{color:inherit}
-nav a{margin-right:16px}
+header{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+header a,footer a{color:inherit}
+nav{display:flex;flex-wrap:wrap;gap:0 16px}
+nav a[aria-current=page]{font-weight:700;text-decoration:none}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid color-mix(in srgb,CanvasText 20%,transparent)}
 h1{font-size:30px;line-height:1.2;margin:16px 0 4px}
 h2{font-size:20px;margin:32px 0 8px}
+h3{font-size:17px;margin:20px 0 4px}
 p,li{margin:8px 0}
 ul{padding-left:1.3em}
 .muted{opacity:.7;font-size:14px}
 a{color:LinkText}
-@media (pointer:coarse){header a,footer a{display:inline-block;padding:12px 8px}nav a{margin-right:8px}}
+.btn{display:inline-block;padding:10px 18px;border-radius:8px;background:LinkText;color:Canvas;text-decoration:none;font-weight:600}
+.lead{font-size:19px;line-height:1.55}
+@media (pointer:coarse){header a,footer a{display:inline-block;padding:12px 8px}nav{gap:0 4px}}
 """
+
+PAGES = (("/about", "About"), ("/privacy", "Privacy Policy"), ("/terms", "Terms of Service"))
+
+
+def _nav(here: str) -> str:
+    cur = ' aria-current="page"'
+    links = "".join(f'<a href="{u}"{cur if u == here else ""}>{escape(t)}</a>' for u, t in PAGES)
+    return f'<nav aria-label="Aiki pages">{links}<a href="/?app=1">Open the app</a></nav>'
 
 
 def _contact(s) -> str:
@@ -52,12 +62,90 @@ def _contact(s) -> str:
     return "the contact address shown on the Aiki sign-in page"
 
 
-def _page(title: str, body: str, other: tuple[str, str]) -> HTMLResponse:
+def _operator(s) -> str:
+    return escape(s.legal_name.strip() or "AIKI WORKSPACE")
+
+
+def _shell(here: str, head_extra: str, body: str, s) -> HTMLResponse:
+    """Every page has the same frame: the name "Aiki", links to the other two pages (top and bottom), and who runs it."""
     html = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{escape(title)} · Aiki</title><meta name="robots" content="index,follow"><style>{CSS}</style></head><body><main>'
-            f'<header><strong><a href="/">Aiki</a></strong><nav><a href="/?app=1">Open the app</a><a href="{other[0]}">{escape(other[1])}</a></nav></header>'
-            f'<h1>{escape(title)}</h1><p class="muted">Last updated {UPDATED}</p>{body}</main></body></html>')
+            f'{head_extra}<meta name="robots" content="index,follow"><style>{CSS}</style></head><body><main>'
+            f'<header><strong><a href="/about">Aiki</a></strong>{_nav(here)}</header>'
+            f'{body}'
+            f'<footer><p class="muted">Aiki is run by {_operator(s)}. Contact: {_contact(s)}.</p>'
+            f'<p class="muted"><a href="/about">About</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p></footer>'
+            f'</main></body></html>')
     return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "Cache-Control": "public, max-age=300"})
+
+
+def _page(title: str, here: str, body: str, s) -> HTMLResponse:
+    return _shell(here, f"<title>{escape(title)} · Aiki</title>", f'<h1>{escape(title)}</h1><p class="muted">Last updated {UPDATED}</p>{body}', s)
+
+
+def _google_can_do() -> dict:
+    """What this server really asks Google for. The pages must say the same, or Google's verification and the people reading them are misled."""
+    rd, dm = google.reading_enabled(), google.drive_mode()
+    return {"rd": rd, "dm": dm}
+
+
+def _names(g: dict, joiner: str) -> str:
+    """"Gmail, Google Calendar and Google Drive": Drive is named only when this server offers it."""
+    return f"Gmail, Google Calendar {joiner} Google Drive" if g["dm"] else f"Gmail {joiner} Google Calendar"
+
+
+def _short(g: dict) -> str:
+    """The one-paragraph version at the top of the privacy page."""
+    rd, dm = g["rd"], g["dm"]
+    parts = ["Aiki can <strong>send</strong> an email from your Gmail, but only after you approve that email." if not rd else
+             "Aiki can <strong>send</strong> an email from your Gmail, but only after you approve that email, and can read and search your email when you ask a helper to.",
+             "It can <strong>see your calendar events</strong> (read only)."]
+    if dm == "picked":
+        parts.append("It can read <strong>only the Drive files you pick</strong> in Google's file picker, and it cannot see the rest of your Drive.")
+    elif dm == "all":
+        parts.append("It can search and read your Drive files (read only) when you ask a helper to.")
+    if not rd:
+        parts.append("It never reads or searches your inbox.")
+    parts.append("We do not sell your information, show ads, or use Google data to train AI models.")
+    return " ".join(parts)
+
+
+def _google_items(g: dict) -> str:
+    """The three connectable apps, one list item each, in the words of what Aiki is allowed to do with each (privacy page)."""
+    rd, dm = g["rd"], g["dm"]
+    if rd:
+        gmail = ("<li><strong>Gmail: read and send.</strong> Permissions: read your email (gmail.readonly) and send email on your behalf (gmail.send). "
+                 "A helper can search and read your email when you ask it to. It drafts an email inside Aiki and nothing is sent until you approve that email.</li>")
+    else:
+        gmail = ("<li><strong>Gmail: send only, and only after you approve.</strong> Permission: send email on your behalf (gmail.send). When you ask a helper to write an email, "
+                 "it drafts it inside Aiki and shows it to you. Nothing is sent until you approve that email, and then Aiki sends it from your Gmail account. "
+                 "Aiki never reads, searches or lists your inbox, your drafts, your sent mail or any other message.</li>")
+    cal = ("<li><strong>Google Calendar: see events, read only.</strong> Permission: see your events (calendar.events.readonly). When you ask a helper about your schedule, "
+           "Aiki fetches the title, start and end time and place of your upcoming events (up to 30 events, looking at most 30 days ahead). "
+           "It cannot create, change or delete events, and it cannot see your list of calendars or their settings.</li>")
+    if dm == "picked":
+        drive = ("<li><strong>Google Drive: only the files you pick.</strong> Permission: the files you choose with this app (drive.file), used with Google's own file picker. "
+                 "You choose files in the picker (Google Docs, Sheets and Slides, and text, CSV, JSON or Markdown files). Aiki checks each choice with Google and keeps only the file's name, type and ID. "
+                 "A helper can read those files, and only those, when you ask it to. Aiki cannot see, list or search anything else in your Drive, and it never creates, changes or deletes a file. "
+                 "(Google words this permission for every app as \"see, edit, create and delete the files you use with this app\". Aiki only reads.) "
+                 "You can take a file off the list at any time and helpers stop using it.</li>")
+    elif dm == "all":
+        drive = ("<li><strong>Google Drive: read only.</strong> Permission: see and download your Drive files (drive.readonly). A helper can search and read your files when you ask it to. "
+                 "It cannot create, change or delete files.</li>")
+    else:
+        drive = ""
+    return gmail + cal + drive
+
+
+def _google_summary(g: dict) -> str:
+    """The same three apps, short (About page)."""
+    rd, dm = g["rd"], g["dm"]
+    gmail = ("a helper can search and read your email when you ask it to, and can send an email from your account only after you approve it." if rd
+             else "a helper can send an email from your account, and only after you approve that email. Aiki never reads or searches your inbox.")
+    drive = {"picked": "you pick the files in Google's file picker, and a helper can read only those files (read only) when you ask it to. Aiki cannot see anything else in your Drive.",
+             "all": "a helper can search and read your files (read only) when you ask it to."}.get(dm or "", "")
+    return (f"<li><strong>Gmail:</strong> {gmail}</li>"
+            "<li><strong>Google Calendar:</strong> a helper can see your events (read only) when you ask what is coming up. It cannot change your calendar.</li>"
+            + (f"<li><strong>Google Drive:</strong> {drive}</li>" if drive else ""))
 
 
 def _talk_and_calls(s) -> dict:
@@ -79,12 +167,14 @@ def _talk_and_calls(s) -> dict:
 @router.get("/privacy", response_class=HTMLResponse)
 def privacy():
     s = get_settings()
-    n = escape(s.legal_name.strip() or "Aiki")
+    n = _operator(s)
     c = _contact(s)
     g = _google_can_do()
+    rd = g["rd"]
     tc = _talk_and_calls(s)
     body = f"""
-<p>This policy explains what information Aiki collects, why, who sees it, and the choices you have. Aiki is run by {n} ("we", "us"). Questions: {c}.</p>
+<p>This policy explains what information Aiki collects, why, who sees it, and the choices you have. Aiki is run by <strong>{n}</strong> ("we", "us"). Questions, or a request to see or delete your information: {c}.</p>
+<p>The short version about your Google account: {_short(g)}</p>
 
 <h2>1. What Aiki is</h2>
 <p>Aiki is a workspace app. You keep to-dos, files, chats and routines in it, and AI "helpers" do work for you inside your workspace.
@@ -102,15 +192,46 @@ Helpers are powered by Claude, an AI model from Anthropic.</p>
 </ul>
 
 <h2>3. Information from Google</h2>
-<p>You can use Google in two ways. Each one asks for your permission on a Google screen, and you can say no.</p>
+<p>Aiki uses Google in two separate ways. Each one asks for your permission on a Google screen first, and you can say no. Nothing is connected until you agree, and you choose each app on its own.</p>
+
+<h3>Continue with Google (sign-in)</h3>
+<p>If you choose Continue with Google, Google tells us your name, email address and Google account ID (the permissions openid, email and profile). We use them only to create your account or sign you in. This does not give Aiki any access to your Gmail, Calendar or Drive.</p>
+
+<h3>Connecting {_names(g, "or")} (optional)</h3>
+<p>Aiki asks Google for the narrowest permission that does each job:</p>
 <ul>
-<li><strong>Continue with Google (sign-in):</strong> we receive your name, email address and Google account ID, only to create your account or sign you in.</li>
-<li><strong>Connecting Gmail, Google Calendar or Google Drive (optional):</strong> depending on what you connect, a helper can send email you have approved, {"read and search your email, " if g["rd"] else ""}see your calendar events{g["drive_long"]}.{"" if g["rd"] else " Aiki does not read or search your inbox."} A helper uses this only to do the task you asked for. Email is never sent until you approve it.</li>
+{_google_items(g)}
 </ul>
-<p>We store the connection (an access token and a refresh token) encrypted, so you do not have to sign in again for every task. Content a helper reads from Google is sent to Anthropic to produce the helper's answer. It can appear in the helper's reply or in the to-dos and files the helper creates for you, and it is then kept with your workspace content like anything else you save.</p>
-<p><strong>Limited Use.</strong> Aiki's use and transfer to any other app of information received from Google APIs adheres to the
-<a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. In particular, we use Google data only to provide the features you asked for. We do not sell it, we do not use it for advertising, we do not use it to build or train AI models, and nobody at {n} reads it unless you ask us to for support, it is needed to investigate abuse or security problems, or the law requires it.</p>
-<p>You can disconnect a Google app at any time in Aiki under Apps. That also revokes our access with Google. You can also remove Aiki in your Google Account under Security, "Third-party apps with account access".</p>
+
+<h3>What we store</h3>
+<ul>
+<li>For each connected app: the Google account's email address, the list of permissions Google granted, and the access token and refresh token that let Aiki keep working without asking you to sign in every time. <strong>The tokens are stored encrypted</strong>; we keep no readable copy.</li>
+{"<li>For Drive: the name, type and ID of each file you picked. Not the file itself.</li>" if g["dm"] == "picked" else ""}
+<li>Aiki does not keep a copy of your {"Gmail, your calendar or your Drive" if g["dm"] else "Gmail or your calendar"}. What a helper reads from Google is used to answer you. If the helper puts some of it in its reply, a to-do or a file, that is saved in your workspace like anything else you save, and you can delete it there.</li>
+</ul>
+
+<h3>What is sent to Anthropic, and why</h3>
+<p>Helpers are powered by Claude, an AI model from Anthropic. To answer you, Aiki sends Anthropic what the task needs: your message and the recent conversation, the parts of your workspace the helper needs (such as to-dos and the text of your files), the text of the email a helper is drafting for you, and, only when you ask a helper to use them, the details of your calendar events{" or the text of a Drive file you picked" if g["dm"] == "picked" else " or the text of a Drive file" if g["dm"] == "all" else ""}{" or an email it reads" if rd else ""}. Anthropic processes this only to write the reply, draft or answer and send it back to us. We send Google data to nobody else for any other purpose. See <a href="https://www.anthropic.com/legal/privacy" rel="noopener">Anthropic's privacy policy</a> for how it handles data.</p>
+
+<h3>Limited Use of Google data</h3>
+<p>{LIMITED_USE} Read the <a href="{GOOGLE_POLICY_URL}" rel="noopener">Google API Services User Data Policy</a>. In plain words:</p>
+<ul>
+<li>We use Google data only to provide the features you asked for, as described on this page.</li>
+<li>We do not sell Google data, and we do not use it for advertising of any kind.</li>
+<li>We do not use it to develop, improve or train AI or machine-learning models.</li>
+<li>We pass it on only to run those features (to Anthropic, as described above), to keep Aiki secure or stop abuse, because the law requires it, or with your permission.</li>
+<li>Nobody at {n} reads it unless you ask us to for support, it is needed to investigate abuse or a security problem, or the law requires it.</li>
+</ul>
+
+<h3>How to disconnect, revoke or delete</h3>
+<ul>
+<li><strong>In Aiki:</strong> open Apps, choose the app, press Manage, then Disconnect. Aiki tells Google to end the access and deletes the stored tokens and the list of picked files.</li>
+<li><strong>In your Google Account:</strong> open <a href="{GOOGLE_PERMISSIONS_URL}" rel="noopener">your Google Account's list of apps and services with access to your account</a>, choose Aiki, and remove its access. Aiki then shows the connection as needing to be reconnected, and can no longer use it.</li>
+<li><strong>Delete everything:</strong> delete your account in Settings under Security. That deletes your account, the workspaces you own and their files, and your Google connections, and it ends Aiki's access with Google.</li>
+<li><strong>Things a helper saved from Google data</strong> (for example a to-do made from an event) stay in your workspace until you delete them, or delete your account.</li>
+{"<li>Earlier versions of Aiki could ask for more (reading email, or your whole Drive). Aiki no longer asks for that. If you connected under the old permission, Aiki shows &quot;Reconnect to use the narrower permission&quot; on that app, and reconnecting ends the old permission with Google.</li>" if not rd else ""}
+<li>You can also write to {c} and ask us to delete your information.</li>
+</ul>
 
 <h2>4. How we use information</h2>
 <ul>
@@ -123,7 +244,7 @@ Helpers are powered by Claude, an AI model from Anthropic.</p>
 <h2>5. Who we share it with</h2>
 <p>We do not sell your information. We use these service providers to run Aiki, and they handle your information only for us:</p>
 <ul>
-<li><strong>Anthropic</strong> (Claude): receives your messages and, when a task needs them, the files, {"emails, " if g["rd"] else ""}calendar entries or Drive content a helper reads, to produce replies. See <a href="https://www.anthropic.com/legal/privacy" rel="noopener">Anthropic's privacy policy</a>.</li>
+<li><strong>Anthropic</strong> (Claude): receives what a helper needs to answer you, as described in section 3. See <a href="https://www.anthropic.com/legal/privacy" rel="noopener">Anthropic's privacy policy</a>.</li>
 <li><strong>Google:</strong> only when you sign in with Google or connect a Google app.</li>
 <li><strong>Supabase:</strong> our database and file storage.</li>
 <li><strong>Vercel:</strong> hosting.</li>
@@ -136,7 +257,7 @@ Helpers are powered by Claude, an AI model from Anthropic.</p>
 <p>Our providers may store and process information in countries outside Nigeria. We choose providers that protect information with appropriate safeguards, in line with the Nigeria Data Protection Act 2023.</p>
 
 <h2>7. How long we keep it</h2>
-<p>We keep your information while your account exists. You can delete your account in Settings under Security. That deletes your account, the workspaces you own, their files and your Google connections. Copies in backups are removed as the backups expire. We may keep limited records where the law requires it.</p>
+<p>We keep your information while your account exists. Google connection tokens are deleted when you disconnect the app or delete your account. You can delete your account in Settings under Security. That deletes your account, the workspaces you own, their files and your Google connections. Copies in backups are removed as the backups expire. We may keep limited records where the law requires it.</p>
 
 <h2>8. Security</h2>
 <p>We use encrypted connections, store passwords as hashes, encrypt Google access tokens, limit repeated sign-in attempts, and protect database tables with row-level security. No service is perfectly secure, so please use a strong, unique password.</p>
@@ -151,18 +272,22 @@ Helpers are powered by Claude, an AI model from Anthropic.</p>
 <p>If we change this policy in a way that matters, we will tell you in the app or by email before it takes effect. The date at the top shows the latest version.</p>
 
 <h2>12. Contact</h2>
-<p>{n}. Email: {c}.</p>
+<p>{n}. Email: {c}. See also our <a href="/terms">Terms of Service</a> and the <a href="/about">About page</a>.</p>
 """
-    return _page("Privacy Policy", body, ("/terms", "Terms of Service"))
+    return _page("Privacy Policy", "/privacy", body, s)
 
 
 @router.get("/terms", response_class=HTMLResponse)
 def terms():
     s = get_settings()
-    n = escape(s.legal_name.strip() or "Aiki")
+    n = _operator(s)
     c = _contact(s)
+    g = _google_can_do()
+    terms_apps = ("Gmail to send email you approve (Aiki does not read or search your inbox), " if not g["rd"] else "Gmail to read your email when you ask and to send email you approve, ") \
+        + ("Google Calendar to see your events (read only)" if not g["dm"] else "Google Calendar to see your events (read only), and Google Drive "
+           + ("only for the files you pick in Google's file picker" if g["dm"] == "picked" else "to read your files (read only)"))
     body = f"""
-<p>These terms are the agreement between you and {n} ("we", "us") for using Aiki. By creating an account or using Aiki, you agree to them and to our <a href="/privacy">Privacy Policy</a>. If you do not agree, do not use Aiki.</p>
+<p>These terms are the agreement between you and <strong>{n}</strong> ("we", "us") for using Aiki. By creating an account or using Aiki, you agree to them and to our <a href="/privacy">Privacy Policy</a>. If you do not agree, do not use Aiki. Aiki is described on the <a href="/about">About page</a>.</p>
 
 <h2>1. The service</h2>
 <p>Aiki is a workspace app with AI helpers that work on your to-dos, files, chats and routines, and can connect to your Google account. Aiki is currently free to use. We may change, limit or stop features, and we may introduce paid plans. If we do, we will tell you before anything you already use becomes paid.</p>
@@ -185,7 +310,9 @@ def terms():
 </ul>
 
 <h2>5. Connected Google accounts</h2>
-<p>When you connect Gmail, Google Calendar or Google Drive, you allow Aiki to use them as described in the Privacy Policy. Google's own terms also apply to your Google account. You can disconnect at any time in Aiki under Apps.</p>
+<p>When you connect {_names(g, "or")}, you allow Aiki to use them only as the <a href="/privacy">Privacy Policy</a> describes:
+{terms_apps}.
+{LIMITED_USE} Google's own terms also apply to your Google account. You can disconnect at any time in Aiki under Apps, or remove Aiki's access in your Google Account.</p>
 
 <h2>6. Acceptable use</h2>
 <p>Do not use Aiki to:</p>
@@ -220,7 +347,7 @@ def terms():
 <h2>13. Contact</h2>
 <p>{n}. Email: {c}.</p>
 """
-    return _page("Terms of Service", body, ("/privacy", "Privacy Policy"))
+    return _page("Terms of Service", "/terms", body, s)
 
 
 @router.get("/googleec0d90162cabcb34.html", response_class=HTMLResponse)
@@ -231,18 +358,19 @@ def google_site_verification():
 
 @router.get("/about", response_class=HTMLResponse)
 def about():
-    """The public home page that Google's app verification asks for: what Aiki is, what it does with Google data, and links to the policies."""
+    """The public home page that Google's app verification asks for: the name Aiki, what it does, how it uses Google data, links to the policies."""
     s = get_settings()
+    n = _operator(s)
     c = _contact(s)
     g = _google_can_do()
-    html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Aiki: a workspace where AI helpers do the work</title>
-<meta name="description" content="Aiki is a workspace where you say what you need and an AI helper does it: to-dos, files, chats and routines. Optional Gmail, Google Calendar and Google Drive connections. Email is only sent after you approve it.">
-<meta name="robots" content="index,follow"><style>{CSS}.btn{{display:inline-block;padding:10px 18px;border-radius:8px;background:LinkText;color:Canvas;text-decoration:none;font-weight:600}}.lead{{font-size:19px;line-height:1.55}}</style></head><body><main>
-<header><strong><a href="/about">Aiki</a></strong><nav><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav></header>
+    calls = (", and audio or video calls and meetings with up to " + str(s.call_max_people) + " people, with raised hands, emoji reactions, notes and a chat inside each call. Every call keeps a permanent record") if s.calls else ""
+    head = ('<title>Aiki: a workspace where AI helpers do the work</title>'
+            '<meta name="description" content="Aiki is a workspace where you say what you need and an AI helper does it: to-dos, files, chats and routines. Optional Google connections: Gmail send-only after you approve, Calendar events read only, and only the Drive files you pick.">')
+    body = f"""
 <h1>Aiki: a workspace where AI helpers do the work</h1>
+<p class="muted">Last updated {UPDATED}</p>
 <p class="lead">Say what you need, and an AI helper does it. Aiki keeps your to-dos, files, chats and routines in one workspace, and helpers work on them for you. Anything that leaves the app, such as an email, waits for your OK first.</p>
-<p><a class="btn" href="/">Open Aiki</a></p>
+<p><a class="btn" href="/?app=1">Open Aiki</a></p>
 
 <h2>What you can do with Aiki</h2>
 <ul>
@@ -250,24 +378,22 @@ def about():
 <li><strong>Chats:</strong> talk to a helper in plain language, privately or with your team.</li>
 <li><strong>Routines:</strong> set up work that runs on a schedule, such as a morning summary, and get the results in your Inbox.</li>
 <li><strong>Teams:</strong> invite people into a shared workspace with roles.</li>
-<li><strong>Team chat and calls:</strong> channels, groups and one-to-one chats{", and audio or video calls and meetings with up to " + str(get_settings().call_max_people) + " people, with raised hands, emoji reactions, notes and a chat inside each call. Every call keeps a permanent record" if get_settings().calls else ""}.</li>
-<li><strong>Google, if you choose:</strong> connect Gmail, Google Calendar and Google Drive so helpers can work with your email, schedule and documents.</li>
+<li><strong>Team chat and calls:</strong> channels, groups and one-to-one chats{calls}.</li>
+<li><strong>Google, if you choose:</strong> connect {_names(g, "and")}, each on its own, so helpers can work with them in the limited ways below.</li>
 </ul>
 
 <h2>How Aiki uses your Google account</h2>
-<p>Aiki asks for Google access only for features you turn on, and Google shows you each permission before you agree.</p>
+<p>Aiki asks for Google access only for features you turn on. Google shows you each permission before you agree, and you can disconnect at any time.</p>
 <ul>
-<li><strong>Continue with Google:</strong> Aiki receives your name and email address to create your account or sign you in.</li>
-<li><strong>Gmail:</strong> {"a helper can search and read your email when you ask it to, and can send an email from your account only after you approve it." if g["rd"] else "a helper can send an email from your account only after you approve it. Aiki does not read or search your inbox."}</li>
-<li><strong>Google Calendar:</strong> a helper can see your events (read only) when you ask what is coming up.</li>
-{"<li><strong>Google Drive:</strong> " + g["drive_short"] + "</li>" if g["dm"] else ""}
+<li><strong>Continue with Google:</strong> Aiki receives your name, email address and account ID, only to create your account or sign you in.</li>
+{_google_summary(g)}
 </ul>
-<p>Aiki uses this information only to do what you asked. It does not sell it, does not use it for advertising, and does not use it to train AI models. You can disconnect any Google app in Aiki under Apps, or remove Aiki in your Google Account settings, at any time.</p>
-<p>Aiki's use and transfer to any other app of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. Read the full <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Service</a>.</p>
+<p>Aiki stores your Google connection encrypted, and uses what it gets from Google only to do what you asked. It does not sell it, does not use it for advertising, and does not use it to train AI models. To write a reply, a helper may send the calendar events{" or picked file text" if g["dm"] == "picked" else ""} it needs to Anthropic, the company behind the Claude AI model, and to nobody else.</p>
+<p>{LIMITED_USE} Read the <a href="{GOOGLE_POLICY_URL}" rel="noopener">Google API Services User Data Policy</a>.</p>
+<p>To disconnect, open Apps in Aiki and press Manage, then Disconnect, or remove Aiki in <a href="{GOOGLE_PERMISSIONS_URL}" rel="noopener">your Google Account</a>. The full details are in the <a href="/privacy">Privacy Policy</a>, and the rules for using Aiki are in the <a href="/terms">Terms of Service</a>.</p>
 
-<h2>Contact</h2>
-<p>Questions: {c}.</p>
-<p><a class="btn" href="/">Open Aiki</a></p>
-<p class="muted"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p>
-</main></body></html>"""
-    return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "Cache-Control": "public, max-age=300"})
+<h2>Who runs Aiki</h2>
+<p>Aiki is run by <strong>{n}</strong>. Questions: {c}.</p>
+<p><a class="btn" href="/?app=1">Open Aiki</a></p>
+"""
+    return _shell("/about", head, body, s)

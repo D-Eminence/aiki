@@ -320,6 +320,9 @@ def apps_map(db: Session, ws: Workspace, uid: str) -> dict:
             continue
         e = {"state": "warn" if c.state != "on" else "on", "at": int(c.created_at.timestamp() * 1000),
              "scope": c.scope, "account": c.account_email, "live": True}
+        from . import google
+        if c.state == "on" and google.holds_broader(c):
+            e["broader"] = True  # still holds a read permission Aiki no longer asks for: the app offers "Reconnect to use the narrower permission"
         if c.app_id == "gdrive":
             # what helpers may do with this Drive: "all" (whole Drive), "picked" (only the listed files) or "off" (reconnect)
             from . import google

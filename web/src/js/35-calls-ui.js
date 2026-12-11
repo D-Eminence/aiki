@@ -147,7 +147,7 @@ const clMB=b=>b>=1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/10
 function clRecordHtml(d){
   const c=d.call,me=tkMe(),live=c.status==='live',sch=c.status==='scheduled';
   const dur=c.startedAt&&c.endedAt?(c.endedAt-c.startedAt)/1000:0;
-  const sub=live?`Live now · started ${clWhen(c.startedAt)}`:sch?`Scheduled for ${clWhen(c.scheduledFor)}`:c.status==='cancelled'?`Cancelled · was for ${clWhen(c.scheduledFor)}`:`${clWhen(c.startedAt)} · ${clLong(dur)} · ${plural(d.people.filter(p=>p.joins).length,'person','people')} took part${c.endedBy?' · ended by '+esc(c.endedBy):''}`;
+  const sub=live?`Live now · started ${clWhen(c.startedAt)}`:sch?`Scheduled for ${clSched(c.scheduledFor)}`:c.status==='cancelled'?`Cancelled · was for ${clSched(c.scheduledFor)}`:`${clWhen(c.startedAt)} · ${clLong(dur)} · ${plural(d.people.filter(p=>p.joins).length,'person','people')} took part${c.endedBy?' · ended by '+esc(c.endedBy):''}`;
   const acts=[];
   if(live||sch)acts.push(`<button type="button" class="ak-btn" data-act="clJoin" data-id="${esc(c.id)}" data-kind="${esc(c.kind)}">${ic(c.kind==='audio'?'phone':'video','ak-ic--sm')} ${live?'Join call':'Start meeting now'}</button>`);
   if(sch){   // put the meeting in a calendar: a link Google Calendar opens with the details filled in, and a file any calendar app can import. No Google permission is needed.
@@ -208,7 +208,7 @@ function clRowHtml(c){
   const n=(c.people||[]).filter(p=>p.joined),names=n.slice(0,3).map(p=>p.name.split(' ')[0]).join(', ')+(n.length>3?' +'+(n.length-3):'');
   const dur=c.startedAt&&c.endedAt?clLong((c.endedAt-c.startedAt)/1000):'';
   const st=c.status==='live'?'Live now':c.status==='scheduled'?'Coming up':c.status==='cancelled'?'Cancelled':'';
-  const when=c.status==='scheduled'?clWhen(c.scheduledFor):c.status==='cancelled'?clWhen(c.scheduledFor||c.createdAt):clWhen(c.startedAt||c.createdAt);
+  const when=c.status==='scheduled'?clSched(c.scheduledFor):c.status==='cancelled'?(c.scheduledFor?clSched(c.scheduledFor):clWhen(c.createdAt)):clWhen(c.startedAt||c.createdAt);
   const where=c.roomName&&c.roomKind==='channel'?' · #'+c.roomName:'';
   return `<a class="lrow link cl-row" href="#/call/${esc(c.id)}"><span class="ico">${ic(c.status==='scheduled'||c.status==='cancelled'?'calendar':c.kind==='audio'?'phone':'video')}</span><span class="grow"><span class="t clip">${esc(clTitle(c))}</span><span class="ak-help clip">${esc(when)}${esc(where)}${dur?' · '+esc(dur):''}${names?' · '+esc(names):''}</span></span>${st?`<span class="ak-chip${c.status==='live'?' ak-chip--live':''}">${st}</span>`:''}</a>`}
 V.calls={title:()=>'Calls',render(el){
@@ -228,23 +228,54 @@ A.clMeeting=()=>{
   const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&m.uid!==tkMe()&&m.role!=='Guest');
   if(!TK.loaded)tkLoadRooms();
   const rooms=TK.rooms.filter(r=>!r.archived);
-  const soon=new Date(Date.now()+3600000);soon.setMinutes(0,0,0);const dv=soon.getFullYear()+'-'+pad(soon.getMonth()+1)+'-'+pad(soon.getDate())+'T'+pad(soon.getHours())+':00';
+  // Times are typed in West Africa Time (Lagos) unless the person picks their own device's zone. Lagos is UTC+1 all year (no daylight saving),
+  // so a fixed offset is exact. Every calculation below works on "wall clock" values: a moment shifted by the zone's offset and read with the UTC getters.
+  const WAT=3600000,devOff=-new Date().getTimezoneOffset()*60000,sameZone=devOff===WAT;
+  let off=WAT,zname='Africa/Lagos';
+  const loc=ms=>{const d=new Date(ms+off);return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate())+'T'+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())};   // what a date-and-time field wants
+  const parse=v=>{const m=/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v||'');return m?Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5])-off:NaN};
+  const hm=ms=>new Date(ms).toLocaleTimeString([],{timeZone:zname,hour:'numeric',minute:'2-digit'});
+  const quickTimes=()=>{const n=new Date(Date.now()+off),y=n.getUTCFullYear(),mo=n.getUTCMonth(),d=n.getUTCDate();
+    const at9=k=>Date.UTC(y,mo,d+k,9,0,0)-off,dow=k=>new Date(Date.UTC(y,mo,d+k)).getUTCDay();
+    const soon=Math.floor((Date.now()+off+3600000)/3600000)*3600000-off;
+    let k=2;while(dow(k)!==1)k++;   // the first Monday that is at least two days away, so it is never the same as "tomorrow"
+    return [['Next hour',soon],['Tomorrow '+hm(at9(1)),at9(1)],[new Date(at9(k)).toLocaleDateString([],{timeZone:zname,weekday:'short'})+' '+hm(at9(k)),at9(k)]]};
+  const quickHtml=()=>quickTimes().map(([l],i)=>`<button type="button" class="ak-btn ak-btn--sm ak-btn--secondary" data-clq="${i}">${esc(l)}</button>`).join('');
+  let dev='';try{dev=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){}
+  const zhelp=()=>`${off===WAT?'West Africa Time (Lagos, WAT)':'Your device’s time zone'+(dev?' ('+dev+')':'')}. Everyone sees the meeting in West Africa Time, and in their own time too when that is different.`;
   const rows=people.map(m=>`<label class="tk-pick" for="clp_${esc(m.uid)}"><input type="checkbox" id="clp_${esc(m.uid)}" name="who" value="${esc(m.uid)}" style="width:22px;height:22px;flex:none">${avatarHtml({type:'person',name:m.name},'ak-avatar--sm')}<span class="grow clip"><span class="t">${esc(m.name)}</span><span class="s clip">${esc(m.role)}</span></span></label>`).join('');
-  const ctl=dialog({title:'New meeting',sub:'Pick who is invited and when. Everyone invited sees it under Calls.',wide:true,
+  // When and the date come first, so the time can be picked without scrolling the sheet on a phone; the agenda (optional) is last.
+  const ctl=dialog({title:'New meeting',sub:'Say when it is and who is invited. Everyone invited sees it under Calls.',wide:true,
     body:`<div class="ak-field"><label for="clt">Title</label><input id="clt" name="t" class="ak-input" maxlength="120" placeholder="Weekly review" data-autofocus></div>
-     <div class="ak-field"><label for="cla">Agenda (optional)</label><textarea id="cla" name="a" class="ak-textarea" rows="2" maxlength="1000" placeholder="What the meeting is for"></textarea></div>
+     <div class="two keep" style="gap:var(--space-3)"><div class="ak-field"><label for="clh">When</label><select id="clh" name="when" class="ak-select"><option value="now">Start now</option><option value="later">Later</option></select></div>
+     <div class="ak-field"><label for="clk">Type</label><select id="clk" name="k" class="ak-select"><option value="video">Video</option><option value="audio">Audio only</option></select></div></div>
+     <div class="ak-field" id="clwhen" hidden><label for="cld2">Date and time (WAT)</label><input id="cld2" name="at" type="datetime-local" class="ak-input" value="${loc(quickTimes()[0][1])}" min="${loc(Date.now()+120000)}" aria-describedby="cld2h cld2e">
+       <div class="cl-quick" id="clq" role="group" aria-label="Quick times">${quickHtml()}</div>
+       ${sameZone?'':`<label for="clz" class="cl-zl">Time zone</label><select id="clz" class="ak-select"><option value="wat" selected>West Africa Time, Lagos (WAT)</option><option value="dev">This device${dev?': '+esc(dev):''}</option></select>`}
+       <span class="ak-help" id="cld2h">${esc(zhelp())}</span><span class="ak-help cl-err" id="cld2e" role="alert" hidden></span></div>
      <div class="ak-field"><label for="clw">Who</label><select id="clw" name="room" class="ak-select"><option value="">People I choose</option>${rooms.map(r=>`<option value="${esc(r.id)}">${esc(r.kind==='channel'?'Everyone in #'+r.name:tkTitle(r))}</option>`).join('')}</select></div>
      <div class="ak-stack" id="clpeople" style="gap:var(--space-1);max-height:min(30vh,240px);overflow:auto" role="group" aria-label="People">${rows||'<div class="ak-help">There is nobody else in this workspace yet. Invite people in Settings, Members.</div>'}</div>
-     <div class="two" style="gap:var(--space-3)"><div class="ak-field"><label for="clk">Type</label><select id="clk" name="k" class="ak-select"><option value="video">Video</option><option value="audio">Audio only</option></select></div>
-     <div class="ak-field"><label for="clh">When</label><select id="clh" name="when" class="ak-select"><option value="now">Start now</option><option value="later">Later</option></select></div></div>
-     <div class="ak-field" id="clwhen" hidden><label for="cld2">Date and time</label><input id="cld2" name="at" type="datetime-local" class="ak-input" value="${dv}"></div>`,
+     <div class="ak-field"><label for="cla">Agenda (optional)</label><textarea id="cla" name="a" class="ak-textarea" rows="2" maxlength="1000" placeholder="What the meeting is for"></textarea></div>`,
     actions:[{label:'Cancel',kind:'ghost'},{label:'Set up meeting',id:'clgo',fn:async d=>{
       const room=d.val('room'),ids=[...d.el.querySelectorAll('[name=who]:checked')].map(x=>x.value),later=d.val('when')==='later';
       if(!room&&!ids.length){toast('Pick at least one person, or choose a conversation.','err');return false}
-      let at=null;if(later){at=new Date(d.val('at')).getTime();if(!at||at<Date.now()+60000){toast('Pick a time that is still to come.','err');return false}}
+      let at=null;
+      if(later){at=parse(d.val('at'));
+        if(!at||at<Date.now()+60000){const e=d.$('#cld2e'),f=d.$('#cld2');e.textContent=at?'That time has passed. Pick a time that is still to come.':'Pick a date and a time.';e.hidden=false;f.setAttribute('aria-invalid','true');
+          e.scrollIntoView({block:'nearest'});return false}}
       d.close();await clEnter({roomId:room||null,people:room?[]:ids,kind:d.val('k'),title:d.val('t').trim(),agenda:d.val('a').trim(),scheduledFor:at});return false}}]});
-  const upd=()=>{ctl.$('#clpeople').hidden=!!ctl.val('room');ctl.$('#clwhen').hidden=ctl.val('when')!=='later';ctl.$('#clgo').textContent=ctl.val('when')==='later'?'Set up meeting':'Start meeting'};
-  ctl.el.addEventListener('change',upd);upd()};
+  const upd=()=>{const later=ctl.val('when')==='later',w=ctl.$('#clwhen'),was=w.hidden;
+    ctl.$('#clpeople').hidden=!!ctl.val('room');w.hidden=!later;ctl.$('#clgo').textContent=later?'Set up meeting':'Start meeting';
+    // the field appears under the sheet's fold on a small screen: bring it into view rather than leave the person guessing
+    if(later&&was)requestAnimationFrame(()=>w.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'}))};
+  ctl.el.addEventListener('change',e=>{
+    if(e.target.id==='clz'){   // keep the same moment, shown in the other zone
+      const f=ctl.$('#cld2'),ms=parse(f.value);off=e.target.value==='dev'?devOff:WAT;zname=e.target.value==='dev'?undefined:'Africa/Lagos';
+      f.min=loc(Date.now()+120000);if(ms)f.value=loc(ms);ctl.$('#clq').innerHTML=quickHtml();ctl.$('#cld2h').textContent=zhelp();ctl.$('label[for=cld2]').textContent=off===WAT?'Date and time (WAT)':'Date and time (your time)'}
+    upd()});
+  upd();
+  ctl.el.addEventListener('click',e=>{const q=e.target.closest('[data-clq]');if(!q)return;const f=ctl.$('#cld2');f.value=loc(quickTimes()[+q.dataset.clq][1]);f.dispatchEvent(new Event('input',{bubbles:true}))});
+  ctl.el.addEventListener('input',e=>{if(e.target.id!=='cld2')return;ctl.$('#cld2e').hidden=true;e.target.removeAttribute('aria-invalid')})};
 
 /* ---------- inside team chat: call buttons in the header, and lines in the conversation ---------- */
 function tkCallButtons(r){

@@ -98,9 +98,9 @@ const ABIL=[
 ];
 const AB=Object.fromEntries(ABIL.map(a=>[a.id,a]));
 const APPS=[
- {id:'gdrive',name:'Google Drive',cat:'Productivity',init:'Gd',desc:'Find and read your files, folders and shared drives.',n:132,perms:['See file names and contents you choose','Create and edit documents in a folder you pick']},
- {id:'gmail',name:'Gmail',cat:'Messaging',init:'Gm',desc:'Read threads, draft and send email after your OK.',n:24,perms:['Read messages and threads','Draft email for you','Send email only after you approve each one']},
- {id:'gcal',name:'Google Calendar',cat:'Productivity',init:'Gc',desc:'See your schedule and add events.',n:18,perms:['See your events','Add events after you approve']},
+ {id:'gdrive',name:'Google Drive',cat:'Productivity',init:'Gd',desc:'Choose the files helpers may read.',n:132,perms:["See and read only the files you choose in Google's file picker (read only)"],never:'Aiki cannot see, list or search the rest of your Drive, and cannot create, change or delete files.'},
+ {id:'gmail',name:'Gmail',cat:'Messaging',init:'Gm',desc:'Send the emails you approve.',n:24,perms:['Send email from your Gmail, only after you approve each one'],never:'Aiki never reads, searches or lists your inbox or any message. It cannot send anything you have not approved.'},
+ {id:'gcal',name:'Google Calendar',cat:'Productivity',init:'Gc',desc:'See your upcoming events.',n:18,perms:['See your calendar events (read only)'],never:'Aiki cannot create, change or delete events, and cannot see your list of calendars or their settings.'},
  {id:'whatsapp',name:'WhatsApp Business',cat:'Messaging',init:'Wa',desc:'Message customers and reply from one place.',n:12,perms:['Read messages sent to your business number','Reply after you approve']},
  {id:'paystack',name:'Paystack',cat:'Payments',init:'Ps',desc:'See payments and unpaid invoices. Always asks first.',n:9,perms:['See transactions and customers','Create payment links after you approve']},
  {id:'flutterwave',name:'Flutterwave',cat:'Payments',init:'Fw',desc:'See payments and settlements. Always asks first.',n:11,perms:['See transactions','Create payment links after you approve']},
@@ -146,7 +146,7 @@ function assigneeOf(a,ws=W()){if(!a)return null;return a.type==='helper'?{...hel
 function avatarHtml(a,sz=''){if(!a)return `<span class="ak-avatar ${sz}" title="Unassigned" role="img" aria-label="Unassigned">${ic('user','ak-ic--sm')}</span>`;return a.type==='helper'?`<span class="ak-avatar ak-avatar--helper ${sz}" title="${esc(a.name)} (helper)" role="img" aria-label="${esc(a.name)}, helper">${ic('helper',sz==='ak-avatar--lg'?'':'ak-ic--sm')}</span>`:`<span class="ak-avatar ${sz}" title="${esc(a.name)}" role="img" aria-label="${esc(a.name)}">${esc(initials(a.name))}</span>`}
 const enabled=(h,abil)=>h.abilities.includes(abil);
 const appOn=id=>{const a=W().apps[id];return !!a&&a.state!=='off'};
-const appState=id=>{const a=W().apps[id];if(!a)return 'off';if(SRV.on)return a.state==='warn'?'warn':'on';return now()-a.at>30*DAY?'warn':'on'};
+const appState=id=>{const a=W().apps[id];if(!a)return 'off';if(SRV.on)return a.state==='warn'?'warn':a.broader?'narrow':'on';return now()-a.at>30*DAY?'warn':'on'};
 const openTodos=(ws=W())=>ws.todos.filter(t=>t.status!=='done'&&t.status!=='cancelled');
 const pendingApprovals=(ws=W())=>ws.approvals.filter(a=>a.state==='pending');
 const unreadCount=(ws=W())=>ws.inbox.filter(i=>i.unread).length;

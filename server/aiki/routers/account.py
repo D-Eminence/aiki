@@ -17,7 +17,7 @@ from ..db import get_db
 from ..deps import current_user, err
 from ..models import AuthSession, Connection, Entity, Membership, StoredFile, User, Workspace
 from ..security import verify_password
-from ..services import store
+from ..services import google, store
 from ..services.storage import get_storage
 from .auth import clear_cookies, need_fresh_session
 from .workspaces import purge_workspace
@@ -153,6 +153,8 @@ def delete_account(body: DeleteIn, request: Request, response_: None = None, u: 
         db.execute(delete(Entity).where(Entity.workspace_id == m.workspace_id, Entity.owner_id == u.id))
         db.delete(m)
         store.next_change(db, m.workspace_id)
+    for conn in db.scalars(select(Connection).where(Connection.user_id == u.id)).all():
+        google.revoke(conn)  # end Aiki's access with Google too, not only our copy of the token
     db.execute(delete(Connection).where(Connection.user_id == u.id))
     db.execute(delete(AuthSession).where(AuthSession.user_id == u.id))
     db.delete(u)

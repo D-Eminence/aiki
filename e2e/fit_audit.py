@@ -54,6 +54,33 @@ def check(label, pg, touch, vw):
         print('ok   ' + label)
 
 
+# Date and time fields in dialogs: each must sit inside the part of the sheet you can see (after the sheet has done its own scrolling, when
+# the field is asked to show, or after scrolling to it), show its whole text, and be tall enough to tap.
+DATES = r"""(()=>{const bad=[];for(const f of document.querySelectorAll('.overlay input[type=date],.overlay input[type=time],.overlay input[type=datetime-local]')){
+  if(!f.getClientRects().length)continue;
+  const body=f.closest('.dlg-body')||f.closest('.ak-dialog'),id=f.id||f.name;
+  f.scrollIntoView({block:'nearest'});const b=f.getBoundingClientRect(),d=body.getBoundingClientRect();
+  if(b.top<d.top-1||b.bottom>d.bottom+1||b.left<0||b.right>innerWidth)bad.push(id+' is outside the sheet or the screen ['+[b.left,b.top,b.right,b.bottom].map(Math.round)+']');
+  if(f.scrollWidth>f.clientWidth+1)bad.push(id+' text is cut off inside its box ('+f.scrollWidth+'px in '+f.clientWidth+'px)');
+  if(b.height<40)bad.push(id+' is only '+Math.round(b.height)+'px tall')}
+ return bad})()"""
+ON_SCREEN = r"""(()=>{const f=document.querySelector('#cld2');if(!f||!f.getClientRects().length)return 'the date field is not shown';
+  const d=f.closest('.dlg-body').getBoundingClientRect(),b=f.getBoundingClientRect();
+  return (b.top>=d.top-1&&b.bottom<=d.bottom+1)?'':'the date field is below the visible part of the sheet ['+Math.round(b.top)+'..'+Math.round(b.bottom)+' of '+Math.round(d.top)+'..'+Math.round(d.bottom)+']'})()"""
+
+
+def dates_fit(label, pg, shown_without_scrolling=False):
+    bad = []
+    if shown_without_scrolling:
+        x = pg.evaluate(ON_SCREEN)
+        if x: bad.append(x)
+    bad += pg.evaluate(DATES)
+    if bad:
+        problems.append((label, bad)); print('FIT  ' + label); [print('       - ' + x) for x in bad]
+    else:
+        print('ok   ' + label)
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=os.environ.get('CHROME') or None, args=['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--allow-loopback-in-peer-connection'])
     # one account, created once; every device reuses its sign-in
@@ -81,18 +108,18 @@ with sync_playwright() as p:
         for r in APP:
             pg.evaluate(f"location.hash='#/{r}'"); check(f'{name} #{r}', pg, touch, w)
         pg.evaluate("location.hash='#/todos'"); pg.wait_for_timeout(300)
-        pg.evaluate("A.newTodo()"); check(f'{name} new to-do dialog', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("A.newTodo()"); check(f'{name} new to-do dialog', pg, touch, w); dates_fit(f'{name} new to-do due date', pg); pg.keyboard.press('Escape')
         # team work: a policy card, the add-policy dialog, a to-do panel with files and the review dialog
         pg.evaluate("location.hash='#/policies'"); pg.wait_for_timeout(300)
         pg.evaluate("W().policies=[{id:'p_fit',title:'Staff code of conduct and how we handle customer money',desc:'Read the whole document before you agree.',fileId:'f_none',due:'2031-01-31',by:'x',ver:2,at:Date.now()}];W().policyAcks={p_fit:{ver:2,mine:null,agreed:[],missing:['x']}};rerender()")
         check(f'{name} policy card', pg, touch, w)
-        pg.evaluate("A.newPolicy()"); check(f'{name} add policy dialog', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("A.newPolicy()"); check(f'{name} add policy dialog', pg, touch, w); dates_fit(f'{name} add policy agree-by date', pg); pg.keyboard.press('Escape')
         pg.evaluate("W().policies=[];W().policyAcks={};rerender()")
         # polls: an open poll with results and a long option, a multiple-choice one, the dialogs; documents: a long title and file name, versions
         pg.evaluate("location.hash='#/polls'"); pg.wait_for_timeout(300)
         pg.evaluate("W().polls=[{id:'q_fit1',title:'Which of these long-winded options should the whole team vote for at the next quarterly planning meeting?',desc:'Pick the one you can live with.',options:[{id:'a',text:'The first option has a really quite long description that has to wrap'},{id:'b',text:'Short'},{id:'c',text:'Supercalifragilisticexpialidocious_without_any_spaces_at_all_for_wrapping'}],multi:false,anon:false,closed:false,closes:'2031-01-31',by:'x',at:Date.now()},{id:'q_fit2',title:'Days',desc:'',options:[{id:'a',text:'Mon'},{id:'b',text:'Tue'}],multi:true,anon:true,closed:false,closes:null,by:'me',at:Date.now()}];W().pollVotes={q_fit1:{total:7,mine:['a'],open:true,counts:{a:4,b:2,c:1},who:{a:['me'],b:[],c:[]}},q_fit2:{total:0,mine:[],open:true,counts:{a:0,b:0}}};rerender()")
         check(f'{name} polls list', pg, touch, w)
-        pg.evaluate("A.newPoll()"); check(f'{name} new poll dialog', pg, touch, w); pg.keyboard.press('Escape')
+        pg.evaluate("A.newPoll()"); check(f'{name} new poll dialog', pg, touch, w); dates_fit(f'{name} new poll closing date', pg); pg.keyboard.press('Escape')
         pg.evaluate("W().polls=[];W().pollVotes={};rerender()")
         pg.evaluate("location.hash='#/docs'"); pg.wait_for_timeout(300)
         pg.evaluate("W().files.push({id:'f_fitd',name:'Payments-app-product-requirements-document-final-final-v7.docx',kind:'doc',size:2048000,by:'me',at:Date.now(),doc:true,text:''});W().docs=[{id:'g_fit',title:'Product requirements document for the new payments application',desc:'Scope, goals and what we are not building in the first release of the app.',group:'Payments application and checkout',fileId:'f_fitd',by:'x',ver:3,at:Date.now(),upAt:Date.now(),upBy:'x',history:[{fileId:'f_fitd',ver:1,at:Date.now(),by:'x',name:'old.docx'},{fileId:'f_fitd',ver:2,at:Date.now(),by:'x',name:'old2.docx'}]}];rerender()")
@@ -139,6 +166,19 @@ with sync_playwright() as p:
         # microphones, every side panel, the reaction bar, long chat messages, then the call's permanent record page
         pg.evaluate("location.hash='#/calls'"); pg.wait_for_timeout(500); check(f'{name} calls page (empty)', pg, touch, w)
         pg.evaluate("A.clMeeting()"); pg.wait_for_timeout(300); check(f'{name} new meeting dialog', pg, touch, w)
+        # choosing "Later" must bring the date field into view by itself, and it must be usable
+        pg.select_option('#clh', 'later'); pg.wait_for_timeout(900)
+        check(f'{name} new meeting dialog (Later)', pg, touch, w)
+        dates_fit(f'{name} new meeting date field', pg, shown_without_scrolling=True)
+        v0 = pg.evaluate("document.querySelector('#cld2').value")
+        pg.click('[data-clq="1"]'); v1 = pg.evaluate("document.querySelector('#cld2').value")
+        if not v1 or v1 == v0 or not v1.endswith('T09:00'):
+            problems.append((f'{name} quick times', [f'the Tomorrow button left the field at {v1!r} (was {v0!r})'])); print(f'FIT  {name} quick times: {v1!r}')
+        pg.fill('#cld2', '2020-01-01T09:00'); pg.fill('#clt', 'Past'); pg.evaluate("document.querySelector('#clw').selectedIndex=document.querySelector('#clw').options.length>1?1:0;document.querySelector('#clw').dispatchEvent(new Event('change',{bubbles:true}))")
+        pg.evaluate("document.querySelector('#clgo').click()"); pg.wait_for_timeout(300)
+        er = pg.evaluate("(()=>{const e=document.querySelector('#cld2e'),f=document.querySelector('#cld2');if(!e||e.hidden||!e.textContent)return 'no message under the date field for a time in the past';if(f.getAttribute('aria-invalid')!=='true')return 'the field is not marked invalid';const r=e.getBoundingClientRect(),d=e.closest('.dlg-body').getBoundingClientRect();return r.top>=d.top-1&&r.bottom<=d.bottom+1?'':'the message is below the visible part of the sheet'})()")
+        if er: problems.append((f'{name} past time message', [er])); print(f'FIT  {name} past time message: {er}')
+        pg.keyboard.press('Escape')
         pg.evaluate("tkReset();rerender()"); pg.evaluate("location.hash='#/today'"); pg.wait_for_timeout(300); pg.evaluate("location.hash='#/talk'"); pg.wait_for_timeout(1500)
         gid = pg.evaluate("(TK.rooms.find(r=>r.kind==='channel'&&r.name==='general'&&!String(r.id).startsWith('rm_a'))||{}).id||''")
         if not gid: print('NOTE no general channel found for the call screens', pg.evaluate("JSON.stringify(TK.rooms.map(r=>[r.id,r.name]))"))
@@ -178,6 +218,17 @@ with sync_playwright() as p:
                 if pg.evaluate("!!document.querySelector('.ak-dialog')"): pg.keyboard.press('Escape')
                 pg.evaluate(f"location.hash='#/call/{cid}'"); pg.wait_for_timeout(900); check(f'{name} call record', pg, touch, w)
                 pg.evaluate("location.hash='#/calls'"); pg.wait_for_timeout(900); check(f'{name} calls page (history)', pg, touch, w)
+        # the connect screens (Gmail, Calendar, Drive) with the full "what Aiki asks Google for / what happens to it" text, and the manage screen
+        pg.evaluate("location.hash='#/apps'"); pg.wait_for_timeout(600)
+        for app in ('gmail', 'gcal', 'gdrive'):
+            if pg.evaluate(f"!!document.querySelector('[data-act=appConnect][data-id={app}]')"):
+                pg.evaluate(f"document.querySelector('[data-act=appConnect][data-id={app}]').click()"); pg.wait_for_timeout(400)
+                check(f'{name} connect {app} dialog', pg, touch, w)
+                body = pg.evaluate("(()=>{const b=document.querySelector('.overlay .ak-dialog .dlg-body');const f=document.querySelector('.overlay .ak-dialog .dlg-foot, .overlay .ak-dialog footer, .overlay .ak-dialog .ak-dialog__actions');return {scroll:b?b.scrollHeight>b.clientHeight:null}})()")
+                pg.evaluate("document.querySelector('.overlay .ak-dialog .dlg-body')&&(document.querySelector('.overlay .ak-dialog .dlg-body').scrollTop=99999)"); pg.wait_for_timeout(150)
+                check(f'{name} connect {app} dialog (scrolled to the end)', pg, touch, w)
+                pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        pg.evaluate("(()=>{const a=(typeof SRV!=='undefined'&&SRV.apps)||null;})()")
         pg.evaluate("tkReset();rerender()")
         pg.evaluate("location.hash='#/todos'"); pg.wait_for_timeout(300)
         pg.evaluate("(()=>{const t=W().todos[0];t.assignedBy={type:'person',id:'x'};t.assignee={type:'person',id:'me'};t.status='progress';W().files.push({id:'f_fit1',name:'quarterly-sales-report-final-version-2.xlsx',kind:'sheet',size:20480,by:'me',at:Date.now(),todo:t.id,text:''});showTodo(t.id)})()")

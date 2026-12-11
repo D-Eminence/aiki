@@ -27,11 +27,11 @@ class Settings(BaseSettings):
     run_scheduler: bool = True
     scheduler_interval: float = 20.0
     max_upload_mb: int = 25
-    # Shown on the /privacy and /terms pages.
-    legal_name: str = "Aiki"
+    # Shown on the /about, /privacy and /terms pages: who runs this Aiki, and where people write to them. Change both if you run your own copy.
+    legal_name: str = "AIKI WORKSPACE"
     landing_page: bool = True  # LANDING_PAGE: show the welcome page at "/" to people who have not signed in
     pwa: bool = True  # PWA: let people install Aiki on their device and open it with no connection. false removes it and clears devices that have it
-    legal_contact_email: str = ""
+    legal_contact_email: str = "aikiworkflow@gmail.com"
     # false (default) = people cannot add their own Claude API key. The platform key (ANTHROPIC_API_KEY) does all the work, nobody sees
     # a key field, and a key that was saved earlier is ignored. true = workspace owners and admins may add their own key.
     # Set it with ALLOW_OWN_API_KEY (the name the README uses); ALLOW_OWN_KEY works too.
@@ -45,16 +45,18 @@ class Settings(BaseSettings):
     # Google (Gmail, Calendar, Drive)
     google_client_id: str = ""
     google_client_secret: str = ""
-    # false = ask Google only for "send" and "calendar read" (sensitive scopes). Reading Gmail and Drive are "restricted"
-    # scopes that need Google's annual security assessment, so launch with false until you have been through that.
-    google_read_access: bool = True
+    # false (the default) = ask Google only for "send" (Gmail, after the person approves each email), "see events" (Calendar) and
+    # "files the person picks" (Drive): sensitive or non-sensitive scopes. Reading Gmail and the whole Drive are "restricted" scopes
+    # that need Google's annual security assessment, so only set true once you have been through that and have added the two
+    # scopes to your Google Cloud consent screen.
+    google_read_access: bool = False
     # Which Google apps people may connect: any of gmail, gcal, gdrive (comma separated). An app that is left out shows as "Coming soon".
     # Each one also needs its own API switched on in Google Cloud (Gmail API, Google Calendar API, Google Drive API) before it can work.
     google_apps: str = "gmail,gcal,gdrive"
     # How Google Drive is read. "picked" = people choose the files in Google's file picker and Aiki asks only for the drive.file
     # permission (not sensitive or restricted, so no security assessment). "all" = read their whole Drive (drive.readonly, restricted;
-    # only with GOOGLE_READ_ACCESS=true). "auto" = all when read access is on, otherwise picked.
-    google_drive_access: str = "auto"
+    # only with GOOGLE_READ_ACCESS=true). "auto" = all when read access is on, otherwise picked. The default is picked.
+    google_drive_access: str = "picked"
     # The file picker needs two more things from Google Cloud: a browser API key with the Google Picker API enabled
     # (GOOGLE_PICKER_KEY, not secret), and the project number (not the project id). The project number is the digits at the start
     # of GOOGLE_CLIENT_ID, so it is only set here when yours does not begin with it. Without both, picked-file Drive shows as "Coming soon".

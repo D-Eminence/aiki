@@ -1,9 +1,16 @@
 """Google: sign-in with consent, then Gmail, Calendar and Drive on the person's behalf.
 
-Scopes are the narrowest that do the job: Gmail can read and send, Calendar is read only, and Drive is either the files the
-person picks in Google's file picker (drive.file, not sensitive or restricted) or, with full read access switched on, read only.
-Gmail reading and whole-Drive reading are "restricted" by Google: before real customers use them, the Google Cloud project must
-pass Google's OAuth verification and a security assessment. Until then, Google limits the app to 100 test users you list in the console.
+Scopes are the narrowest that do the job, and by default (GOOGLE_READ_ACCESS=false, GOOGLE_DRIVE_ACCESS=picked) they are:
+  gmail.send               Gmail: send an email, only after the person approves that email. Aiki never reads or searches the inbox.
+  calendar.events.readonly Calendar: see events, read only.
+  drive.file               Drive: only the files the person picks in Google's file picker. Aiki cannot see the rest of the Drive.
+Sign-in itself asks only for openid, email and profile. None of these is a "restricted" scope.
+
+With GOOGLE_READ_ACCESS=true the server also asks for gmail.readonly (search and read email) and, with GOOGLE_DRIVE_ACCESS=all or
+auto, drive.readonly (the whole Drive). Google calls both "restricted": the Google Cloud project must list them on its consent
+screen and pass Google's OAuth verification and an annual security assessment first. Until then, Google limits the app to the test
+users you list in the console. A connection that was made with one of those two scopes keeps working only for what the server
+still allows, is shown as "Reconnect to use the narrower permission", and has its old token revoked when the person reconnects.
 """
 from __future__ import annotations
 
@@ -66,6 +73,58 @@ def app_scopes(app_id: str) -> list[str]:
         return [DRIVE_ALL] if m == "all" else [DRIVE_FILE] if m == "picked" else []
     full = APP_SCOPES[app_id]
     return full if reading_enabled() else [x for x in full if x not in READ_SCOPES]
+
+
+LIMITED_USE = ("Aiki's use and transfer to any other app of information received from Google APIs will adhere to Google API Services User Data Policy, "
+               "including the Limited Use requirements.")  # Google requires this sentence word for word; the pages and the connect screens all use this one
+
+
+def app_copy() -> dict:
+    """What the connect screens say for each Google app: what Aiki asks for, and what it can never do. Built from the same settings
+    that decide what is really asked (app_scopes), so the screens cannot promise less or more than the app does."""
+    rd, dm = reading_enabled(), drive_mode()
+    gmail = ({"desc": "Search and read your email, and send email you have approved.",
+              "perms": ["Search and read your messages and threads (read only)", "Send email from your Gmail, only after you approve each one"],
+              "never": "Aiki cannot send anything you have not approved."} if rd else
+             {"desc": "Send the emails you approve.", "perms": ["Send email from your Gmail, only after you approve each one"],
+              "never": "Aiki never reads, searches or lists your inbox or any message. It cannot send anything you have not approved."})
+    cal = {"desc": "See your upcoming events.", "perms": ["See your calendar events (read only)"],
+           "never": "Aiki cannot create, change or delete events, and cannot see your list of calendars or their settings."}
+    drive = ({"desc": "Find and read your files.", "perms": ["Search file names and read file contents (read only)"],
+              "never": "Aiki cannot create, change or delete files."} if dm == "all" else
+             {"desc": "Choose the files helpers may read.", "perms": ["See and read only the files you choose in Google's file picker (read only)"],
+              "never": "Aiki cannot see, list or search the rest of your Drive, and cannot create, change or delete files."})
+    return {"gmail": gmail, "gcal": cal, "gdrive": drive}
+
+
+def use_copy() -> dict:
+    """The same four statements on every connect screen, before the person is sent to Google."""
+    return {"keep": "Aiki keeps your Google connection encrypted, so you do not have to sign in for every task. It keeps no copy of your Google data beyond what a helper saves for you in your workspace.",
+            "send": "When you ask a helper to use it, only the part it needs (such as event details, or the text of a file you picked) goes to Anthropic, the company behind Claude, to write the answer. "
+                    "Aiki does not sell Google data, show ads with it, or use it to train AI models.",
+            "limited": LIMITED_USE,
+            "undo": "You can disconnect at any time (that also ends the access at Google), or remove Aiki in your Google Account."}
+
+
+def holds_broader(conn: Connection) -> bool:
+    """True when this saved connection still holds a restricted read permission (gmail.readonly or drive.readonly) that this server no
+    longer asks for. Such a connection is left over from when Aiki asked for more. Helpers do not use the extra permission, and the
+    person is offered a reconnect that asks only for what is needed."""
+    held = set((conn.scopes or "").split()) & READ_SCOPES
+    return bool(held - set(app_scopes(conn.app_id)))
+
+
+def drop_broader(db: Session, conn: Connection) -> None:
+    """Revoke the old token with Google and forget it, so the broader permission ends before the person agrees to the narrower one.
+    The row stays (it shows as "needs reconnecting" until the new consent is saved over it); no token and no scope is kept."""
+    revoke(conn)
+    conn.access_token_enc = None
+    conn.refresh_token_enc = None
+    conn.expires_at = None
+    conn.scopes = ""
+    conn.state = "needs_reconnect"
+    conn.updated_at = utcnow()
+    db.flush()
 
 
 def drive_access(conn: Connection) -> str | None:

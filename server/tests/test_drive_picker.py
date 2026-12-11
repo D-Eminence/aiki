@@ -8,7 +8,7 @@ import pytest
 
 from helpers import set_plan
 from test_agent import FakeClaude, text, tool, wait_done, send  # noqa: F401
-from test_google import FakeGoogle, g, connect, finish  # noqa: F401
+from test_google import FakeGoogle, g, connect, finish, reading, revoked  # noqa: F401
 from aiki.services import agent, google
 
 FILE_SCOPE = "openid email https://www.googleapis.com/auth/drive.file"
@@ -90,6 +90,10 @@ def test_the_drive_access_setting(me, monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "google_picker_key", "AIzaSyFakeKeyForTests")
     monkeypatch.setattr(s, "google_project_number", "123456789012")
+    assert google.drive_mode() == "picked"  # the default: only files the person picks (reading is off by default)
+    monkeypatch.setattr(s, "google_drive_access", "auto")
+    assert google.drive_mode() == "picked"  # auto follows reading, which is off
+    monkeypatch.setattr(s, "google_read_access", True)
     assert google.drive_mode() == "all"  # auto: reading is on
     monkeypatch.setattr(s, "google_drive_access", "picked")
     assert google.drive_mode() == "picked"  # a careful server owner can keep Drive narrow even with full read access
@@ -262,23 +266,38 @@ def test_disconnecting_forgets_the_files(me, picker):
     assert any(c[1].startswith("https://oauth2.googleapis.com/revoke") for c in picker.calls)
 
 
-def test_an_old_whole_drive_connection_must_be_reconnected_when_the_server_goes_narrow(me, g, monkeypatch):
+def test_an_old_whole_drive_connection_must_be_reconnected_when_the_server_goes_narrow(me, g, reading, monkeypatch):
     """Connected while the server read the whole Drive; the owner then chose picked files only. Helpers lose it, and the
-    picker is not offered, until the person connects again."""
+    picker is not offered, until the person connects again. The app says "reconnect to use the narrower permission", and
+    reconnecting revokes the old token before the narrow consent."""
     from aiki.config import get_settings
+    from aiki.db import session_scope
+    from aiki.models import Connection
     s = get_settings()
     monkeypatch.setattr(s, "google_picker_key", "AIzaSyFakeKeyForTests")
     monkeypatch.setattr(s, "google_project_number", "123456789012")
-    connect_drive(me, g)  # default: whole-Drive read only
-    assert me.snap()["apps"]["gdrive"]["access"] == "all"
+    connect_drive(me, g)  # reading on, auto: whole-Drive read only
+    a = me.snap()["apps"]["gdrive"]
+    assert a["access"] == "all" and "broader" not in a
     monkeypatch.setattr(s, "google_drive_access", "picked")
     a = me.snap()["apps"]["gdrive"]
-    assert a["access"] == "off" and "files" not in a
+    assert a["access"] == "off" and "files" not in a and a["broader"] is True
     assert me.c.post(me.url("/apps/gdrive/picker")).status_code == 400
     assert pick(me, "pick1doc123").status_code == 400
+    # Reconnect: the old whole-Drive token is revoked first, then the person agrees to drive.file only
+    assert not revoked(g)
+    g.scopes = FILE_SCOPE
+    state, scope = connect(me, g, "gdrive")
+    assert "drive.file" in scope and "drive.readonly" not in scope and len(revoked(g)) == 1
+    with session_scope() as db:
+        c = db.query(Connection).one()
+        assert c.refresh_token_enc is None and c.scopes == "" and c.state == "needs_reconnect"
+    assert finish(me, state).headers["location"] == "/#/apps?connected=gdrive"
+    a = me.snap()["apps"]["gdrive"]
+    assert a["access"] == "picked" and a["state"] == "on" and "broader" not in a
 
 
-def test_a_whole_drive_connection_keeps_working_as_before(me, g, monkeypatch):
+def test_a_whole_drive_connection_keeps_working_as_before(me, g, reading, monkeypatch):
     fc = FakeClaude()
     monkeypatch.setattr(agent, "http_client", lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(fc.handler)))
     from aiki.config import get_settings

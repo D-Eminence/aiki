@@ -277,7 +277,7 @@ def _body() -> str:
 <span class="badge"><i></i>Free for everyone, for now</span>
 <h1><span>Say it once.</span><span class="g">Get it done.</span></h1>
 <svg class="stitch" width="132" height="20" viewBox="0 0 132 20" aria-hidden="true"><path d="M3 16l36-5M52 10l36-5" stroke="var(--primary)" stroke-width="3.4" stroke-linecap="round" fill="none"/><circle cx="110" cy="4.5" r="4.5" fill="var(--accent)"/></svg>
-<p class="lead">Aiki is a workspace where AI helpers do the work. They read your files, write, plan and chase for you, and they always ask before anything leaves the app.</p>
+<p class="lead">Aiki is a workspace where AI helpers do the work. They read the files in your workspace, write, plan and chase for you, and they always ask before anything leaves the app.</p>
 <div class="cta"><a class="btn p lg" href="{APP}">Start free with Google{I("arrow")}</a><a class="btn s lg" href="#how">See how it works</a></div>
 <div class="ticks"><span>{I("check")}No card needed</span><span>{I("check")}Works on your phone</span><span>{I("check")}Sign in with Google</span></div>
 </div>
@@ -383,7 +383,7 @@ def _page() -> tuple[str, str]:
     """The finished page and its Content-Security-Policy (the one inline script is allowed by its hash)."""
     s = get_settings()
     url = escape(s.base_url.rstrip("/") + "/")
-    desc = "Aiki is a workspace where AI helpers do the work. Say it once, get it done. They read your files, write, plan and chase for you, and always ask before anything leaves the app."
+    desc = "Aiki is a workspace where AI helpers do the work. Say it once, get it done. They read the files in your workspace, write, plan and chase for you, and always ask before anything leaves the app."
     h = base64.b64encode(hashlib.sha256(REDIRECT_JS.encode()).digest()).decode()
     html = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'

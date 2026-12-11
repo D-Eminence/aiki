@@ -53,7 +53,7 @@ card = pg.evaluate("[...document.querySelectorAll('.ak-card')].find(c=>/Google D
 t.ok('Coming soon' not in card and 'Choose the files helpers may read' in card, 'Drive card is live: ' + card.replace('\n', ' | ')[:110])
 pg.click('[data-act=appConnect][data-id=gdrive]'); pg.wait_for_timeout(500)
 dlg = pg.inner_text('#layer')
-t.ok("only the files you choose" in dlg and 'Nothing else in your Drive' in dlg, 'the permission list says what helpers can and cannot see')
+t.ok("See and read only the files you choose in Google's file picker" in dlg and 'rest of your Drive' in dlg and 'Limited Use requirements' in dlg, 'the permission list says what helpers can and cannot see: ' + dlg.replace(chr(10), ' | ')[:300])
 t.shot('200_drive_connect_dialog')
 pg.click('text=Continue to Google'); pg.wait_for_timeout(2500)
 t.ok('drive.file' in seen['scope'] and 'readonly' not in seen['scope'] and 'gmail' not in seen['scope'], 'Google is asked only for drive.file: ' + seen['scope'])
