@@ -105,6 +105,11 @@ with sync_playwright() as p:
         # signed in: every screen
         c = b.new_context(storage_state=state, **kw); pg = c.new_page()
         pg.goto(BASE + '/?app=1#/today'); pg.wait_for_timeout(1500)
+        # Aiki adds no to-dos of its own, so make a few as a person would, so the list, the Today page and the to-do panels have something to show
+        pg.evaluate("""(()=>{if(W().todos.length)return;mut(()=>{const ws=W();
+          addTodo({title:'Reply to supplier about the delivery date',priority:'urgent',due:dkey(),assignee:ME()},ws);
+          addTodo({title:'Count stock and list what to reorder',priority:'medium',due:addDays(3),assignee:ME()},ws);
+          addTodo({title:"Plan next week's shifts",priority:'medium',due:addDays(4),status:'progress'},ws)},{silent:true});renderCurrent(true)})()"""); pg.wait_for_timeout(500)
         for r in APP:
             pg.evaluate(f"location.hash='#/{r}'"); check(f'{name} #{r}', pg, touch, w)
         pg.evaluate("location.hash='#/todos'"); pg.wait_for_timeout(300)
