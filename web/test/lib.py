@@ -15,8 +15,17 @@ class T:
         s.pg.on('pageerror',lambda e:s.errs.append('PAGEERROR '+str(e)))
         s.pg.on('console',lambda m:s.errs.append('CONSOLE '+m.type+' '+m.text) if m.type in('error','warning') else None)
     def open(s): s.pg.goto(URL); s.pg.wait_for_timeout(300)
-    def onboard(s,name='Ibrahim Umar',tpl='shop'):
+    def onboard(s,name='Ibrahim Umar',tpl='shop',todos=True):
         pg=s.pg; pg.fill('#ob_n',name); pg.click('text=Continue'); pg.click(f'button[data-v={tpl}]'); pg.click('text=Continue'); pg.click('text=Open my workspace'); pg.wait_for_timeout(400)
+        if todos: s.some_todos()
+    def some_todos(s):
+        # Aiki adds no to-dos of its own, so the tests that need a few to work with make them, as a person would
+        s.pg.evaluate("""mut(()=>{const ws=W();
+          addTodo({title:'Chase the three unpaid invoices',desc:'Send a polite reminder to each customer.',priority:'high',due:addDays(1),assignee:{type:'helper',id:'aiki'}},ws);
+          addTodo({title:'Reply to supplier about the delivery date',priority:'urgent',due:dkey(),assignee:ME()},ws);
+          addTodo({title:'Count stock and list what to reorder',priority:'medium',due:addDays(3),assignee:ME()},ws);
+          addTodo({title:"Plan next week's shifts",priority:'medium',due:addDays(4),status:'progress'},ws);
+          addTodo({title:'Update shelf price labels',priority:'low',status:'done'},ws)},{silent:true});renderCurrent(true)"""); s.pg.wait_for_timeout(200)
     def state(s): return s.pg.evaluate('JSON.parse(localStorage.getItem("aiki.v1"))')
     def ws(s): d=s.state(); return d['ws'][d['cur']]
     def idle(s): s.pg.wait_for_function('Object.keys(RUN).length===0',timeout=15000); s.pg.wait_for_timeout(120)

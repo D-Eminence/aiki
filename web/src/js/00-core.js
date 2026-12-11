@@ -186,42 +186,27 @@ const TEMPLATES={
  shop:{title:'Run my shop or business',blurb:'Sales, stock, suppliers and invoices',csv:'Sales/March-sales.csv',build(ws,n){
    addFolder({id:'d_sales',name:'Sales',vis:'shared'},ws);addFolder({id:'d_sup',name:'Suppliers',vis:'private'},ws);addFolder({id:'d_staff',name:'Staff',vis:'shared'},ws);
    addFile({name:'March-sales.csv',kind:'sheet',folder:'d_sales',vis:'shared',text:sampleCsv('shop')},ws);
-   addTodo({title:'Chase the three unpaid invoices',desc:'Send a polite reminder to each customer with the invoice attached.',priority:'high',due:addDays(1),assignee:{type:'helper',id:'aiki'}},ws);
-   addTodo({title:'Reply to supplier about the delivery date',priority:'urgent',due:dkey(),assignee:ME()},ws);
-   addTodo({title:'Count stock and list what to reorder',priority:'medium',due:addDays(3),assignee:ME()},ws);
-   addTodo({title:"Plan next week's shifts",desc:'Use the staff availability sheet in Files.',priority:'medium',due:addDays(4),status:'progress'},ws);
-   addTodo({title:'Update shelf price labels',priority:'low',status:'done'},ws);
    addRoutine({name:'Monday sales summary',prompt:'Read the latest sales sheet in Files and give me a one-page summary.',freq:'weekly',days:[1],time:'08:00',tpl:'sales'},ws);
    addRoutine({name:'End-of-day cash-up reminder',prompt:'Remind me to count the till and note the total.',freq:'weekdays',time:'18:00',tpl:'custom'},ws);
    ws.helpers.push({id:'h_follow',name:'Follow-ups',job:'Chases unpaid invoices and overdue to-dos, after your OK.',abilities:['followup','todo','email'],scope:'Workspace',conc:1,instr:''})}},
  school:{title:'Teach or study',blurb:'Lessons, marks, homework and parents',csv:'Results/Class3-scores.csv',build(ws,n){
    addFolder({id:'d_les',name:'Lesson plans',vis:'private'},ws);addFolder({id:'d_res',name:'Results',vis:'shared'},ws);
    addFile({name:'Class3-scores.csv',kind:'sheet',folder:'d_res',vis:'shared',text:sampleCsv('school')},ws);
-   addTodo({title:"Prepare Friday's quiz",priority:'high',due:addDays(2),assignee:ME()},ws);
-   addTodo({title:'Mark Class 3 homework',priority:'medium',due:addDays(1),status:'progress',assignee:ME()},ws);
-   addTodo({title:'Remind parents about the term report',priority:'medium',due:addDays(5),assignee:{type:'helper',id:'aiki'}},ws);
-   addTodo({title:'Order exercise books',priority:'low'},ws);
    addRoutine({name:'Friday homework reminder',prompt:'Remind me to set homework for next week.',freq:'weekly',days:[5],time:'15:00',tpl:'custom'},ws);
    addRoutine({name:'Plan my day',prompt:'Plan my day from my to-dos.',freq:'weekdays',time:'07:00',tpl:'plan'},ws)}},
  community:{title:'Run a group or community',blurb:'Meetings, contributions and announcements',csv:'Contributions/Contributions.csv',build(ws,n){
    addFolder({id:'d_min',name:'Minutes',vis:'shared'},ws);addFolder({id:'d_con',name:'Contributions',vis:'private'},ws);
    addFile({name:'Contributions.csv',kind:'sheet',folder:'d_con',vis:'private',text:sampleCsv('community')},ws);
-   addTodo({title:"Confirm the hall for Saturday's meeting",priority:'urgent',due:dkey(),assignee:ME()},ws);
-   addTodo({title:'Send last meeting minutes to members',priority:'high',due:addDays(2),assignee:{type:'helper',id:'aiki'}},ws);
-   addTodo({title:'Collect February contributions',priority:'medium',due:addDays(6),status:'progress'},ws);
    addRoutine({name:'Weekly announcements draft',prompt:'Draft this week\'s announcements for members.',freq:'weekly',days:[4],time:'17:00',tpl:'custom'},ws);
    ws.helpers.push({id:'h_notes',name:'Meeting notes',job:'Turns meeting notes into clear minutes and to-dos.',abilities:['notes','write_doc','todo'],scope:'Workspace',conc:1,instr:''})}},
  freelance:{title:'Freelance or client work',blurb:'Clients, proposals and invoices',csv:'Invoices/Invoices.csv',build(ws,n){
    addFolder({id:'d_cli',name:'Clients',vis:'private'},ws);addFolder({id:'d_inv',name:'Invoices',vis:'private'},ws);
    addFile({name:'Invoices.csv',kind:'sheet',folder:'d_inv',text:sampleCsv('freelance')},ws);
-   addTodo({title:'Send invoice to Bright Foods',priority:'high',due:dkey(),assignee:ME()},ws);
-   addTodo({title:'Draft proposal for the new project',priority:'medium',due:addDays(3),assignee:{type:'helper',id:'aiki'}},ws);
-   addTodo({title:'Follow up on the Arewa Tech quote',priority:'medium',due:addDays(2)},ws);
    addRoutine({name:'Friday weekly report',prompt:'Summarise my week: what is done, what is open, what is overdue.',freq:'weekly',days:[5],time:'16:00',tpl:'report'},ws)}},
  blank:{title:'Just exploring',blurb:'Start empty and see what Aiki does',build(){}}
 };
 function seedWorkspace(ws,tpl,name){
   ws.template=tpl;const t=TEMPLATES[tpl]||TEMPLATES.blank;t.build(ws,name);
   addFile({name:'Welcome to Aiki.txt',kind:'doc',text:welcomeDoc(name)},ws);
-  addInbox({title:'Welcome to Aiki',kind:'system',thread:[{who:{type:'helper',id:'aiki'},at:now(),text:`Hi ${name}. I am Aiki. Tell me what you need in Chat, or open To-dos to see what I set up for you.\n\nAnything that sends, spends or deletes will wait for your OK.`}]},ws);
+  addInbox({title:'Welcome to Aiki',kind:'system',thread:[{who:{type:'helper',id:'aiki'},at:now(),text:`Hi ${name}. I am Aiki. Tell me what you need in Chat, or add your first to-do in To-dos.\n\nAnything that sends, spends or deletes will wait for your OK.`}]},ws);
   logActivity(`Set up your workspace from the "${t.title}" template`,'aiki',ws)}

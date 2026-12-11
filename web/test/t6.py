@@ -1,7 +1,7 @@
 import sys; sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 from lib import *
 t=T(390,844,mobile=True); t.open(); pg=t.pg
-pg.fill('#ob_n','Amina Bello'); pg.tap('text=Continue'); pg.tap('button[data-v=school]'); pg.tap('text=Continue'); t.shot('m_onb3'); pg.tap('text=Open my workspace'); pg.wait_for_timeout(500)
+pg.fill('#ob_n','Amina Bello'); pg.tap('text=Continue'); pg.tap('button[data-v=school]'); pg.tap('text=Continue'); t.shot('m_onb3'); pg.tap('text=Open my workspace'); pg.wait_for_timeout(500); t.some_todos()
 def overflow(): return pg.evaluate("(()=>{const d=document.documentElement;const bad=[];document.querySelectorAll('.main *').forEach(e=>{const r=e.getBoundingClientRect();if(r.width>0&&r.right>innerWidth+1&&!e.closest('.ak-board,.csv-wrap,.snav,.days,.msgs'))bad.push((e.className||e.tagName)+':'+Math.round(r.right))});return [d.scrollWidth,d.clientWidth,bad.slice(0,4)]})()")
 t.ok(pg.query_selector('.ak-tabbar') is not None and pg.is_visible('.ak-tabbar'),'tab bar visible on phone'); t.ok(not pg.is_visible('.ak-sidebar'),'sidebar hidden on phone')
 t.shot('m_today')
