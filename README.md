@@ -311,6 +311,15 @@ These work in the online (signed-in) app. The offline single-user mode hides Sco
   too, and each shows a number before you open it: unread Inbox items + unread team chat + open work someone gave you or that was given to
   everyone. The open workspace is counted from what is on screen; the others come from `GET /api/workspace-badges` (counts only, nothing
   from inside them), asked for when you switch, after each sync and every 30 s while Aiki is visible, and only if you have two or more.
+- **Invitations waiting for you.** `GET /api/invites/mine` lists open invitations sent to your email address, at the top of the workspace list
+  (and in the switcher and phone sheet) with Join and Decline (`POST /api/invites/mine/{id}/accept|decline`). So a workspace you were invited
+  to shows up whether you made your account first, signed up without the email link, or used the link. It only answers for a confirmed address
+  (someone who signed up with another person's address must not see that person's invitations): an unconfirmed account is told there is an
+  invitation and can confirm with a 6-digit code (`POST /api/invites/mine/confirm`, then `/api/auth/verify-code`), or use the emailed link.
+- **"A newer version is ready".** The page carries a build id (`BUILD_ID`, a hash of the whole app, filled in by `web/build.py`) and
+  `/api/config` reports the id of the copy the server has. A page opened before a deploy, or kept by the offline copy on a slow connection,
+  sees the difference and shows a Refresh notice (checked at start-up, when you come back to the tab and every 5 minutes).
+- **No example to-dos.** Starting points add example files, folders, spaces, routines and helpers, never to-dos.
 - **Data.** Tables `member_stats`, `score_events`, `policy_acks` (migration `0004_team_reviews`; runs at start-up like the others),
   with row-level security on for Supabase. API: `POST /api/w/{id}/todos/{tid}/review`, `POST /policies/{pid}/agree`,
   `POST /policies/{pid}/renew`, `PUT /rules`, `POST /ledger/{eid}/waive`.

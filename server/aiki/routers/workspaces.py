@@ -17,7 +17,7 @@ from ..models import Connection, Entity, Invitation, Membership, StoredFile, Use
 from ..security import encrypt, hash_token, random_token
 from ..services import google, mailer, plans, store
 from ..services.storage import get_storage
-from .auth import _accept, norm_email, user_out
+from .auth import _accept, norm_email, send_verification, user_out
 
 log = logging.getLogger("aiki.ws")
 router = APIRouter(prefix="/api", tags=["workspaces"])
@@ -222,6 +222,68 @@ def _inv(db: Session, token: str) -> Invitation:
     if not inv or inv.accepted_at or inv.revoked_at or inv.expires_at < utcnow():
         raise err(404, "invite_invalid", "This invitation is no longer valid.")
     return inv
+
+
+def _mine(db: Session, u: User) -> list[Invitation]:
+    """Invitations sent to this person's email address that are still open, for workspaces they are not already in."""
+    rows = db.scalars(select(Invitation).where(Invitation.email == norm_email(u.email), Invitation.accepted_at.is_(None),
+                                               Invitation.revoked_at.is_(None), Invitation.expires_at > utcnow())
+                      .order_by(Invitation.created_at.desc())).all()
+    return [i for i in rows if not db.get(Membership, (i.workspace_id, u.id))]
+
+
+@router.get("/invites/mine")
+def my_invites(u: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Invitations waiting for the signed-in person, so a workspace they were invited to shows up without the email link.
+    Only for an address they have confirmed: someone who signed up with another person's address must not see that person's invitations."""
+    rows = _mine(db, u)
+    if not u.email_verified:
+        return {"invites": [], "needsVerify": bool(rows)}
+    out = []
+    for i in rows:
+        ws = db.get(Workspace, i.workspace_id)
+        who = db.get(User, i.invited_by)
+        if ws:
+            out.append({"id": i.id, "workspace": ws.name, "role": i.role, "inviter": (who.name or who.email) if who else "", "expiresAt": int(i.expires_at.timestamp() * 1000)})
+    return {"invites": out, "needsVerify": False}
+
+
+@router.post("/invites/mine/confirm")
+def confirm_for_invites(request: Request, u: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Sends the 6-digit code to the person's address, so invitations sent to it can be shown. The code is then entered at /api/auth/verify-code."""
+    if u.email_verified:
+        return {"ok": True, "verified": True}
+    ratelimit.limit(request, "invconfirm", 5, 3600, u.id)
+    send_verification(db, u)
+    return {"ok": True, "verified": False, "emailed": get_settings().smtp_enabled}  # false: this server has no email service, so no code will arrive
+
+
+def _my_invite(db: Session, u: User, iid: str) -> Invitation:
+    if not u.email_verified:
+        raise err(403, "email_unverified", "Confirm your email address first, or open the link in the invitation email.")
+    inv = db.get(Invitation, iid)
+    if not inv or inv.accepted_at or inv.revoked_at or inv.expires_at < utcnow() or inv.email.lower() != norm_email(u.email):
+        raise err(404, "invite_invalid", "This invitation is no longer valid.")
+    return inv
+
+
+@router.post("/invites/mine/{iid}/accept")
+def accept_mine(iid: str, request: Request, u: User = Depends(current_user), db: Session = Depends(get_db)):
+    ratelimit.limit(request, "invmine", 30, 600, u.id)
+    inv = _my_invite(db, u, iid)
+    _accept(db, inv, u)
+    db.commit()
+    return {"workspaceId": inv.workspace_id}
+
+
+@router.post("/invites/mine/{iid}/decline")
+def decline_mine(iid: str, request: Request, u: User = Depends(current_user), db: Session = Depends(get_db)):
+    ratelimit.limit(request, "invmine", 30, 600, u.id)
+    inv = _my_invite(db, u, iid)
+    inv.revoked_at = utcnow()
+    store.next_change(db, inv.workspace_id)
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/invites/{token}")

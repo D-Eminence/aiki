@@ -1,6 +1,6 @@
 """Builds the web app into ONE file, dist/aiki.html. The server can also call build() directly (it does on Vercel,
 where dist/ is not deployed)."""
-import glob, os
+import glob, hashlib, os
 from pathlib import Path
 
 
@@ -12,7 +12,8 @@ def build(src) -> str:
     t = r('tpl.html')
     for k, v in (('/*FONTS*/', r('fonts.css')), ('/*TOKENS*/', r('tokens.css')), ('/*BASE*/', r('base.css')), ('/*APP*/', r('app.css')), ('/*JS*/', js)):
         t = t.replace(k, v)
-    return t
+    # an id for this exact build: the page carries it, and the server reports it, so a page opened before a deploy can tell it is old
+    return t.replace('__BUILD__', hashlib.sha1(t.encode('utf-8')).hexdigest()[:12])
 
 
 if __name__ == '__main__':

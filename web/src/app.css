@@ -91,6 +91,8 @@ button{cursor:pointer}
 .toast.err{background:var(--danger);color:var(--on-danger)}
 .toast button{background:none;border:0;color:inherit;font:700 14px/20px var(--font-sans);text-decoration:underline;padding:0 8px;min-height:40px;min-width:40px;margin:-10px -8px -10px 0;cursor:pointer}
 @media(max-width:767px){#toasts{bottom:84px}}
+.newver{position:fixed;z-index:210;left:50%;transform:translateX(-50%);top:12px;display:flex;align-items:center;gap:var(--space-3);background:var(--ink);color:var(--surface-page);padding:8px 8px 8px 16px;border-radius:var(--radius-pill);font:500 14px/20px var(--font-sans);box-shadow:var(--shadow-pop);max-width:94vw}
+.newver .iconbtn{color:inherit}
 .palette{width:min(640px,100%);padding:0;gap:0;overflow:hidden;align-self:flex-start;margin-top:12vh}
 .palette input{border:0;border-bottom:1px solid var(--border-hairline);border-radius:0;min-height:56px;padding:0 var(--space-4);font-size:17px;background:transparent;width:100%;color:var(--ink);outline:0}
 .pal-list{max-height:50vh;overflow:auto;padding:var(--space-2)}

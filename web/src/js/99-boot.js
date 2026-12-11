@@ -1,5 +1,22 @@
 /* ================= Aiki: start-up =================
    Served by the Aiki server: sign in and sync. Opened as a plain file: the offline app. */
+/* The id of this copy of the app, filled in when it is built. The server reports the id of the newest copy, so a page that was
+   opened (or kept by the offline copy) before a deploy can say so and offer a refresh. */
+const BUILD_ID='__BUILD__',BN={shown:false,timer:null};
+A.reloadApp=async()=>{try{if(window.caches)for(const k of await caches.keys())if(k.startsWith('aiki-'))await caches.delete(k)}catch(e){}location.reload()};
+A.newVerHide=()=>{const b=$('#newver');b&&b.remove()};
+function buildNotice(){
+  if(BN.shown||$('#newver'))return;BN.shown=true;
+  const b=document.createElement('div');b.id='newver';b.className='newver';b.setAttribute('role','status');
+  b.innerHTML=`<span>A newer version of Aiki is ready.</span><button type="button" class="ak-btn ak-btn--sm" data-act="reloadApp">Refresh</button><button type="button" class="iconbtn" data-act="newVerHide" aria-label="Not now">${ic('x')}</button>`;
+  document.body.appendChild(b)}
+async function buildCheck(){
+  if(!/^[0-9a-f]{12}$/.test(BUILD_ID)||BN.shown)return;
+  try{const r=await fetch('/api/config',{cache:'no-store',headers:{'X-Requested-With':'aiki-web'}});if(!r.ok)return;const j=await r.json();
+    if(j&&j.build&&j.build!==BUILD_ID)buildNotice()}catch(e){}}
+function buildWatch(){
+  buildCheck();
+  if(!BN.timer){BN.timer=setInterval(()=>{if(!document.hidden)buildCheck()},300000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)buildCheck()})}}
 async function detectServer(){
   if(location.protocol==='file:')return null;
   try{
@@ -47,5 +64,6 @@ function bootOffline(){
   setTimeout(schedTick,1500)}
 async function boot(){
   const cfg=await detectServer();
-  if(cfg)await bootServer(cfg);else bootOffline()}
+  if(cfg)await bootServer(cfg);else bootOffline();
+  if(cfg)buildWatch()}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
