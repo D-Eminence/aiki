@@ -10,7 +10,7 @@ function serverFresh(){return {v:1,user:{id:'',name:'',email:'',lang:'en',tz:gue
 /* a plain cookie that tells the server this browser has signed in, so the home page opens the app instead of the welcome page */
 function markIn(on){try{document.cookie='aiki_in='+(on?'1':'')+'; Path=/; SameSite=Lax; Max-Age='+(on?2592000:0)+(location.protocol==='https:'?'; Secure':'')}catch(e){}}
 function setUser(u){
-  markIn(true);SRV.user=u;SRV.workspaces=u.workspaces||[];const p=u.prefs||{};
+  markIn(true);SRV.user=u;SRV.workspaces=u.workspaces||[];if(WB.user!==u.id){WB.user=u.id;WB.counts={};WB.at=0}const p=u.prefs||{};
   db.user=Object.assign(db.user||{},{id:u.id,name:u.name,email:u.email,lang:u.lang||'en',tz:u.tz||guessTz(),onboarded:!!u.onboarded,signedOut:false,emailVerified:!!u.emailVerified,hasPassword:u.hasPassword!==false,google:!!u.google});
   const s=db.settings;s.notif=Object.assign({push:true,email:false,whatsapp:false,quiet:false},p.notif||{});s.mode=p.mode||'default';s.noteDismissed=!!p.noteDismissed;s.chatNoteDismissed=!!p.chatNoteDismissed;s.twofa=false}
 function wsFromSnapshot(s){
@@ -36,7 +36,7 @@ async function loadWorkspace(wid,o={}){
   applyMeta({name:ws.name,members:ws.members,apps:ws.apps,usage:ws.usage,ai:ws.ai,role:ws.role,plan:ws.plan,planStatus:ws.planStatus,planRenews:ws.planRenews,template:ws.template,seq:ws.seq});
   try{localStorage.setItem(lastWsKey(),wid)}catch(e){}
   SRV.ready=true;ui.chatId=null;ui.helperId=null;ui.draft='';ui.attach=[];
-  Sync.start();Sync.saveCopy();
+  Sync.start();Sync.saveCopy();wbLoad(true);
   if(cached){Sync.kick()}
   return ws}
 async function enterApp(user,o={}){

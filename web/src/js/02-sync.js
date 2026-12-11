@@ -272,7 +272,7 @@ function applyMeta(m){
   if(chg.has('calls')&&typeof callsMetaChanged==='function')callsMetaChanged(oldCalls,ws.calls);
   return ch}
 function afterRemote(n){
-  refreshChrome();attAfterSync();
+  refreshChrome();attAfterSync();wbLoad();
   if(!n){bgRerender();return}
   if(route.name==='chat'){
     // update the open conversation in place so typing and scrolling are not disturbed

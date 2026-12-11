@@ -307,6 +307,10 @@ These work in the online (signed-in) app. The offline single-user mode hides Sco
   unread messages. Reminders (toast, plus a browser pop-up when Aiki is in another tab and Settings > Notifications allows it) come at 3 hours,
   1 hour, 15 minutes and when the deadline passes, once each; a warning bar follows you to other screens while a deadline is under 3 hours
   away. All of this is worked out in the browser, so it only runs while Aiki is open; the server still records the penalty by itself.
+- **Your workspaces.** The Spaces page starts with every workspace you belong to, the sidebar's workspace button and switcher menu list them
+  too, and each shows a number before you open it: unread Inbox items + unread team chat + open work someone gave you or that was given to
+  everyone. The open workspace is counted from what is on screen; the others come from `GET /api/workspace-badges` (counts only, nothing
+  from inside them), asked for when you switch, after each sync and every 30 s while Aiki is visible, and only if you have two or more.
 - **Data.** Tables `member_stats`, `score_events`, `policy_acks` (migration `0004_team_reviews`; runs at start-up like the others),
   with row-level security on for Supabase. API: `POST /api/w/{id}/todos/{tid}/review`, `POST /policies/{pid}/agree`,
   `POST /policies/{pid}/renew`, `PUT /rules`, `POST /ledger/{eid}/waive`.

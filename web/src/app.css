@@ -583,3 +583,11 @@ body.att-has-bar .main{padding-top:calc(var(--att-h,0px) + var(--space-2))}
 
 /* the page title is focused after you go to a new page so screen readers start there; it is not a control, so it gets no ring */
 [tabindex="-1"]:not([data-act]):not([role=button]):focus,h1[tabindex="-1"]:focus{outline:0}
+
+/* workspaces list: a number beside each workspace */
+.wsmark{flex:none;width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--primary-soft);color:var(--on-primary-soft);font:700 13px/1 var(--font-sans)}
+.wsrow.here{background:var(--surface-sunken)}
+.wsrow .s b{color:var(--ink);font-weight:600}
+.ak-chip--count.wsb{background:var(--primary);color:var(--on-primary);font-weight:700}
+.sidebar-top .ak-ws .wsb{flex:none;margin-left:auto}
+.ak-menuitem .wsb{flex:none}

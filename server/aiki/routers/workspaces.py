@@ -30,6 +30,39 @@ def list_workspaces(u: User = Depends(current_user), db: Session = Depends(get_d
     return {"workspaces": user_out(db, u)["workspaces"]}
 
 
+# a to-do in one of these is not waiting on anybody: finished, dropped, or handed in and waiting on the reviewer
+SETTLED = ("done", "cancelled", "review")
+
+
+@router.get("/workspace-badges")
+def workspace_badges(request: Request, u: User = Depends(current_user), db: Session = Depends(get_db)):
+    """What is waiting for the person in each of their workspaces, so the list can show a number beside every name before they open it:
+    unread Inbox items, unread team chat, and open work that someone gave them or that was given to everyone.
+    Only counts, nothing from inside the workspaces."""
+    from ..services import talk
+    ratelimit.limit(request, "ws_badges", 120, 60, u.id)
+    rows = db.execute(select(Membership, Workspace).join(Workspace, Workspace.id == Membership.workspace_id).where(Membership.user_id == u.id)).all()
+    ids = [w.id for _, w in rows]
+    live = (Entity.workspace_id.in_(ids), Entity.deleted.is_(False))
+    inbox = dict(db.execute(select(Entity.workspace_id, func.count()).where(*live, Entity.kind == "inbox", Entity.owner_id == u.id,
+                                                                           Entity.data["unread"].as_boolean().is_(True)).group_by(Entity.workspace_id)).all())
+    status = func.coalesce(Entity.data["status"].as_string(), "")
+    given = dict(db.execute(select(Entity.workspace_id, func.count()).where(
+        *live, Entity.kind == "todo", status.notin_(SETTLED), Entity.data["assignee"]["id"].as_string() == u.id,
+        Entity.data["assignedBy"]["id"].as_string().isnot(None), Entity.data["assignedBy"]["id"].as_string() != u.id).group_by(Entity.workspace_id)).all())
+    everyone = dict(db.execute(select(Entity.workspace_id, func.count()).where(
+        *live, Entity.kind == "todo", status.notin_(SETTLED), Entity.data["everyone"].as_boolean().is_(True)).group_by(Entity.workspace_id)).all())
+    out = {}
+    for m, w in rows:
+        n = int(inbox.get(w.id, 0)) + int(given.get(w.id, 0)) + int(everyone.get(w.id, 0))
+        try:
+            n += int(talk.meta_for(db, w, u, m.role).get("unread") or 0)
+        except Exception:  # noqa: BLE001  one broken workspace must not hide the others
+            log.exception("badge count failed for %s", w.id)
+        out[w.id] = n
+    return {"counts": out}
+
+
 class WsIn(BaseModel):
     name: str = Field(default="My workspace", max_length=80)
     template: str | None = Field(default=None, max_length=32)
