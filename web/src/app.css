@@ -580,3 +580,6 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 #att-bar .needs-ok{margin:0;box-shadow:var(--shadow-pop);pointer-events:auto}
 body.att-has-bar .main{padding-top:calc(var(--att-h,0px) + var(--space-2))}
 @media (max-width:767px){#att-bar{left:0;padding:calc(var(--space-2) + env(safe-area-inset-top)) var(--space-2) 0}body.att-has-bar #cl-float{top:calc(var(--att-h,0px) + 16px + env(safe-area-inset-top))}}
+
+/* the page title is focused after you go to a new page so screen readers start there; it is not a control, so it gets no ring */
+[tabindex="-1"]:not([data-act]):not([role=button]):focus,h1[tabindex="-1"]:focus{outline:0}
