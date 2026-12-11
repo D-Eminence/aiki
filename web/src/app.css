@@ -382,9 +382,9 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 /* ---------- team chat ---------- */
 .talk{display:grid;grid-template-columns:340px minmax(0,1fr);height:100%}
 .tk-side{border-right:1px solid var(--border-hairline);display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--surface-page)}
-.tk-top{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-3) var(--space-3) var(--space-2) var(--space-4)}
-.tk-h1{margin:0;font:700 19px/26px var(--font-display);flex:1;min-width:0;white-space:nowrap}
-.tk-top .actions{display:flex;gap:var(--space-1);align-items:center}
+.tk-top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-2);padding:var(--space-3) var(--space-3) var(--space-2) var(--space-4)}
+.tk-h1{margin:0;font:700 19px/26px var(--font-display);flex:1 0 auto;white-space:nowrap}
+.tk-top .actions{display:flex;gap:var(--space-1);align-items:center;margin-left:auto}
 .tk-list{overflow-y:auto;flex:1;padding:0 var(--space-2) var(--space-3)}
 .tk-h{padding:var(--space-3) var(--space-2) var(--space-1)}
 .tk-row{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) var(--space-3);border-radius:var(--radius-md);text-decoration:none;color:var(--ink);min-height:56px}

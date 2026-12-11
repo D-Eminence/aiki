@@ -80,11 +80,11 @@ function tkPaintList(){
   const old=TK.rooms.filter(r=>r.kind==='channel'&&r.archived);
   const pm=TK.rooms.filter(r=>r.kind!=='channel').sort((a,b)=>(b.lastAt||0)-(a.lastAt||0));
   box.innerHTML=`<div class="ak-overline tk-h">Channels</div>${ch.map(tkRowHtml).join('')||'<div class="ak-help" style="padding:4px 12px">No channels yet.</div>'}
-   <div class="ak-overline tk-h">Groups and messages</div>${pm.map(tkRowHtml).join('')||`<div class="ak-help" style="padding:4px 12px">Start a group, or message one person.</div>`}
+   <div class="ak-overline tk-h">Groups and messages</div>${pm.map(tkRowHtml).join('')||`<div class="ak-help" style="padding:4px 12px">Start a group, or message one person.</div>`}${tkCanWrite()?`<div style="padding:4px 12px"><button type="button" class="linkbtn" data-act="tkGroups">Find or start a group</button></div>`:''}
    ${old.length?`<div class="ak-overline tk-h">Archived</div>${old.map(tkRowHtml).join('')}`:''}`}
 function tkPaintHead(){
   const box=$('#tk-head');if(!box)return;const r=tkRoom(route.params[0]);if(!r)return;
-  const sub=r.kind==='channel'?(r.archived?'Archived: nobody can post':r.topic||'Everyone in this workspace'):r.kind==='group'?plural((r.people||[]).length,'person','people'):'Only you two can see this';
+  const sub=r.kind==='channel'?(r.archived?'Archived: nobody can post':r.topic||'Everyone in this workspace'):r.kind==='group'?(r.open?'Open group · ':'')+plural((r.people||[]).length,'person','people'):'Only you two can see this';
   box.innerHTML=`<a class="iconbtn tk-back" href="#/talk" aria-label="Back to all conversations">${ic('back')}</a><div class="grow"><h2 class="tk-title clip">${r.kind==='channel'?'# ':''}${esc(tkTitle(r))}</h2><div class="tk-sub clip">${esc(sub)}</div></div>${typeof tkCallButtons==='function'?tkCallButtons(r):''}<button type="button" class="iconbtn" data-act="tkInfo" aria-label="About this conversation">${ic('info')}</button>`}
 function tkCanDelete(p,r){return !p.deleted&&p.kind==='text'&&(p.by===tkMe()||(r.kind==='channel'&&isAdmin()))}
 function tkPostHtml(p,prev,r){
@@ -138,9 +138,10 @@ V.talk={fixed:true,title:()=>'Team chat',render(el,r){
   el.dataset.tkroom=rid;
   const add=tkCanWrite()?`<button type="button" class="ak-btn ak-btn--sm" data-act="tkNew">${ic('plus','ak-ic--sm')} New message</button>`:'';
   const chan=isAdmin()?`<button type="button" class="iconbtn" data-act="tkNewChannel" aria-label="New channel" title="New channel">${ic('hash')}</button>`:'';
-  el.innerHTML=`<div class="talk${rid?' open':''}"><aside class="tk-side" aria-label="Conversations"><div class="tk-top"><h1 class="tk-h1">Team chat</h1><div class="actions">${chan}${add}</div></div><nav class="tk-list" id="tk-list" aria-label="Channels, groups and messages"></nav></aside>
+  const grp=tkCanWrite()?`<button type="button" class="iconbtn" data-act="tkGroups" aria-label="Find or start a group" title="Find or start a group">${ic('users')}</button>`:'';
+  el.innerHTML=`<div class="talk${rid?' open':''}"><aside class="tk-side" aria-label="Conversations"><div class="tk-top"><h1 class="tk-h1">Team chat</h1><div class="actions">${chan}${grp}${add}</div></div><nav class="tk-list" id="tk-list" aria-label="Channels, groups and messages"></nav></aside>
    <section class="tk-main" aria-label="Conversation">${rid?`<header class="tk-head" id="tk-head"></header><div class="tk-msgs" id="tk-msgs" tabindex="0" aria-label="Messages" role="log" aria-live="polite"><div class="tk-msgs-in" id="tk-msgs-in"></div></div><div class="tk-comp" id="tk-comp"></div>`
-    :`<div class="tk-none">${empty('chats','Pick a conversation','Open a channel, or start a message with one person or a group.',add)}</div>`}</section></div>`;
+    :`<div class="tk-none">${empty('chats','Pick a conversation','Open a channel, join a group, or start a message with one person or a group.',add)}</div>`}</section></div>`;
   tkPaintList();
   if(rid){tkPaintHead();tkPaintComposer();tkPaintThread(true);tkOpen(rid);
     if(!coarse()&&!stack.length){const ta=$('#tkc');ta&&ta.focus({preventScroll:true})}}
@@ -191,6 +192,32 @@ A.tkNew=()=>{
         await tkLoadRooms();go('/talk/'+j.room.id)}catch(e){errToast(e);return false}}}]});
   const upd=()=>{const n=ctl.$$('[name=who]:checked').length;ctl.$('#tkgname').hidden=n<2;ctl.$('#tkstart').textContent=n>1?'Start group':'Start'};
   ctl.el.addEventListener('change',upd);upd()};
+const tkPickRows=(people,pre)=>people.map(m=>`<label class="tk-pick" for="${pre}_${esc(m.uid)}"><input type="checkbox" id="${pre}_${esc(m.uid)}" name="who" value="${esc(m.uid)}" style="width:22px;height:22px;flex:none">${avatarHtml({type:'person',name:m.name},'ak-avatar--sm')}<span class="grow clip"><span class="t">${esc(m.name)}</span><span class="s clip">${esc(m.role)}</span></span></label>`).join('');
+/* groups: any member can start one, and an open group can be found and joined by anyone in the workspace */
+A.tkGroups=async()=>{
+  if(!tkCanWrite())return;
+  let list;try{list=(await GET(WU('/talk/rooms/browse'))).groups||[]}catch(e){errToast(e);return}
+  const rows=list.map(g=>`<div class="lrow"><span class="tk-ico">${ic('users','ak-ic--sm')}</span><div class="grow"><div class="t clip">${esc(g.name)}</div><div class="s clip">${esc(plural(g.people,'person','people'))}${g.topic?' · '+esc(g.topic):''}${g.by?' · started by '+esc(g.by):''}</div></div><button type="button" class="ak-btn ak-btn--sm" data-act="tkJoin" data-id="${esc(g.id)}">Join</button></div>`).join('');
+  dialog({title:'Groups',sub:'Open groups that anyone in this workspace can join.',body:list.length?`<div class="ak-card flush" style="max-height:min(50vh,360px);overflow:auto">${rows}</div>`:`<p class="ak-help" style="margin:0">There are no open groups to join yet. Start one, and people can find it here.</p>`,
+    actions:[{label:'Close',kind:'ghost'},{label:'New group',fn:()=>{setTimeout(()=>A.tkNewGroup(),0)}}]})};
+A.tkJoin=async el=>{
+  el.disabled=true;
+  try{const j=await POST(WU('/talk/rooms/'+encodeURIComponent(el.dataset.id)+'/join'));stack.forEach(s=>s.close());await tkLoadRooms();go('/talk/'+j.room.id)}
+  catch(e){el.disabled=false;errToast(e)}};
+A.tkNewGroup=()=>{
+  if(!tkCanWrite())return;const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&m.uid!==tkMe()&&m.role!=='Guest');
+  dialog({title:'New group',sub:'A group is a conversation for some of the people in this workspace.',
+    body:`<div class="ak-field"><label for="tkgn2">Name</label><input id="tkgn2" name="n" class="ak-input" maxlength="80" placeholder="Rota swaps" data-autofocus></div><div class="ak-field"><label for="tkgt2">What is it for? (optional)</label><input id="tkgt2" name="t" class="ak-input" maxlength="200" placeholder="Trade shifts here"></div>
+      <label class="tk-pick" for="tkgo"><input type="checkbox" id="tkgo" name="open" checked style="width:22px;height:22px;flex:none"><span class="grow"><span class="t">Anyone in this workspace can find and join it</span><span class="s">Turn this off for a private group: only the people you add can see it.</span></span></label>
+      ${people.length?`<div class="ak-overline">Add people (optional for an open group)</div><div class="ak-stack" style="gap:var(--space-1);max-height:min(36vh,260px);overflow:auto" role="group" aria-label="People">${tkPickRows(people,'tkgp')}</div>`:''}`,
+    actions:[{label:'Cancel',kind:'ghost'},{label:'Create group',fn:async d=>{
+      const open=!!d.val('open'),n=d.val('n').trim(),ids=[...d.el.querySelectorAll('[name=who]:checked')].map(x=>x.value);
+      if(open&&!n){toast('Give the group a name so people can find it.','err');return false}
+      if(!open&&!ids.length){toast('Pick at least one person, or leave the group open to the workspace.','err');return false}
+      try{const j=await POST(WU('/talk/rooms'),{kind:'group',name:n,topic:d.val('t').trim(),open,members:ids});await tkLoadRooms();go('/talk/'+j.room.id)}catch(e){errToast(e);return false}}}]})};
+A.tkOpenToggle=async()=>{
+  const r=tkRoom(route.params[0]);if(!r)return;
+  try{await PATCH(WU('/talk/rooms/'+encodeURIComponent(r.id)),{open:!r.open});await tkLoadRooms();tkPaintList();tkPaintHead();await tkFetchNew(r.id);tkPaintThread(false);toast(r.open?'Now anyone in the workspace can find and join this group':'This group is now private')}catch(e){errToast(e)}};
 A.tkNewChannel=()=>{
   if(!isAdmin())return;
   dialog({title:'New channel',sub:'Everyone in the workspace can read and write in a channel.',body:`<div class="ak-field"><label for="tkcn">Name</label><input id="tkcn" name="n" class="ak-input" maxlength="80" placeholder="sales" data-autofocus></div><div class="ak-field"><label for="tkct">What is it for? (optional)</label><input id="tkct" name="t" class="ak-input" maxlength="200" placeholder="Targets, leads and wins"></div>`,
@@ -202,9 +229,10 @@ A.tkInfo=()=>{
   let body='';
   if(r.kind==='channel')body=`<p style="margin:0">${r.topic?esc(r.topic):'Everyone in this workspace can read and write here.'}</p><p class="ak-help" style="margin:0">Channels are open to the whole workspace${r.archived?'. This one is archived: it stays readable but nobody can post.':'.'}</p>`;
   else if(r.kind==='dm')body=`<p style="margin:0">Only you and ${esc(tkTitle(r))} can see these messages. Admins cannot read them either.</p>`;
-  else body=`<p class="ak-help" style="margin:0">Only the people below can see this group. Admins cannot read it unless they are in it.</p><div class="ak-card flush">${(r.people||[]).map(p=>`<div class="lrow">${avatarHtml({type:'person',name:p.name},'ak-avatar--sm')}<div class="grow"><div class="t clip">${esc(p.name)}${p.uid===tkMe()?' (you)':''}</div></div>${canRemove&&p.uid!==tkMe()?`<button type="button" class="ak-btn ak-btn--ghost ak-btn--sm" data-act="tkRemove" data-u="${esc(p.uid)}">Remove</button>`:''}</div>`).join('')}</div>`;
+  else body=`<p class="ak-help" style="margin:0">${r.open?(r.topic?esc(r.topic)+'. ':'')+'Anyone in this workspace can find this group under Groups and join it.':'Only the people below can see this group. Admins cannot read it unless they are in it.'}</p><div class="ak-card flush">${(r.people||[]).map(p=>`<div class="lrow">${avatarHtml({type:'person',name:p.name},'ak-avatar--sm')}<div class="grow"><div class="t clip">${esc(p.name)}${p.uid===tkMe()?' (you)':''}</div></div>${canRemove&&p.uid!==tkMe()?`<button type="button" class="ak-btn ak-btn--ghost ak-btn--sm" data-act="tkRemove" data-u="${esc(p.uid)}">Remove</button>`:''}</div>`).join('')}</div>`;
   const acts=[{label:'Close',kind:'ghost'}];
   if(r.kind==='group'){acts.push({label:'Leave group',kind:'secondary',fn:async()=>{try{await DEL(WU('/talk/rooms/'+encodeURIComponent(r.id)+'/members/'+encodeURIComponent(tkMe())));TK.rooms=TK.rooms.filter(x=>x.id!==r.id);go('/talk');tkLoadRooms()}catch(e){errToast(e);return false}}},{label:'Add people',fn:()=>{setTimeout(()=>A.tkAdd(),0)}})}
+  if(r.kind==='group'&&(isAdmin()||mine))acts.push({label:r.open?'Make private':'Open to the workspace',kind:'secondary',fn:()=>{setTimeout(()=>A.tkOpenToggle(),0)}});
   if(r.kind!=='dm'&&(r.kind==='group'||isAdmin())&&!r.archived)acts.push({label:'Rename',kind:'secondary',fn:()=>{setTimeout(()=>A.tkRename(),0)}});
   if(r.kind==='channel'&&isAdmin()&&!r.archived)acts.push({label:'Archive channel',kind:'danger',fn:()=>{setTimeout(()=>confirmDlg({title:'Archive this channel?',text:'It stays readable, but nobody can post in it any more.',label:'Archive',danger:true,fn:async()=>{try{await DEL(WU('/talk/rooms/'+encodeURIComponent(r.id)));await tkLoadRooms();tkPaintList();tkPaintHead();tkPaintComposer()}catch(e){errToast(e);return false}}}),0)}});
   dialog({title:(r.kind==='channel'?'# ':'')+tkTitle(r),body,actions:acts})};
@@ -220,6 +248,6 @@ A.tkAdd=()=>{
       try{await POST(WU('/talk/rooms/'+encodeURIComponent(r.id)+'/members'),{members:ids});await tkLoadRooms();tkPaintList();tkPaintHead();const s=TK.posts[r.id];if(s)await tkFetchNew(r.id);tkPaintThread(false)}catch(e){errToast(e);return false}}}]})};
 A.tkRename=()=>{
   const r=tkRoom(route.params[0]);if(!r)return;
-  dialog({title:r.kind==='channel'?'Rename channel':'Rename group',body:`<div class="ak-field"><label for="tkrn">Name</label><input id="tkrn" name="n" class="ak-input" maxlength="80" value="${esc(r.name)}" data-autofocus></div>${r.kind==='channel'?`<div class="ak-field"><label for="tkrt">Topic</label><input id="tkrt" name="t" class="ak-input" maxlength="200" value="${esc(r.topic)}"></div>`:''}`,
-    actions:[{label:'Cancel',kind:'ghost'},{label:'Save',fn:async d=>{const b={name:d.val('n')};if(r.kind==='channel')b.topic=d.val('t');
+  dialog({title:r.kind==='channel'?'Rename channel':'Rename group',body:`<div class="ak-field"><label for="tkrn">Name</label><input id="tkrn" name="n" class="ak-input" maxlength="80" value="${esc(r.name)}" data-autofocus></div>${r.kind==='channel'||r.open?`<div class="ak-field"><label for="tkrt">Topic</label><input id="tkrt" name="t" class="ak-input" maxlength="200" value="${esc(r.topic)}"></div>`:''}`,
+    actions:[{label:'Cancel',kind:'ghost'},{label:'Save',fn:async d=>{const b={name:d.val('n')};if(r.kind==='channel'||r.open)b.topic=d.val('t');
       try{await PATCH(WU('/talk/rooms/'+encodeURIComponent(r.id)),b);await tkLoadRooms();tkPaintList();tkPaintHead();await tkFetchNew(r.id);tkPaintThread(false)}catch(e){errToast(e);return false}}}]})};

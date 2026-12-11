@@ -4,7 +4,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, true
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, false, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -314,6 +314,8 @@ class Room(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     last_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)  # newest post, to order the list
     archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # a group anyone in the workspace can find under "Groups" and add themselves to (a private group has to be added to)
+    joinable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     __table_args__ = (UniqueConstraint("workspace_id", "dm_key", name="uq_rooms_dm"),)
 

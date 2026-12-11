@@ -56,6 +56,7 @@ class RoomIn(BaseModel):
     name: str = Field(default="", max_length=80)
     topic: str = Field(default="", max_length=200)
     members: list[str] = Field(default_factory=list, max_length=talk.MAX_GROUP)
+    open: bool = False  # a group anyone in the workspace can find and add themselves to
 
 
 @router.post("/rooms")
@@ -96,23 +97,74 @@ def create_room(body: RoomIn, request: Request, c: Ctx = Depends(workspace_ctx),
             db.add(RoomMember(room_id=r.id, user_id=u.id, added_by=c.user.id))
         db.commit()
         return {"room": _out(db, c, r), "created": True}
-    if not people:
+    if body.open:
+        # any member can start one: people find it under Groups and join it themselves, so it needs a name and does not need anyone else yet
+        if not name:
+            raise err(422, "name_needed", "Give the group a name so people can find it.")
+        if _open_name_taken(db, c, name):
+            raise err(409, "name_taken", "There is already an open group with that name.")
+    elif not people:
         raise err(422, "bad_people", "Choose at least one other person for the group.")
     if len(people) + 1 > talk.MAX_GROUP:
         raise err(422, "too_many", f"A group can have up to {talk.MAX_GROUP} people.")
-    r = Room(workspace_id=c.ws.id, kind="group", name=name, created_by=c.user.id)
+    r = Room(workspace_id=c.ws.id, kind="group", name=name, topic=body.topic.strip() if body.open else "", created_by=c.user.id, joinable=body.open)
     db.add(r)
     db.flush()
     for u in [c.user, *people]:
         db.add(RoomMember(room_id=r.id, user_id=u.id, added_by=c.user.id))
-    talk.say(db, c.ws, r, c.user, f"{talk.display(c.user)} started this group with " + ", ".join(talk.display(u) for u in people) + ".")
+    talk.say(db, c.ws, r, c.user, f"{talk.display(c.user)} started this group" + (" with " + ", ".join(talk.display(u) for u in people) if people else "") + "."
+             + (" Anyone in the workspace can find it under Groups and join." if body.open else ""))
     db.commit()
     return {"room": _out(db, c, r), "created": True}
+
+
+def _open_name_taken(db: Session, c: Ctx, name: str, *, but: str | None = None) -> bool:
+    """Open groups are found by name, so two of them should not share one."""
+    q = select(func.count()).select_from(Room).where(Room.workspace_id == c.ws.id, Room.kind == "group", Room.joinable.is_(True),
+                                                      Room.archived_at.is_(None), func.lower(Room.name) == name.lower())
+    if but:
+        q = q.where(Room.id != but)
+    return bool(db.scalar(q))
+
+
+@router.get("/rooms/browse")
+def browse_groups(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """The open groups this person has not joined yet."""
+    c.need("member")
+    mine = select(RoomMember.room_id).where(RoomMember.user_id == c.user.id)
+    rooms = list(db.scalars(select(Room).where(Room.workspace_id == c.ws.id, Room.kind == "group", Room.joinable.is_(True), Room.archived_at.is_(None),
+                                               Room.id.not_in(mine)).order_by(Room.last_at.desc()).limit(100)))
+    out = []
+    for r in rooms:
+        maker = db.get(User, r.created_by) if r.created_by else None
+        out.append({"id": r.id, "name": r.name, "topic": r.topic, "people": len(talk.member_ids(db, c.ws, r.id)), "by": talk.display(maker) if maker else ""})
+    return {"groups": out}
+
+
+@router.post("/rooms/{rid}/join")
+def join_group(rid: str, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """A member adds themselves to an open group."""
+    c.need("member")
+    ratelimit.limit(request, "talk_join", 60, 3600, c.user.id)
+    r = db.get(Room, rid, with_for_update=True)
+    if not r or r.workspace_id != c.ws.id or r.kind != "group" or not r.joinable:  # a private group looks the same as a missing one
+        raise err(404, "not_found", "That group was not found.")
+    if r.archived_at:
+        raise err(409, "archived", "This group is archived.")
+    if db.get(RoomMember, (r.id, c.user.id)):
+        return {"room": _out(db, c, r), "joined": False}
+    if len(talk.member_ids(db, c.ws, r.id)) >= talk.MAX_GROUP:
+        raise err(422, "too_many", f"A group can have up to {talk.MAX_GROUP} people.")
+    db.add(RoomMember(room_id=r.id, user_id=c.user.id, added_by=c.user.id))
+    talk.say(db, c.ws, r, c.user, f"{talk.display(c.user)} joined the group.")
+    db.commit()
+    return {"room": _out(db, c, r), "joined": True}
 
 
 class RoomEdit(BaseModel):
     name: str | None = Field(default=None, max_length=80)
     topic: str | None = Field(default=None, max_length=200)
+    open: bool | None = None  # groups only: open it to the workspace, or make it private again
 
 
 @router.patch("/rooms/{rid}")
@@ -130,12 +182,28 @@ def edit_room(rid: str, body: RoomEdit, c: Ctx = Depends(workspace_ctx), db: Ses
         name = body.name.strip().lstrip("#").strip()
         if r.kind == "channel" and not name:
             raise err(422, "name_needed", "A channel needs a name.")
+        if r.kind == "group" and r.joinable and not name:
+            raise err(422, "name_needed", "An open group needs a name so people can find it.")
         if name != r.name:
+            if r.kind == "group" and r.joinable and _open_name_taken(db, c, name, but=r.id):
+                raise err(409, "name_taken", "There is already an open group with that name.")
             if r.kind == "channel" and db.scalar(select(func.count()).select_from(Room).where(
                     Room.workspace_id == c.ws.id, Room.kind == "channel", Room.archived_at.is_(None), Room.id != r.id, func.lower(Room.name) == name.lower())):
                 raise err(409, "name_taken", "There is already a channel with that name.")
             r.name = name
             said.append(f"renamed this {r.kind} to {name or 'no name'}")
+    if body.open is not None and body.open != r.joinable:
+        if r.kind != "group":
+            raise err(409, "not_allowed", "Only a group can be opened or made private.")
+        if not (r.created_by == c.user.id or c.rank >= 2):
+            raise err(403, "forbidden", "Only the person who started the group, or an admin, can change who can join it.")
+        if body.open:
+            if not r.name:
+                raise err(422, "name_needed", "Give the group a name before opening it, so people can find it.")
+            if _open_name_taken(db, c, r.name, but=r.id):
+                raise err(409, "name_taken", "There is already an open group with that name.")
+        r.joinable = body.open
+        said.append("opened this group: anyone in the workspace can find it and join" if body.open else "made this group private: people now have to be added")
     if body.topic is not None and body.topic.strip() != r.topic:
         r.topic = body.topic.strip()
         said.append("changed the topic" + (f" to {r.topic}" if r.topic else " (cleared it)"))

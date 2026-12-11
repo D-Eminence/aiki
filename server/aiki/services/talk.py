@@ -134,7 +134,7 @@ def rooms_out(db: Session, ws: Workspace, user: User, rooms: list[Room]) -> list
     out = []
     for r in rooms:
         lp = last.get(r.id)
-        out.append({"id": r.id, "kind": r.kind, "name": r.name, "topic": r.topic, "archived": r.archived_at is not None,
+        out.append({"id": r.id, "kind": r.kind, "name": r.name, "topic": r.topic, "archived": r.archived_at is not None, "open": bool(r.joinable),
                     "by": r.created_by, "unread": unread.get(r.id, 0), "lastAt": ms(r.last_at),
                     "last": ({"name": lp.author_name, "by": lp.author_id, "body": lp.body[:140], "kind": lp.kind, "at": ms(lp.created_at)} if lp else None),
                     "people": people.get(r.id, [])})

@@ -352,8 +352,13 @@ file signature, up to the usual upload size). Everyone in the workspace can open
 ## Team chat and calls
 
 **Team chat** (the *Team chat* item in the menu). Channels, groups and one-to-one chats between people in the same workspace, text only.
-- A **channel** is open to everyone in the workspace (guests can read but not write); any member can start one. Channels can be archived.
-- A **group** and a **one-to-one chat** are private to the people in them. Workspace admins cannot read them (the server enforces this).
+- A **channel** is open to everyone in the workspace (guests can read but not write); an admin starts one. Channels can be archived.
+- A **group** is started by any member (the Groups button, then New group) and is either **open** or **private**. An open group has a name and
+  an optional topic; anyone in the workspace finds it under Groups and adds themselves (`GET /talk/rooms/browse`, `POST /talk/rooms/{id}/join`),
+  and the starter can add people straight away. A private group is only for the people added to it, and looks like a missing group to everyone else.
+  The starter (or an admin) can open a private group or close an open one; closing keeps the people who are in it. Guests cannot start, find or join groups.
+- A private group and a **one-to-one chat** are private to the people in them. Workspace admins cannot read them (the server enforces this); the
+  same goes for an open group they have not joined.
 - Unread counts, edit and delete your own messages (the chat shows that a message was edited or deleted), and a chat updates live.
 
 **Calls and meetings** (the *Calls* item). Audio or video, one-to-one or a group, started from a chat or as a meeting you set up for later.
