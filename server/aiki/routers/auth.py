@@ -359,6 +359,7 @@ def reset(body: ResetIn, request: Request, db: Session = Depends(get_db)):
         raise err(422, "weak_password", prob)
     u.password_hash = hash_password(body.password)
     u.has_password = True
+    u.email_verified = True  # the link only reached the person who can read this inbox, which is what confirming an address proves
     u.failed_logins, u.locked_until = 0, None
     t.used_at = utcnow()
     for s in db.scalars(select(AuthSession).where(AuthSession.user_id == u.id, AuthSession.revoked_at.is_(None))):

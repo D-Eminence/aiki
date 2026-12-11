@@ -32,9 +32,10 @@ class Settings(BaseSettings):
     landing_page: bool = True  # LANDING_PAGE: show the welcome page at "/" to people who have not signed in
     pwa: bool = True  # PWA: let people install Aiki on their device and open it with no connection. false removes it and clears devices that have it
     legal_contact_email: str = "aikiworkflow@gmail.com"
-    # Who may open /admin: a comma-separated list of email addresses. Empty (the default) switches /admin off. The person must be signed in
-    # with that address AND have confirmed it (Google sign-in, or the email code), so nobody can claim an admin address by typing it.
-    admin_emails: str = ""
+    # Who may open /admin: a comma-separated list of email addresses. Set ADMIN_EMAILS to an empty value to switch /admin off. The person must be
+    # signed in with that address AND have confirmed it (Google sign-in, the email code, or a password reset link sent to it), so nobody can
+    # claim an admin address by typing it.
+    admin_emails: str = "aikiworkflow@gmail.com"
     # false (default) = people cannot add their own Claude API key. The platform key (ANTHROPIC_API_KEY) does all the work, nobody sees
     # a key field, and a key that was saved earlier is ignored. true = workspace owners and admins may add their own key.
     # Set it with ALLOW_OWN_API_KEY (the name the README uses); ALLOW_OWN_KEY works too.

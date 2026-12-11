@@ -38,7 +38,8 @@ def confirm(email):
 
 
 # ------------------------------------------------------------------ /admin
-def test_admin_is_off_until_an_admin_email_is_set(client, signup):
+def test_admin_is_off_when_the_admin_list_is_emptied(client, signup, monkeypatch):
+    monkeypatch.setattr(get_settings(), "admin_emails", "")
     me = signup("boss@example.com")
     confirm("boss@example.com")
     assert client.get("/admin").status_code == 404
@@ -166,3 +167,30 @@ def test_start_up_skips_alembic_when_the_database_is_already_current(monkeypatch
             root = Path(main.__file__).resolve().parent.parent
             cfg = Config(str(root / "alembic.ini")); cfg.set_main_option("script_location", str(root / "migrations"))
             c.execute(text("update alembic_version set version_num=:v"), {"v": ScriptDirectory.from_config(cfg).get_current_head()})
+
+
+def test_the_contact_address_is_an_admin_by_default_once_it_is_confirmed(client, signup):
+    """aikiworkflow@gmail.com is the default admin. Typing the address when signing up is not enough: it must be confirmed."""
+    assert get_settings().admin_set == {"aikiworkflow@gmail.com"}
+    me = signup("AikiWorkflow@gmail.com")
+    assert client.get("/admin").status_code == 200
+    assert me.c.get("/api/admin/overview").status_code == 404  # signed in with the address, but never proved it is theirs
+    other = signup("someone@example.com")
+    confirm("someone@example.com")
+    assert other.c.get("/api/admin/overview").status_code == 404
+
+
+def test_resetting_the_password_through_the_emailed_link_confirms_the_address_and_opens_admin(client, signup):
+    from aiki.services import mailer
+    from fastapi.testclient import TestClient
+    me = signup("aikiworkflow@gmail.com")
+    assert me.c.get("/api/admin/overview").status_code == 404  # not confirmed yet
+    c = TestClient(client.app, headers={"X-Requested-With": "aiki-web"})
+    assert c.post("/api/auth/forgot", json={"email": "aikiworkflow@gmail.com"}).status_code == 200
+    mail = [m for m in mailer.OUTBOX if m["to"] == "aikiworkflow@gmail.com"][-1]
+    import re
+    tok = re.search(r"#/reset/([\w-]+)", mail["text"]).group(1)
+    assert c.post("/api/auth/reset", json={"token": tok, "password": "a brand new pass 4417"}).status_code == 200
+    r = c.post("/api/auth/login", json={"email": "aikiworkflow@gmail.com", "password": "a brand new pass 4417"})
+    assert r.status_code == 200
+    assert c.get("/api/admin/overview").status_code == 200  # the link proved they can read that inbox, so the address counts as confirmed

@@ -145,7 +145,7 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `SECRET_KEY`, `DATABASE_URL`, `BASE_URL` | Required in production. `BASE_URL` is the public https address |
 | `ANTHROPIC_API_KEY` | The platform's Claude key. Optional: without it, each workspace can add its own key in Settings |
 | `DEFAULT_MODEL` | Model used when a workspace does not choose one |
-| `ADMIN_EMAILS` | Who may open `/admin` (comma-separated emails). Empty (the default) switches `/admin` off and it answers 404. The person must be signed in with that address and have confirmed it (Google sign-in, or the email code). See "Admin dashboard and speed" below |
+| `ADMIN_EMAILS` | Who may open `/admin` (comma-separated emails). Default `aikiworkflow@gmail.com`; set it to an empty value to switch `/admin` off (it then answers 404). The person must be signed in with that address and have confirmed it: Google sign-in, the email code, or the password reset link sent to it. See "Admin dashboard and speed" below |
 | `LEGAL_NAME`, `LEGAL_CONTACT_EMAIL` | Who runs the service, and the contact address, shown on the `/about`, `/privacy` and `/terms` pages. Defaults `AIKI WORKSPACE` and `aikiworkflow@gmail.com`: set your own if you run your own copy |
 | `LANDING_PAGE` | `true` (default) = people who are not signed in see a welcome page at `/`; `/?app=1` always opens the app. `false` = `/` opens the app, as before |
 | `PWA` | `true` (default) = people can install Aiki on a phone or computer and open it with no connection. `false` = switches it off and clears it from devices that already have it |
@@ -354,8 +354,8 @@ file signature, up to the usual upload size). Everyone in the workspace can open
 **`/admin`** shows how Aiki is doing: people, sign-ups per day, active people, workspaces by plan, calls and chat activity, helper actions,
 Google connections (including any still holding an old wider permission), the database round trip, whether the database is up to date,
 which settings are on, and how long requests take. It shows counts, never what people wrote or stored, never a token or key, and
-emails in the recent sign-ups list are masked. It is off until you set `ADMIN_EMAILS`; anyone not on the list, signed in or not, gets
-"Not found". The page itself is fixed and holds no data; the numbers come from `/api/admin/overview`, which checks who is asking.
+emails in the recent sign-ups list are masked. Only the addresses in `ADMIN_EMAILS` (default `aikiworkflow@gmail.com`) get in, and only once the address is confirmed; anyone else, signed in or not, gets
+"Not found". To open it: sign in with "Continue with Google", or create the account with that address and use "Forgot password" (the emailed link confirms the address). The page itself is fixed and holds no data; the numbers come from `/api/admin/overview`, which checks who is asking.
 The speed table covers the server instance that answered, and on Vercel every instance has its own numbers.
 
 **Speed.** Every API answer has a `Server-Timing` header (browser Network tab, Timing) with the time spent and the number of database
