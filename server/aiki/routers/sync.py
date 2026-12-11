@@ -14,6 +14,7 @@ from ..db import get_db, session_scope
 from ..deps import Ctx, current_user, err, workspace_ctx
 from ..models import Workspace
 from ..services import bus, files, store
+from ..services import push as webpush
 
 router = APIRouter(prefix="/api/w/{wid}", tags=["sync"])
 
@@ -29,8 +30,11 @@ def push(body: PushIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Se
         raise err(413, "too_many", "Too many changes in one request.")
     res = store.apply_ops(db, c.ws, c.user, c.role, body.ops)
     purge = res.pop("purge", [])
+    notices = res.pop("notices", [])
     cursor = c.ws.change_seq
     db.commit()
+    for n in notices:   # people who were just given work hear about it even with Aiki closed
+        webpush.notify([n["to"]], n["title"], n["body"], n["url"], tag=n.get("tag"))
     if purge:
         from ..services.storage import get_storage
         for k in purge:

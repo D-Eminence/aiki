@@ -17,9 +17,9 @@ from sqlalchemy.orm import Session
 from .. import ratelimit
 from ..config import get_settings
 from ..db import get_db
-from ..deps import Ctx, err, workspace_ctx
-from ..models import Call, CallMessage, CallNote, CallPerson, CallReaction, CallRecording, CallSignal, User, utcnow
-from ..services import calls, store, talk
+from ..deps import Ctx, err, meet_ctx, workspace_ctx
+from ..models import Call, CallInvite, CallMessage, CallNote, CallPerson, CallReaction, CallRecording, CallSignal, User, utcnow
+from ..services import calls, meetings, store, talk
 from ..services.storage import get_storage
 from .talk import _people
 
@@ -93,10 +93,47 @@ class CallIn(BaseModel):
     agenda: str = Field(default="", max_length=1000)
     scheduledFor: int | None = None  # milliseconds; a time in the future makes it a scheduled meeting
     sid: str = Field(default="", max_length=24)
+    emails: list[str] = Field(default_factory=list, max_length=meetings.MAX_INVITES)   # invited by email: people in the workspace join as usual, anyone else with a PIN
 
 
 def _present_out(db: Session, call: Call, uid: str) -> dict:
     return calls.detail(db, call, uid)
+
+
+def _emails(raw: list[str]) -> list[str]:
+    try:
+        return meetings.clean_emails(raw)
+    except ValueError as e:
+        raise err(422, "bad_email", f"“{e}” is not an email address.")
+
+
+def _invite(request: Request, db: Session, c: Ctx, call: Call, emails: list[str]) -> list[dict]:
+    """Records the invitations (the emails go out after the commit). Each address counts against the host's hourly limit, so this cannot be used to send spam."""
+    for _ in emails:
+        ratelimit.limit(request, "call_invite_mail", 60, 3600, c.user.id)
+    have = {r.email for r in db.execute(select(CallInvite).where(CallInvite.call_id == call.id)).scalars()}
+    if len(have | set(emails)) > meetings.MAX_INVITES:
+        raise err(409, "too_many_invites", f"A meeting can have up to {meetings.MAX_INVITES} email invitations.")
+    return meetings.invite(db, c.ws, c.user, call, emails)
+
+
+def _announce(db: Session, c: Ctx, call: Call) -> None:
+    """A meeting or call just started: push a notification to the people invited to it and to the chat it was started from."""
+    from ..services import push
+    ids = [p.user_id for p in calls.people_of(db, call) if p.invited]
+    if call.room_id:
+        ids += talk.member_ids(db, c.ws, call.room_id)
+    ids = [i for i in dict.fromkeys(ids) if i != c.user.id and not i.startswith("g_")]
+    if ids:
+        who = talk.display(c.user)
+        push.notify(ids[:200], f"{who} started {call.title or ('a video call' if call.kind == 'video' else 'a call')}", "Tap to join", f"/?app=1#/call/{call.id}",
+                    tag=f"meet-{call.id}", urgent=True)
+
+
+def _host_extras(db: Session, call: Call) -> dict:
+    """What only the host sees: who was invited by email, and the PIN outsiders need."""
+    inv = meetings.invites_of(db, call)
+    return {"invites": inv, "pin": meetings.pin_of(call)} if inv or call.pin_enc else {}
 
 
 @router.post("")
@@ -118,8 +155,9 @@ def start(body: CallIn, request: Request, c: Ctx = Depends(workspace_ctx), db: S
         if live and not body.scheduledFor:
             db.commit()
             return {"existing": True, "host": _is_host(c, live[0]), **_present_out(db, live[0], c.user.id)}
-    invitees = _people(db, c, body.people) if (body.people or not room) else []
-    if not room and not invitees:
+    emails = _emails(body.emails)
+    invitees = _people(db, c, body.people) if (body.people or not (room or emails)) else []
+    if not room and not invitees and not emails:
         raise err(422, "people_needed", "Choose at least one person to call.")
     when = None
     if body.scheduledFor:
@@ -137,24 +175,32 @@ def start(body: CallIn, request: Request, c: Ctx = Depends(workspace_ctx), db: S
     for u in invitees:
         db.add(CallPerson(call_id=call.id, user_id=u.id, name=talk.display(u), invited=True, seconds=0, joins=0, sid="", state={}))
     db.flush()
+    jobs = _invite(request, db, c, call, emails) if emails else []
     if when:
         if room:
             talk.add_post(db, c.ws, room, c.user, f"scheduled a meeting{': ' + title if title else ''}", kind="call", call_id=call.id)
         store.next_change(db, c.ws.id)
         db.commit()
-        return {"existing": False, **_present_out(db, call, c.user.id)}
+        meetings.deliver(c.ws, c.user, call, jobs)
+        return {"existing": False, **_present_out(db, call, c.user.id), **_host_extras(db, call)}
     calls.join(db, c.ws, c.user, call, body.sid or "x")
     db.commit()
+    meetings.deliver(c.ws, c.user, call, jobs)
+    _announce(db, c, call)
     return {"existing": False, "host": _is_host(c, call), "ice": calls.ice_servers(c.user.id), "others": [], "rmax": 0, "reactions": list(calls.REACTIONS), **_present_out(db, call, c.user.id),
-            "options": options(c.user.id)}
+            "options": options(c.user.id), **_host_extras(db, call)}
 
 
 @router.get("/{cid}")
-def one(cid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+def one(cid: str, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
     call = _call(db, c, cid)
     calls.reconcile(db, c.ws, call)
     db.commit()
-    return {**calls.detail(db, call, c.user.id), "options": options(c.user.id), "host": _is_host(c, call), "admin": c.rank >= 2}
+    host = _is_host(c, call)
+    d = {**calls.detail(db, call, c.user.id), "options": options(c.user.id), "host": host, "admin": c.rank >= 2}
+    if c.visitor:
+        return meetings.visitor_view(d)
+    return {**d, **(_host_extras(db, call) if host else {})}
 
 
 # ------------------------------------------------------------------ joining
@@ -163,10 +209,17 @@ class JoinIn(BaseModel):
 
 
 @router.post("/{cid}/join")
-def join(cid: str, body: JoinIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
-    c.need("member")
+def join(cid: str, body: JoinIn, request: Request, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
+    c.need_call()
     ratelimit.limit(request, "call_join", 60, 600, c.user.id)
     call = _call(db, c, cid, lock=True)
+    if c.visitor:
+        me = _mine(db, call, c.user.id)
+        if me and (me.state or {}).get("removed"):
+            raise err(403, "removed", "The host removed you from this meeting.")
+        if call.status == "scheduled":
+            raise err(409, "not_started", "The host has not started this meeting yet. This page joins as soon as they do.")
+    was = call.status
     try:
         others = calls.join(db, c.ws, c.user, call, body.sid)
     except ValueError as e:
@@ -175,13 +228,16 @@ def join(cid: str, body: JoinIn, request: Request, c: Ctx = Depends(workspace_ct
             raise err(409, "call_full", f"This call is full. Up to {get_settings().call_max_people} people can be on it at once.")
         raise err(409, "call_over", "This call has ended." if str(e) == "ended" else "This meeting was cancelled.")
     db.commit()
+    if was == "scheduled" and call.status == "live" and not c.visitor:
+        _announce(db, c, call)
     rmax = db.scalar(select(func.max(CallReaction.id)).where(CallReaction.call_id == call.id)) or 0
-    return {"ice": calls.ice_servers(c.user.id), "options": options(c.user.id), "host": _is_host(c, call), "rmax": rmax, "reactions": list(calls.REACTIONS),
-            "others": [{"uid": p.user_id, "name": p.name, "sid": p.sid, "state": p.state} for p in others], **calls.detail(db, call, c.user.id)}
+    out = {"ice": calls.ice_servers(c.user.id), "options": options(c.user.id), "host": _is_host(c, call), "rmax": rmax, "reactions": list(calls.REACTIONS),
+           "others": [{"uid": p.user_id, "name": p.name, "sid": p.sid, "state": p.state} for p in others], **calls.detail(db, call, c.user.id)}
+    return meetings.visitor_view(out) if c.visitor else out
 
 
 @router.post("/{cid}/leave")
-def leave(cid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+def leave(cid: str, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
     call = _call(db, c, cid, lock=True)
     calls.leave(db, c.ws, c.user, call)
     db.commit()
@@ -222,11 +278,68 @@ def cancel(cid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ inviting by email
+class InviteIn(BaseModel):
+    emails: list[str] = Field(min_length=1, max_length=meetings.MAX_INVITES)
+
+
+@router.post("/{cid}/invite")
+def invite(cid: str, body: InviteIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """Invites people by email. Someone already in the workspace gets a link and joins like anyone else; everyone else gets a link and the PIN.
+    Sending an address again sends it again."""
+    c.need("member")
+    call = _call(db, c, cid, lock=True)
+    if not _is_host(c, call):
+        raise err(403, "host_only", "Only the person who set up the meeting, or a workspace admin, can invite people.")
+    if call.status in ("ended", "cancelled"):
+        raise err(409, "call_over", "This meeting is over.")
+    emails = _emails(body.emails)
+    if not emails:
+        raise err(422, "bad_email", "Type at least one email address.")
+    jobs = _invite(request, db, c, call, emails)
+    db.commit()
+    meetings.deliver(c.ws, c.user, call, jobs)
+    return {"sent": len(jobs), **_host_extras(db, call)}
+
+
+@router.post("/{cid}/pin")
+def new_pin(cid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """A fresh PIN: nobody can get in with the old one any more. People already inside stay (remove them if needed)."""
+    c.need("member")
+    call = _call(db, c, cid, lock=True)
+    if not _is_host(c, call):
+        raise err(403, "host_only", "Only the host can change the PIN.")
+    pin = meetings.new_pin_for(call)
+    db.commit()
+    return {"pin": pin}
+
+
+class RemoveIn(BaseModel):
+    uid: str = Field(max_length=32)
+
+
+@router.post("/{cid}/remove")
+def remove_guest(cid: str, body: RemoveIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """The host takes a guest from outside the workspace off the call; they cannot come back in with the same pass."""
+    c.need("member")
+    call = _call(db, c, cid, lock=True)
+    if not _is_host(c, call):
+        raise err(403, "host_only", "Only the host can remove a guest.")
+    p = _mine(db, call, body.uid)
+    if not p or not body.uid.startswith("g_"):
+        raise err(404, "not_found", "That guest is not on this meeting.")
+    calls.leave(db, c.ws, User(id=p.user_id, name=p.name, email=""), call)
+    p.state = {"removed": True}
+    store.next_change(db, c.ws.id)
+    db.commit()
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------ while it is going on
 @router.get("/{cid}/poll")
-def poll(cid: str, request: Request, after: int = 0, mafter: int = 0, rafter: int = 0, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+def poll(cid: str, request: Request, after: int = 0, mafter: int = 0, rafter: int = 0, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
     """What a browser asks about once a second or so on a call: it is also the sign of life that keeps the person counted as present."""
-    c.need("member")
+    c.need_call()
     ratelimit.limit(request, "call_poll", 400, 60, c.user.id)
     call = _call(db, c, cid)
     me = _mine(db, call, c.user.id)
@@ -262,8 +375,8 @@ class SignalIn(BaseModel):
 
 
 @router.post("/{cid}/signal")
-def signal(cid: str, body: SignalIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
-    c.need("member")
+def signal(cid: str, body: SignalIn, request: Request, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
+    c.need_call()
     ratelimit.limit(request, "call_signal", 600, 60, c.user.id)
     call = _call(db, c, cid)
     me, to = _mine(db, call, c.user.id), _mine(db, call, body.to)
@@ -283,8 +396,8 @@ class StateIn(BaseModel):
 
 
 @router.post("/{cid}/state")
-def state(cid: str, body: StateIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
-    c.need("member")
+def state(cid: str, body: StateIn, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
+    c.need_call()
     call = _call(db, c, cid, lock=body.share is True)   # starting a share is checked under a lock, so two people cannot both start at once
     me = _mine(db, call, c.user.id)
     if me and me.joined_at and me.left_at is None:
@@ -365,8 +478,8 @@ class MsgIn(BaseModel):
 
 
 @router.post("/{cid}/messages")
-def send_message(cid: str, body: MsgIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
-    c.need("member")
+def send_message(cid: str, body: MsgIn, request: Request, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
+    c.need_call()
     ratelimit.limit(request, "call_msg", 90, 60, c.user.id)
     call = _call(db, c, cid)
     me = _mine(db, call, c.user.id)
@@ -396,8 +509,8 @@ class ReactIn(BaseModel):
 
 
 @router.post("/{cid}/react")
-def react(cid: str, body: ReactIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
-    c.need("member")
+def react(cid: str, body: ReactIn, request: Request, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
+    c.need_call()
     ratelimit.limit(request, "call_react", 40, 30, c.user.id)
     if body.emoji not in calls.REACTIONS:
         raise err(422, "bad_emoji", "That reaction is not available.")

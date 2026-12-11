@@ -298,6 +298,19 @@ def posts(rid: str, before: int | None = None, since: int | None = None, limit: 
     return {"posts": [talk.post_out(p) for p in rows], "more": more, "now": now}
 
 
+def _push_post(db: Session, c: Ctx, r, text: str) -> None:
+    """Tells the other people in the conversation, even if Aiki is closed on their device."""
+    from ..services import push
+    who = talk.display(c.user)
+    if r.kind == "channel":
+        ids = [i for i in talk.member_ids(db, c.ws, r.id)] or list(db.execute(select(Membership.user_id).where(Membership.workspace_id == c.ws.id, Membership.role != "guest")).scalars())
+        title = f"{who} in #{r.name}"
+    else:
+        ids = talk.member_ids(db, c.ws, r.id)
+        title = who
+    push.notify([i for i in ids if i != c.user.id][:200], title, text[:160], f"/?app=1#/talk/{r.id}", tag="talk-" + r.id[:24])
+
+
 class PostIn(BaseModel):
     body: str = Field(min_length=1, max_length=talk.MAX_BODY * 2)
     cid: str | None = Field(default=None, max_length=40)
@@ -319,6 +332,8 @@ def post(rid: str, body: PostIn, request: Request, c: Ctx = Depends(workspace_ct
         p, new = talk.add_post(db, c.ws, r, c.user, text, cid=body.cid)
         talk.mark_read(db, r, c.user.id, p.id)  # writing in a room means you have seen what came before
         db.commit()
+        if new:
+            _push_post(db, c, r, text)
     except IntegrityError:  # the same send arrived twice at once
         db.rollback()
         p = db.scalar(select(RoomPost).where(RoomPost.room_id == r.id, RoomPost.author_id == c.user.id, RoomPost.cid == body.cid))

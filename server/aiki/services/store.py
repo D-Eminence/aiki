@@ -244,6 +244,14 @@ def _share_flags(d: dict) -> None:
         d.pop("assignedBy", None)
 
 
+def _assigned_notice(user: User, to: str, d: dict) -> dict:
+    """The words of the push notification that tells somebody work was given to them (sent after the change is saved)."""
+    who = (user.name or (user.email or "").split("@")[0] or "Someone")[:40]
+    title = str(d.get("title") or "A to-do")[:100]
+    due = f" · due {d['due']}" if d.get("due") else ""
+    return {"to": to, "title": f"{who} gave you work", "body": title + due, "url": "/?app=1#/todos", "tag": "work-" + str(d.get("id") or d.get("key") or title)[:20]}
+
+
 def check_todo_change(old: dict, st: dict, uid: str, rank: int, *, deleting: bool = False) -> tuple[dict, bool]:
     """The rules for a to-do that is assigned to somebody else. `st` holds the fields about to be set (canonical ids).
     Returns (extra fields the server sets, whether this hands the work in for review). A value of None in the extras
@@ -804,6 +812,7 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
                 data["assignedBy"] = {"type": "person", "id": uid}
                 if data.get("status") in ("review", "done"):
                     data["status"] = "todo"
+                out.setdefault("notices", []).append(_assigned_notice(user, who, data))
         if k == "policy":
             _policy_fields(db, ws, data)
             data.update(ver=1, by=uid, at=now_ms())
@@ -858,6 +867,8 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
     extra, submitted = ({}, False)
     if k == "todo":
         extra, submitted = check_todo_change(d, st, uid, rank)
+        if extra.get("assignedBy") and person_id(st.get("assignee")):   # handed to somebody else just now
+            out.setdefault("notices", []).append(_assigned_notice(user, person_id(st.get("assignee")), {**d, **st}))
     for f, v in st.items():
         d[f] = v
     for f, v in extra.items():
@@ -952,9 +963,12 @@ def log_activity(db: Session, ws: Workspace, text: str, helper: str = "aiki", us
 
 
 def inbox_item(db: Session, ws: Workspace, owner_id: str, title: str, text: str, *, helper: str = "aiki", kind: str = "system", ref=None) -> Entity:
-    return create_entity(db, ws, "inbox", {"title": title, "kind": kind, "from": {"type": "helper", "id": helper}, "at": now_ms(), "unread": True,
-                                           "thread": [{"who": {"type": "helper", "id": helper}, "at": now_ms(), "text": text}], "ref": ref},
-                         owner_id, owner=owner_id)
+    e = create_entity(db, ws, "inbox", {"title": title, "kind": kind, "from": {"type": "helper", "id": helper}, "at": now_ms(), "unread": True,
+                                        "thread": [{"who": {"type": "helper", "id": helper}, "at": now_ms(), "text": text}], "ref": ref},
+                      owner_id, owner=owner_id)
+    from . import push
+    push.notify([owner_id], title, text, "/?app=1#/inbox", tag="inbox-" + e.id[:24])
+    return e
 
 
 def create_workspace(db: Session, owner: User, name: str) -> Workspace:

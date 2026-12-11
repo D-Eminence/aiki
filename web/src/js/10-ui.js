@@ -83,7 +83,7 @@ const themeSeg=()=>`<div class="ak-seg" role="group" aria-label="Theme" style="w
 /* ---------- router ---------- */
 let route={name:'',params:[],q:new URLSearchParams()},lastKey='';
 function parseHash(){const h=location.hash.replace(/^#\/?/,'');const [p,q]=h.split('?');const parts=p.split('/').filter(Boolean).map(decodeURIComponent);return {name:parts[0]||'today',params:parts.slice(1),q:new URLSearchParams(q||'')}}
-function onRoute(){route=parseHash();closePop();if(route.name!=='chat')ui.helperId=null;if(ui.drawer&&route.name!=='todos'&&route.name!=='spaces')closeDrawer();renderCurrent(true)}
+function onRoute(){if(typeof GU!=='undefined'&&GU.on)return;route=parseHash();closePop();if(route.name!=='chat')ui.helperId=null;if(ui.drawer&&route.name!=='todos'&&route.name!=='spaces')closeDrawer();renderCurrent(true)}
 addEventListener('hashchange',onRoute);
 
 /* ---------- shell ---------- */

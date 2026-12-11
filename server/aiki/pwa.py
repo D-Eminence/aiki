@@ -133,6 +133,37 @@ async function fixed(req) {
   return res;
 }
 
+// Web push: a notification arrives even when Aiki is closed. The page only needs to be told when someone taps it.
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (_) { d = {title: 'Aiki', body: e.data ? e.data.text() : ''}; }
+  e.waitUntil((async () => {
+    // someone looking at Aiki right now already sees it inside the app (a test notification is always shown)
+    const wins = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    if (!d.force && wins.some(w => w.visibilityState === 'visible' && w.focused)) return;
+    await self.registration.showNotification(d.title || 'Aiki', {
+      body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
+      data: {url: d.url || '/?app=1'}, requireInteraction: d.urgency === 'high',
+    });
+  })());
+});
+
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const target = new URL((e.notification.data && e.notification.data.url) || '/?app=1', location.origin);
+  if (target.origin !== location.origin) return;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    const mine = wins.find(w => new URL(w.url).origin === location.origin);
+    if (mine) {
+      try { await mine.focus(); } catch (_) {}
+      try { await mine.navigate(target.href); } catch (_) {}
+      return;
+    }
+    await self.clients.openWindow(target.href);
+  })());
+});
+
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;

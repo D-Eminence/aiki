@@ -377,6 +377,7 @@ class Call(Base):
     ended_by: Mapped[str | None] = mapped_column(String(80), nullable=True)  # a name, or "everyone left"
     most_people: Mapped[int] = mapped_column(Integer, default=0)
     recording_id: Mapped[str | None] = mapped_column(String(32), nullable=True)  # set while a recording is running
+    pin_enc: Mapped[str | None] = mapped_column(String(200), nullable=True)  # the PIN outside guests type to get in (encrypted: the host can read it again)
 
     __table_args__ = (Index("ix_calls_ws_status", "workspace_id", "status"), Index("ix_calls_ws_created", "workspace_id", "created_at"))
 
@@ -465,3 +466,46 @@ class CallReaction(Base):
     at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     __table_args__ = (Index("ix_call_reactions_call", "call_id", "id"),)
+
+
+class CallInvite(Base):
+    """An email address the host invited to a meeting. A person already in the workspace joins from the link; anyone else needs the PIN."""
+    __tablename__ = "call_invites"
+    call_id: Mapped[str] = mapped_column(ForeignKey("calls.id", ondelete="CASCADE"), primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), default="outside")  # member | outside
+    user_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    sends: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PushSubscription(Base):
+    """A browser or phone that agreed to get push notifications from Aiki (one row per device)."""
+    __tablename__ = "push_subscriptions"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("ps"))
+    user_id: Mapped[str] = mapped_column(String(32), index=True)
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    ua: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_ok_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    fails: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PushSent(Base):
+    """Which reminders were already pushed to whom, so a reminder goes out once ("digest:2026-12-11", "meet10:<call>", "chat:<room>:<post>")."""
+    __tablename__ = "push_sent"
+    user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+
+
+class PushKey(Base):
+    """The server's own key pair for web push (VAPID). Made the first time it is needed, so nothing has to be set up by hand."""
+    __tablename__ = "push_keys"
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    public: Mapped[str] = mapped_column(String(200))
+    private_enc: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)

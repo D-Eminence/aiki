@@ -3,6 +3,8 @@
    Served by the Aiki server it signs in, syncs with the server and lets the server run helpers and routines. */
 const SRV={on:false,cfg:null,user:null,workspaces:[],ready:false,online:true,fromCopy:false,authMsg:''};
 class ApiError extends Error{constructor(status,code,message,body){super(message);this.status=status;this.code=code||'error';this.body=body||null;this.friendly=message}}
+/* A guest on a meeting (someone outside the workspace who typed the PIN) has no account: their pass goes with every call-room request instead */
+const GUEST={pass:'',wid:'',cid:''};
 let _refresh=null;
 function refreshSession(){
   if(_refresh)return _refresh;
@@ -12,6 +14,7 @@ function refreshSession(){
 const NO_REFRESH=/^\/api\/auth\/(login|signup|refresh|forgot|reset|verify|resend)\b/;
 async function apiRaw(method,path,body,o={}){
   const opt={method,credentials:'same-origin',headers:{'X-Requested-With':'aiki-web'}};
+  if(GUEST.pass&&path.startsWith('/api/w/'))opt.headers['X-Meet-Pass']=GUEST.pass;
   if(o.keepalive)opt.keepalive=true;
   if(typeof FormData!=='undefined'&&body instanceof FormData)opt.body=body;
   else if(typeof Blob!=='undefined'&&body instanceof Blob){opt.headers['content-type']='application/octet-stream';opt.body=body}
@@ -19,7 +22,7 @@ async function apiRaw(method,path,body,o={}){
   let r;
   try{r=await fetch(path,opt)}catch(e){setOnline(false);throw new ApiError(0,'offline','You are offline. Your changes are kept on this device and will sync when you are back online.')}
   setOnline(true);
-  if(r.status===401&&!o.retried&&!NO_REFRESH.test(path)){
+  if(r.status===401&&!o.retried&&!GUEST.pass&&!NO_REFRESH.test(path)){
     if(await refreshSession())return apiRaw(method,path,body,{...o,retried:true});
     sessionLost();
   }

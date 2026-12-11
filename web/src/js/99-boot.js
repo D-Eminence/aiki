@@ -39,6 +39,8 @@ async function bootServer(cfg){
   try{me=await GET('/api/auth/me')}catch(e){if(e instanceof ApiError&&e.status===0){if(!(await bootFromCopy()))renderOffline();return}}
   addEventListener('hashchange',()=>{if(SRV.on)handleReturnParams()});
   route=parseHash();
+  /* someone outside the workspace opening the link from a meeting invitation: name and PIN, no account */
+  if(route.name==='meet'&&route.params[0]){await bootGuest(route.params[0]);return}
   /* coming back from "Continue with Google": the server put the result in the address (?g=reason, ?joined=workspace, ?gnote=...) */
   const gerr=route.q.get('g'),joined=route.q.get('joined'),gnote=route.q.get('gnote');
   if(gerr||joined||gnote){history.replaceState(null,'',location.pathname+(me?'#/today':'#/'));route=parseHash()}

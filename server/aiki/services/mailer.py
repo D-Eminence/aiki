@@ -109,3 +109,23 @@ def notice(to: str, title: str, body: str, path: str = "/#/inbox"):
     url = link(path)
     send(to, title, f"{title}\n\n{body}\n\nOpen Aiki: {url}",
          _wrap(title, f"<p>{html.escape(body).replace(chr(10), '<br>')}</p>", ("Open Aiki", url)))
+
+
+def meeting_invite(to: str, host: str, title: str, when: str, call_id: str, *, pin: str | None, member: bool, agenda: str = "", workspace: str = ""):
+    """The email a meeting invitation goes out as. Someone in the workspace opens the meeting in Aiki; anyone else gets the guest link and the PIN."""
+    name = title or "a meeting"
+    if member:
+        url = link(f"/?app=1#/call/{call_id}")
+        extra = f"\n\nAgenda:\n{agenda}" if agenda else ""
+        send(to, f"{host} invited you to {name}", f"{host} invited you to {name} in {workspace or 'your workspace'}.\n\nWhen: {when}{extra}\n\nOpen the meeting in Aiki (you join with one click, no PIN):\n{url}",
+             _wrap("You are invited to a meeting", f"<p><strong>{html.escape(host)}</strong> invited you to <strong>{html.escape(name)}</strong>.</p><p>When: {html.escape(when)}</p>"
+                   + (f'<p style="white-space:pre-wrap">{html.escape(agenda)}</p>' if agenda else ""), ("Open the meeting", url)))
+        return
+    url = link(f"/#/meet/{call_id}")
+    box = ('<p style="font-size:32px;letter-spacing:8px;font-weight:700;background:#f1f2f9;border-radius:10px;padding:14px 18px;'
+           f'display:inline-block;margin:8px 0">{html.escape(pin or "")}</p>')
+    extra = f"\n\nAgenda:\n{agenda}" if agenda else ""
+    send(to, f"{host} invited you to {name}", f"{host} invited you to {name}.\n\nWhen: {when}{extra}\n\nJoin from any browser, no account needed. Open this link, type your name and this PIN:\nPIN: {pin}\n{url}\n\nThe PIN is from {host}. Do not share it.",
+         _wrap("You are invited to a meeting", f"<p><strong>{html.escape(host)}</strong> invited you to <strong>{html.escape(name)}</strong>.</p><p>When: {html.escape(when)}</p>"
+               + (f'<p style="white-space:pre-wrap">{html.escape(agenda)}</p>' if agenda else "")
+               + f"<p>Open the link, type your name and this PIN. No account needed.</p>{box}", ("Join the meeting", url)))

@@ -13,6 +13,9 @@ button{cursor:pointer}
 .app>.ak-sidebar{grid-area:side;width:auto;height:100%;overflow-y:auto}
 .main{grid-area:main;overflow-y:auto;min-width:0;position:relative;outline:0}
 .main.fixed{overflow:hidden}
+/* a meeting guest sees only the call: no sidebar, no workspace */
+.gapp{display:block;height:100vh;height:100dvh;position:relative}
+.gapp>.main{height:100%}
 .app>.ak-tabbar{grid-area:tab;display:none}
 .page{max-width:var(--measure-page);margin:0 auto;padding:var(--space-5) var(--space-5) 96px}
 .sidebar-top{display:flex;align-items:center;gap:var(--space-1)}
@@ -296,6 +299,9 @@ a.ak-btn,a.ak-pill,a.ak-chip,a.ak-nav,.ak-thread-li{text-decoration:none}
 input[type=date],input[type=time],input[type=datetime-local]{min-width:0;max-width:100%}
 @supports (-webkit-touch-callout:none){input[type=date],input[type=time],input[type=datetime-local]{-webkit-appearance:none;appearance:none;display:block;min-height:var(--tap-min);line-height:24px;text-align:left}input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and-time-value,input[type=datetime-local]::-webkit-date-and-time-value{text-align:left;min-height:24px}}
 /* new meeting: quick times and the error under the date field */
+.cl-pin{display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap}
+.cl-pin .grow{min-width:0}
+.cl-pinv{font-size:28px;font-weight:700;letter-spacing:6px;font-variant-numeric:tabular-nums;line-height:1.3}
 .cl-quick{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .cl-quick .ak-btn{white-space:normal;text-align:left;height:auto}
 .cl-err{color:var(--danger);font-weight:600}

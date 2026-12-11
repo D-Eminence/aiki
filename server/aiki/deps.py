@@ -52,16 +52,38 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
 
 class Ctx:
-    def __init__(self, ws: Workspace, user: User, role: str):
+    def __init__(self, ws: Workspace, user: User, role: str, visitor: bool = False):
         self.ws, self.user, self.role = ws, user, role
+        self.visitor = visitor   # a guest from outside the workspace who got into one meeting with its PIN
 
     @property
     def rank(self) -> int:
         return store.ROLE_RANK[self.role]
 
+    def need_call(self):
+        """Taking part in a meeting: anyone in the workspace (not a workspace guest), or an outside guest holding a pass for it."""
+        if not self.visitor:
+            self.need("member")
+
     def need(self, role: str):
         if self.rank < store.ROLE_RANK[role]:
             raise HTTPException(403, detail={"code": "forbidden", "message": "You do not have permission to do that."})
+
+
+def meet_ctx(wid: str, cid: str, request: Request, db: Session = Depends(get_db)) -> Ctx:
+    """For the parts of a meeting that people on the call use. A person in the workspace comes in as usual; a guest from outside comes in with the
+    pass they got by typing the PIN, which only works for that one meeting."""
+    tok = request.headers.get("x-meet-pass")
+    if not tok:
+        return workspace_ctx(wid, current_user(request, db), db)
+    from .services import meetings
+    p = meetings.read_pass(tok)
+    if not p or p["c"] != cid or p["w"] != wid:
+        raise HTTPException(401, detail={"code": "meet_pass", "message": "Your guest pass has expired. Enter the PIN again."})
+    ws = db.get(Workspace, wid)
+    if not ws:
+        raise HTTPException(404, detail={"code": "not_found", "message": "Meeting not found."})
+    return Ctx(ws, meetings.guest_user(p), "guest", visitor=True)
 
 
 def workspace_ctx(wid: str, user: User = Depends(current_user), db: Session = Depends(get_db)) -> Ctx:

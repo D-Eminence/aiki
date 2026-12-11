@@ -59,7 +59,7 @@ function clWire(s,others){
   clStartLoop(s);clKeepAwake(s);
   if(!CL.tick)CL.tick=setInterval(clTick,1000)}
 /* start a call from a chat (roomId) or with chosen people, or join one that is going on (joinId) */
-async function clEnter({roomId,people,kind='video',title,agenda,scheduledFor,joinId,callKind}){
+async function clEnter({roomId,people,emails,kind='video',title,agenda,scheduledFor,joinId,callKind}){
   if(!SRV.on||!tkCanWrite())return null;
   if(CL.s&&!CL.s.over){if(joinId&&CL.s.id===joinId){go('/call/'+joinId);return CL.s}toast('You are already on a call. Leave it first.','err');go('/call/'+CL.s.id);return null}
   if(!clSupported()){dialog({title:'Calls need a newer browser',body:'<p style="margin:0">This browser cannot use a microphone and camera for calls. Open Aiki in a recent Chrome, Edge, Firefox or Safari.</p>',actions:[{label:'Close',kind:'ghost'}]});return null}
@@ -69,7 +69,7 @@ async function clEnter({roomId,people,kind='video',title,agenda,scheduledFor,joi
   let r;
   try{
     if(joinId)r=await POST(WU('/calls/'+encodeURIComponent(joinId)+'/join'),{sid});
-    else{r=await POST(WU('/calls'),{roomId:roomId||null,people:people||[],kind:want,title:title||'',agenda:agenda||'',scheduledFor:scheduledFor||null,sid});
+    else{r=await POST(WU('/calls'),{roomId:roomId||null,people:people||[],emails:emails||[],kind:want,title:title||'',agenda:agenda||'',scheduledFor:scheduledFor||null,sid});
       if(r.existing)r=await POST(WU('/calls/'+encodeURIComponent(r.call.id)+'/join'),{sid})}
   }catch(e){[media.atrack,media.vtrack].forEach(t=>{try{t&&t.stop()}catch(x){}});errToast(e);return null}
   if(scheduled||r.call.status==='scheduled'){toast('Meeting set up.');CL.det[r.call.id]=null;go('/call/'+r.call.id);return null}
@@ -105,7 +105,7 @@ async function clPoll(s){
       if(r.recording&&r.recording.id!==was&&r.recording.by!==tkMe()&&!document.hidden)toast(r.recording.byName+' started recording this call.');
       if(r.notes!==s.notesN){s.notesN=r.notes;clLoadDetail(s)}}
   }catch(e){s.fail++;if(s.fail>=3&&!s.offline){s.offline=true;clPaint()}
-    if(e&&(e.status===404||e.status===403)){clOver(s,'You can no longer take part in this call.');again=false}}
+    if(e&&(e.status===404||e.status===403||(s.guest&&e.status===401))){clOver(s,'You can no longer take part in this call.');again=false}}
   if(again&&CL.s===s&&!s.over){clPaint();s.timer=setTimeout(()=>clPoll(s),s.fast>now()?1000:2500)}}
 async function clLoadDetail(s){
   try{const d=await GET(clU(s,'/calls/'+encodeURIComponent(s.id)));if(CL.s!==s)return;s.notes=d.notes;s.notesN=d.notes.length;s.recordings=d.recordings;s.call=d.call;s.host=d.host;clPaint()}catch(e){}}
@@ -266,7 +266,7 @@ function clTeardown(s){
   for(const t of Object.values(s.tiles))t.remove();s.tiles={}}
 function clOver(s,msg){
   if(s.over)return;
-  const finish=()=>{clTeardown(s);s.over=msg;clPaint();clFloat();if(route.name==='call'&&route.params[0]===s.id)renderCurrent();else toast(msg)};
+  const finish=()=>{clTeardown(s);s.over=msg;clPaint();clFloat();if(s.guest)guRender();else if(route.name==='call'&&route.params[0]===s.id)renderCurrent();else toast(msg)};
   if(s.rec)clRecStop(s).then(finish);else finish()}
 async function clLeave(s,opts={}){
   if(!s||s.over)return;
@@ -274,6 +274,7 @@ async function clLeave(s,opts={}){
   clTeardown(s);s.over=opts.msg||'You left the call.';
   try{await POST(clU(s,'/calls/'+encodeURIComponent(s.id)+'/leave'),{})}catch(e){}
   CL.s=null;CL.det[s.id]=null;clFloat();
+  if(s.guest){GU.left=s.over;GU.phase='over';guRender();guPoll();return}
   if(route.name==='call'&&route.params[0]===s.id)renderCurrent(true);}
 A.clLeave=()=>{const s=CL.s;if(!s)return;
   if(s.host&&Object.values(s.peers).length&&s.call.status==='live'){

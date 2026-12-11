@@ -25,6 +25,8 @@ Read this before you launch.
 | Team work: reviews with star ratings, streaks, penalties, files on to-dos, policies to agree to | Built and tested (server tests and a two-person browser test). Penalty amounts in naira are **records only**: Aiki never collects money |
 | Team chat | Built and tested (server tests, browser tests with several people) |
 | Calls and meetings (audio and video, screen sharing, hands, reactions, chat, notes, recording) | Built and tested with real browsers on this machine using a fake camera and microphone (real WebRTC between three browsers, one a phone-sized screen; ten people on one call with eight of them as stand-ins that send no sound or picture). **Not tested across the real internet, between real phones, on real mobile networks or with a TURN relay.** Some networks need the relay (`CALL_TURN_*`) |
+| Meeting invitations by email, guests from outside with a PIN | Built and tested (server tests, and a browser test with a guest on a phone-sized screen, a member and a host) |
+| Web push notifications and reminders | Built and tested up to the push service: the message is encrypted and signed as the standards say (the standard's own worked example is a test) and the sending, reminder and opt-out rules are tested. **Delivery through Google's, Apple's and Mozilla's push services was not tested** (this machine cannot reach them) |
 | Claude helper with tools (to-dos, files, routines, email drafts) | Built. Tested against a **scripted fake of the Claude API**, not the live one |
 | Routines on a schedule, results to Inbox | Built and tested (claiming, no double runs). Real scheduled runs need a Claude key |
 | Gmail (send only, after the person approves each email), Calendar (events, read only), Drive (only the files the person picks in Google's file picker) | Built. Tested against a **fake Google**, not the live one. The real Google Picker has never been opened from here, because this workspace cannot reach Google |
@@ -380,6 +382,31 @@ file signature, up to the usual upload size). Everyone in the workspace can open
   browser's own screen picker is the only part that is not tested here.
 - **Meetings and calendars.** A meeting set up for later has an *Add to Google Calendar* button (a link that opens Google Calendar with the title, time and agenda filled in) and a
   calendar file for Apple, Outlook and others. Neither needs a Google permission. Aiki does not ask how long a meeting is, so the calendar entry is half an hour.
+- **Invite by email, and guests from outside.** The host types email addresses in *New meeting* (or later, on the meeting page: *Invite by email*). Someone who is in the
+  workspace gets a link and joins with one click, no PIN. Anyone else gets a link (`/#/meet/<meeting>`) and a 6-digit PIN the host can read, copy and renew on the meeting page
+  (`POST /calls/{id}/invite`, `/pin`, `/remove`). On that link a guest types a name and the PIN (10 tries per device per 10 minutes, 40 per meeting an hour, so a PIN cannot be guessed),
+  waits in a lobby until the host has started the meeting, and joins the same call screen without an account. Their pass (12 hours) works for that one meeting only: they can talk,
+  see, chat and raise a hand, but cannot open notes, recordings, the workspace or anything else, and show as "Name (guest)". The host can remove a guest (who cannot get back in with
+  that pass); a new PIN stops the old one for new people but does not remove anyone already inside. The PIN is per meeting. A guest can sign in instead if they turn out to be in the workspace.
+
+## Notifications when Aiki is closed (web push)
+
+A person turns it on once per device in *Settings > Notifications > When Aiki is closed* (phone, laptop, any browser that supports it); a *Send a test* button checks it, and signing
+out turns it off for that device. It is standard Web Push, written in the server (`services/push.py`, RFC 8291/8292), so there is nothing to install or pay for: the server makes
+its own key pair the first time it is needed and keeps it in the database, so **no environment variables or dashboard settings are involved**. Messages only go to addresses of real
+push services (Google, Mozilla, Apple, Microsoft); a person keeps at most 8 devices. iPhones and iPads allow it only for Aiki added to the Home Screen (Share, Add to Home Screen).
+
+What arrives, always at once: a new team chat message, work given to you, a meeting invitation, a call or meeting that starts, a new Inbox item. What arrives from time to time
+(`services/reminders.py`, run by the scheduler tick, so on Vercel it needs the same Supabase Cron call that runs routines):
+- a **morning summary** (about 8 AM their time): to-dos due today, overdue work, work waiting for your review, unread chat, new Inbox items, meetings today. Nothing is sent when there is nothing to say;
+- an **afternoon nudge** (about 3 PM) if work due today, overdue, or waiting for your review is still open;
+- a heads-up **an hour before** and **10 minutes before** a meeting you are invited to;
+- **chat you have not read** after 10 minutes (one reminder an hour at most, however many rooms).
+
+Each reminder is recorded (`push_sent`) before it is sent, so it goes out once even with several servers or a late tick. People switch reminders off as a whole or one kind at a time
+(`notif.remind`, `remindDigest`, `remindWork`, `remindMeet`, `remindChat`), the main *Notifications* switch turns everything off, and quiet hours (10 PM to 7 AM) still apply.
+Limits: delivery through Google's, Apple's and Mozilla's services cannot be tested from this machine, so the tests check the encrypted message, the signing and the sending rules, and a
+browser test signs a device up against a pretend push service. A reminder is only as punctual as the scheduler tick (30 seconds with Supabase Cron).
 
 ## Admin dashboard and speed
 
@@ -443,7 +470,7 @@ cd web && python build.py                                        # offline-app t
 
 pip install playwright && playwright install chromium            # browser tests of the whole product
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
-for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home t20_talk t21_calls t22_big_call t23_screenshare; do python $t.py; done
+for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home t20_talk t21_calls t22_big_call t23_screenshare t31_meeting_guest_push; do python $t.py; done
 # t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
 # t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library; t18_drive_picker.py needs a server started with `GOOGLE_READ_ACCESS=false GOOGLE_PICKER_KEY=AIzaSyE2eKey GOOGLE_PROJECT_NUMBER=123456789012` and walks Drive through choosing, using and removing files with a fake picker; t19_back_home.py covers going Back after Google sign-up and the way home; t20_talk.py covers team chat; t21_calls.py runs three real browsers (one a phone) through a call with fake camera and microphone, checking real sound and picture, hands, reactions, chat, notes, recording and the call record; t22_big_call.py puts ten people on one call; t23_screenshare.py has three real browsers share a screen (a moving picture drawn on a canvas stands in for the browser's own screen picker);
 # fit_audit.py opens every screen at ten device sizes and reports anything cut off or too small to tap (add `quick` for four sizes). (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)

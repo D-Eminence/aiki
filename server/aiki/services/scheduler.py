@@ -108,8 +108,13 @@ def tick() -> dict:
     for ws_id, rid, due in claimed:
         late = store.now_ms() - due
         runtime.background(POOL, _run_safe, ws_id, rid, late > MISSED_AFTER_MS, False, None)
-    from . import scoring
-    return {"routines": len(claimed), "deadlines": scoring.run_deadlines()}
+    from . import reminders, scoring
+    out = {"routines": len(claimed), "deadlines": scoring.run_deadlines()}
+    try:
+        out["reminders"] = reminders.run().get("reminders", 0)   # morning summary, nudges, meetings about to start, unread chat (push)
+    except Exception:  # noqa: BLE001
+        log.exception("reminders failed")
+    return out
 
 
 def housekeeping() -> dict:
