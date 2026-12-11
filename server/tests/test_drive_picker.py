@@ -9,9 +9,12 @@ import pytest
 from helpers import set_plan
 from test_agent import FakeClaude, text, tool, wait_done, send  # noqa: F401
 from test_google import FakeGoogle, g, connect, finish, reading, revoked  # noqa: F401
+from sqlalchemy import text
+
+from aiki.db import engine
 from aiki.services import agent, google
 
-FILE_SCOPE = "openid email https://www.googleapis.com/auth/drive.file"
+FILE_SCOPE = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/drive.file"  # as Google writes it back
 FILES = {
     "pick1doc123": {"id": "pick1doc123", "name": "Product plan", "mimeType": "application/vnd.google-apps.document"},
     "pick2sheet1": {"id": "pick2sheet1", "name": "Budget 2027", "mimeType": "application/vnd.google-apps.spreadsheet"},
@@ -333,3 +336,19 @@ def test_the_picker_page_has_its_own_policy_and_the_app_keeps_its_strict_one(me,
     from aiki.main import _csp
     app_csp = _csp("<script>var a=1</script>")
     assert "google" not in app_csp and "frame-src 'self' blob:" in app_csp
+
+
+def test_a_connection_saved_the_way_google_really_writes_its_scopes_can_open_the_picker(me, picker):
+    """Google reports the email permission as its long address (userinfo.email), not "email". Treating only the short name as harmless
+    refused every real Drive connection with "This Drive connection does not use the file picker"."""
+    connect_drive(me, picker)
+    with engine().begin() as c:
+        c.execute(text("update connections set scopes=:s where app_id='gdrive'"),
+                  {"s": "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/drive.file"})
+    r = me.c.post(me.url("/apps/gdrive/picker"))
+    assert r.status_code == 200 and r.json()["token"].startswith("ya29."), r.text
+    # something wider than the picked files is still refused, so the picker page can never use its token for anything else
+    with engine().begin() as c:
+        c.execute(text("update connections set scopes=:s where app_id='gdrive'"),
+                  {"s": "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.send"})
+    assert me.c.post(me.url("/apps/gdrive/picker")).status_code == 400

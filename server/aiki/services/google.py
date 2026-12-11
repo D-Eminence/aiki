@@ -30,6 +30,9 @@ from ..security import decrypt, encrypt, sign, unsign
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+# Who the person is, not what Aiki may touch. Google reports "email" back as its full address, so both forms are listed: comparing only
+# the short names refused every real Drive connection, because a real token comes back as "openid https://www.googleapis.com/auth/userinfo.email ...".
+IDENTITY_SCOPES = {"openid", "email", "profile", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"}
 USERINFO = "https://openidconnect.googleapis.com/v1/userinfo"
 API = {"gmail": "https://gmail.googleapis.com/gmail/v1/users/me", "gcal": "https://www.googleapis.com/calendar/v3", "gdrive": "https://www.googleapis.com/drive/v3"}
 DRIVE_ALL = "https://www.googleapis.com/auth/drive.readonly"
@@ -387,7 +390,7 @@ def picker_token(db: Session, conn: Connection) -> str:
     """A short-lived access token for the browser's file picker. Only given for a connection that holds nothing wider than
     drive.file, so the page that shows the picker can never use it to read the rest of the Drive or to touch Gmail."""
     granted = set((conn.scopes or "").split())
-    if drive_access(conn) != "picked" or DRIVE_ALL in granted or granted - {DRIVE_FILE, "openid", "email", "profile"}:
+    if drive_access(conn) != "picked" or DRIVE_ALL in granted or granted - {DRIVE_FILE} - IDENTITY_SCOPES:
         raise GoogleError("This Drive connection does not use the file picker.")
     return access_token(db, conn)
 

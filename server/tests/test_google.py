@@ -27,7 +27,7 @@ class FakeGoogle:
                 if self.refresh_fails:
                     return httpx.Response(400, json={"error": "invalid_grant"})
                 return httpx.Response(200, json={"access_token": "ya29.refreshed", "expires_in": 3600})
-            scope = self.scopes if self.scopes is not None else " ".join(["openid", "email"] + google.app_scopes(self.app))  # what the consent screen was asked for
+            scope = self.scopes if self.scopes is not None else " ".join(["openid", "https://www.googleapis.com/auth/userinfo.email"] + google.app_scopes(self.app))  # what the consent screen was asked for, written the way Google writes it back
             return httpx.Response(200, json={"access_token": "ya29.first", "refresh_token": "1//refresh", "expires_in": 3600, "scope": scope})
         if "openidconnect" in u:
             return httpx.Response(200, json={"email": "amina@gmail.com"})
