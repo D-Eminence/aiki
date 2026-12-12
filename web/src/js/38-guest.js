@@ -83,6 +83,7 @@ A.guEnter=async f=>{
   catch(e){done();GU.err=(e&&e.message)||'That did not work. Try again.';guRender();const p=$('#gu_p');p&&p.focus()}};
 
 A.guJoin=async el=>{
+  clPrime();
   if(GU.busy||!GU.me)return;GU.busy=true;GU.err='';
   const want=el.dataset.k==='audio'?'audio':'video',sid=clSid();
   const media=await clMedia(want);

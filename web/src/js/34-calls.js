@@ -29,7 +29,7 @@ const clName=(s,uid)=>{const p=(s.people||[]).find(x=>x.uid===uid)||s.known[uid]
 const clInCall=()=>!!CL.s&&!CL.s.over;
 
 /* ---------- microphone and camera ---------- */
-const CL_AUDIO={echoCancellation:true,noiseSuppression:true,autoGainControl:true};
+const CL_AUDIO={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:{ideal:1}};   // a voice is one channel: half the data of two
 const CL_VIDEO={width:{ideal:640},height:{ideal:360},frameRate:{ideal:24,max:30},facingMode:'user'};
 async function clMedia(kind){
   const out={atrack:null,vtrack:null,why:'',unsupported:false};
@@ -62,6 +62,7 @@ function clWire(s,others){
   if(!CL.tick)CL.tick=setInterval(clTick,1000)}
 /* start a call from a chat (roomId) or with chosen people, or join one that is going on (joinId) */
 async function clEnter({roomId,people,emails,kind='video',title,agenda,scheduledFor,joinId,callKind}){
+  clPrime();
   if(!SRV.on||!tkCanWrite())return null;
   if(CL.s&&!CL.s.over){if(joinId&&CL.s.id===joinId){go('/call/'+joinId);return CL.s}toast('You are already on a call. Leave it first.','err');go('/call/'+CL.s.id);return null}
   if(!clSupported()){dialog({title:'Calls need a newer browser',body:'<p style="margin:0">This browser cannot use a microphone and camera for calls. Open Aiki in a recent Chrome, Edge, Firefox or Safari.</p>',actions:[{label:'Close',kind:'ghost'}]});return null}
@@ -136,14 +137,36 @@ function clSyncPeople(s){
       if(now()-s.seen[p.uid]>9000){delete s.seen[p.uid];clPeerNew(s,p.uid,p.name,'',tkMe()<p.uid,true)}}  // they never called us: call them
     else delete s.seen[p.uid]}}
 
+/* ---------- getting the sound out of the phone ---------- */
+/* A browser only plays sound for a page the person has touched, and Safari and iPhones want that for each audio element on its own. Sound that
+   arrives from another person long after the tap used to be held back ("tap to hear everyone"). So the audio elements are made and started at the
+   moment of the tap (joining, starting, answering, or any tap on the call screen), kept in a small pool, and handed to each person who joins: they
+   are already allowed to play, so what they say is heard as soon as it arrives. */
+const CLA={pool:[]};
+function clAudioMake(){const a=document.createElement('audio');a.autoplay=true;a.setAttribute('playsinline','');a.srcObject=new MediaStream();clMediaBox().appendChild(a);CLA.pool.push(a);return a}
+function clPrime(){   // call this straight from a tap, before anything is awaited
+  try{if(!CLA.pool.length)for(let i=0;i<6;i++)clAudioMake();
+    for(const a of CLA.pool)if(a.paused)a.play().catch(()=>{})}catch(e){}}
+function clAudioTake(){let a=CLA.pool.find(x=>!x._busy);if(!a)a=clAudioMake();a._busy=true;if(!a.isConnected)clMediaBox().appendChild(a);return a}
+function clAudioFree(a){try{a.onpause=null;a.pause();a.srcObject=new MediaStream();a._busy=false;if(!a.isConnected)clMediaBox().appendChild(a)}catch(e){}}
+const clAudioOk=s=>Object.values(s.peers).every(p=>!p.stream.getAudioTracks().length||!p.audioEl.paused);
+/* try again for every voice that is not playing; the notice goes away by itself as soon as the sound is really playing */
+function clHeal(s){
+  if(!s||s.over)return;
+  for(const p of Object.values(s.peers))if(p.audioEl.paused&&p.stream.getAudioTracks().length)p.audioEl.play().catch(()=>{});
+  for(const v of document.querySelectorAll('.cl-tile video'))if(v.paused&&v.srcObject)v.play().catch(()=>{});
+  if(s.needTap)setTimeout(()=>{if(CL.s===s&&!s.over&&s.needTap&&clAudioOk(s)){s.needTap=false;clPaint()}},400)}
+/* a touch, a click or a key anywhere in the page counts as the tap the browser wants */
+for(const ev of ['pointerdown','touchend','click','keydown'])document.addEventListener(ev,()=>{const s=CL.s;if(!s||s.over)return;clPrime();if(s.needTap||!clAudioOk(s))clHeal(s)},{capture:true,passive:true});
+
 /* ---------- one connection to one other person ---------- */
 function clPeerNew(s,uid,name,sid,polite,offer){
   if(s.peers[uid])return s.peers[uid];
   const pc=new RTCPeerConnection({iceServers:s.ice});
-  const audioEl=document.createElement('audio');audioEl.autoplay=true;audioEl.setAttribute('playsinline','');
-  audioEl.addEventListener('pause',()=>{if(CL.s===s&&!s.over&&audioEl.srcObject)audioEl.play().catch(()=>{})});   // another app or an alert paused the sound: start it again
+  const audioEl=clAudioTake();
+  audioEl.onpause=()=>{if(CL.s===s&&!s.over&&audioEl.srcObject)audioEl.play().catch(()=>{})};   // another app or an alert paused the sound: start it again
   const p={uid,name,sid:sid||'',pc,polite,making:false,ignore:false,stream:new MediaStream(),audioEl,q:Promise.resolve(),state:'connecting',since:now(),restarts:0};
-  s.peers[uid]=p;clMediaBox().appendChild(audioEl);audioEl.srcObject=p.stream;
+  s.peers[uid]=p;audioEl.srcObject=p.stream;
   pc.ontrack=e=>{
     const vs=clVids(p);if(e.track.kind==='video'&&vs.length>1&&e.transceiver===vs[1]){e.track.onunmute=e.track.onmute=()=>{clPaintStage();clPipSource(s)};clPaintStage();clPipSource(s);return}   // the second picture on the line is a shared screen, not a camera
     if(!p.stream.getTracks().includes(e.track))p.stream.addTrack(e.track);
@@ -170,7 +193,7 @@ const clScrTx=p=>clVids(p)[1]||null;
 function clDrop(s,uid){
   const p=s.peers[uid];if(!p)return;delete s.peers[uid];clearTimeout(p.fixT);
   try{p.pc.ontrack=p.pc.onicecandidate=p.pc.onnegotiationneeded=p.pc.onconnectionstatechange=null;p.pc.close()}catch(e){}
-  try{p.audioEl.srcObject=null;p.audioEl.remove()}catch(e){}
+  clAudioFree(p.audioEl);
   const t=s.tiles[uid];if(t){t.remove();delete s.tiles[uid]}
   clPaint()}
 function clSend(s,p,kind,body){
@@ -349,7 +372,7 @@ async function clKeepAwake(s){try{if(navigator.wakeLock){s.lock=await navigator.
 function clAway(s){if(s&&!s.over&&SRV.on)apiRaw('POST',clU(s,'/calls/'+encodeURIComponent(s.id)+'/away'),{},{keepalive:true}).catch(()=>{})}
 async function clBack(s){
   clKeepAwake(s);for(const v of document.querySelectorAll('.cl-tile video'))v.play().catch(()=>{});
-  for(const p of Object.values(s.peers)){p.audioEl.play().catch(()=>{});if(['disconnected','failed'].includes(p.pc.connectionState)){try{p.pc.restartIce()}catch(e){}}}
+  clHeal(s);for(const p of Object.values(s.peers)){if(['disconnected','failed'].includes(p.pc.connectionState)){try{p.pc.restartIce()}catch(e){}}}
   // a phone may have stopped the microphone while the screen was off: ask for it again and put it back on every connection
   if(s.atrack&&s.atrack.readyState==='ended'){try{const st=await navigator.mediaDevices.getUserMedia({audio:CL_AUDIO}),t=st.getAudioTracks()[0];if(t){t.enabled=s.mic;s.atrack=t;
     for(const p of Object.values(s.peers)){const x=p.pc.getTransceivers().find(y=>y.receiver&&y.receiver.track&&y.receiver.track.kind==='audio');if(x&&x.sender)x.sender.replaceTrack(t).catch(()=>{});}
@@ -478,6 +501,7 @@ async function clRecStop(s){
 /* ---------- a once-a-second tick for clocks, and the little bar that follows you around the app ---------- */
 function clTick(){
   const s=CL.s;
+  if(s&&!s.over&&s.needTap)clHeal(s);
   if(s&&!s.over){const t=$('#cl-timer');if(t)t.textContent=clDur((now()-s.started)/1000);const f=$('#cl-ftime');if(f)f.textContent=clDur((now()-s.started)/1000)}
   const soon=clMeta().soon.some(x=>x.at-now()<15*60000);
   if(!s&&!soon&&!clMeta().live.length&&CL.tick){clearInterval(CL.tick);CL.tick=null}
@@ -548,7 +572,7 @@ async function clTunePeer(s,p){
       else if(k==='video'){   // the camera: lighter on a weak line, switched off (voice only) on a very slow one
         if(lv>=2)e.active=false;
         else Object.assign(e,{active:true},lv===1?{maxBitrate:Math.min(q.v,120000),scaleResolutionDownBy:Math.max(q.d,2),maxFramerate:Math.min(q.f,12)}:{maxBitrate:q.v,scaleResolutionDownBy:q.d,maxFramerate:q.f})}
-      else{e.maxBitrate=lv?Math.min(q.a,24000):q.a;try{e.priority='high';e.networkPriority='high'}catch(x){}}   // the voice always goes first
+      else{e.maxBitrate=lv>=2?16000:lv?Math.min(q.a,24000):q.a;try{e.priority='high';e.networkPriority='high';e.adaptivePtime=true}catch(x){}}   // the voice always goes first; on a slow line it goes in longer, fewer packets
       await t.sender.setParameters(prm)}catch(e){}}}
 
 /* ---------- a slow or lossy line: a lighter picture first, then voice only, and back again when the line recovers ---------- */
@@ -567,9 +591,24 @@ function clGrade(m,cam,level){
   if(m.loss>=.25||m.rtt>=1.5||(lowBw&&m.bw<=90000))return 2;
   if(m.loss>=.08||m.rtt>=.6||(lowBw&&m.bw<=250000))return 1;
   return 0}
+/* What comes IN: when the line delivers a voice late or with gaps, hold back a little more of it before playing, so speech is smooth instead of choppy
+   (it costs a moment of delay). Goes back to normal after about 16 seconds of a good line. */
+async function clJitter(s){
+  for(const p of Object.values(s.peers)){
+    if(p.pc.connectionState!=='connected')continue;
+    const rx=p.pc.getReceivers().find(r=>r.track&&r.track.kind==='audio');if(!rx||!('jitterBufferTarget' in rx))continue;
+    let jit=0,lost=0,got=0,seen=false;
+    try{(await p.pc.getStats()).forEach(r=>{if(r.type==='inbound-rtp'&&r.kind==='audio'){seen=true;jit=r.jitter||0;lost=r.packetsLost||0;got=r.packetsReceived||0}})}catch(e){continue}
+    if(!seen)continue;
+    const dl=Math.max(0,lost-(p.jl||0)),dg=Math.max(0,got-(p.jg||0));p.jl=lost;p.jg=got;
+    const frac=dl+dg>0?dl/(dl+dg):0,want=(jit>.08||frac>.1)?600:(jit>.03||frac>.03)?300:0,cur=p.jbt||0;
+    if(want>cur){p.jbt=want;p.jbCalm=0}
+    else if(want<cur){p.jbCalm=(p.jbCalm||0)+1;if(p.jbCalm>=4){p.jbt=want;p.jbCalm=0}}
+    else p.jbCalm=0;
+    try{rx.jitterBufferTarget=p.jbt||null}catch(e){}}}
 async function clAdapt(s){
   if(s.adapting||s.over)return;s.adapting=true;
-  try{const m=await clMeasure(s),n=s.net||(s.net={level:0,worse:0,better:0}),g=clGrade(m,s.cam,n.level),calm=!m||(m.loss<.04&&m.rtt<.4);
+  try{clJitter(s).catch(()=>{});const m=await clMeasure(s),n=s.net||(s.net={level:0,worse:0,better:0}),g=clGrade(m,s.cam,n.level),calm=!m||(m.loss<.04&&m.rtt<.4);
     if(g>n.level){n.worse++;n.better=0;if(n.worse>=2)clNetLevel(s,n.level+1)}      // two bad readings in a row (about 8 seconds)
     else if(g<n.level&&calm){n.better++;n.worse=0;if(n.better>=5)clNetLevel(s,n.level-1)}   // and a good stretch of about 20 seconds before it steps back up
     else{n.worse=n.better=0}}
