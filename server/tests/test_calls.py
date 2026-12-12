@@ -749,3 +749,71 @@ def test_vouching_is_throttled_so_a_busy_call_does_not_write_on_every_poll(team)
         amina.c.get(amina.url(f"/calls/{cid}/poll"), params={"link": uid(tunde)})
     with session_scope() as db:
         assert db.get(CallPerson, (cid, uid(tunde))).last_seen_at == before   # fresh enough: nothing was written
+
+
+# ------------------------------------------------------------------ Cloudflare relay logins
+CF_ANSWER = {"iceServers": [{"urls": ["stun:stun.cloudflare.com:3478"]},
+                            {"urls": ["turn:turn.cloudflare.com:3478?transport=udp", "turns:turn.cloudflare.com:443?transport=tcp"], "username": "cf-user", "credential": "cf-pass"}]}
+
+
+class _Resp:
+    def __init__(self, data, code=201): self.data, self.code = data, code
+    def raise_for_status(self):
+        if self.code >= 400: raise RuntimeError("bad status")
+    def json(self): return self.data
+
+
+def test_cloudflare_relay_logins_are_fetched_by_the_server_cached_and_never_leak_the_secret(team, monkeypatch):
+    from aiki.services import calls as svc
+    amina, tunde = team["amina"], team["tunde"]
+    s = get_settings()
+    monkeypatch.setattr(s, "call_cloudflare_turn_key_id", "key123")
+    monkeypatch.setattr(s, "call_cloudflare_turn_secret", "cf-secret-token")
+    monkeypatch.setitem(svc._CF, "servers", None); monkeypatch.setitem(svc._CF, "at", 0.0); monkeypatch.setitem(svc._CF, "retry", 0.0)
+    seen = []
+    def fake_post(url, headers=None, json=None, timeout=None):
+        seen.append((url, headers, json)); return _Resp(CF_ANSWER)
+    monkeypatch.setattr(svc.httpx, "post", fake_post)
+    rid = dm(amina, tunde)
+    out = start(amina, roomId=rid)
+    relay = [x for x in out["ice"] if x.get("username")][0]
+    assert relay["username"] == "cf-user" and relay["credential"] == "cf-pass" and "turn:turn.cloudflare.com:3478?transport=udp" in relay["urls"]
+    assert out["options"]["relay"] is True and "cf-secret-token" not in json.dumps(out) and "key123" not in json.dumps(out)
+    assert seen[0][0].endswith("/v1/turn/keys/key123/credentials/generate-ice-servers") and seen[0][1]["Authorization"] == "Bearer cf-secret-token" and seen[0][2] == {"ttl": 86400}
+    # one login serves everyone for hours: starting another call does not ask Cloudflare again
+    amina.c.post(amina.url(f"/calls/{out['call']['id']}/end"))
+    start(amina, roomId=rid)
+    assert len(seen) == 1
+
+
+def test_when_cloudflare_cannot_be_reached_the_other_relay_is_used_and_it_is_not_hammered(team, monkeypatch):
+    from aiki.services import calls as svc
+    amina, tunde = team["amina"], team["tunde"]
+    s = get_settings()
+    monkeypatch.setattr(s, "call_cloudflare_turn_key_id", "key123")
+    monkeypatch.setattr(s, "call_cloudflare_turn_secret", "cf-secret-token")
+    monkeypatch.setattr(s, "call_turn_urls", "turn:relay.example.com:3478")
+    monkeypatch.setattr(s, "call_turn_username", "u"); monkeypatch.setattr(s, "call_turn_credential", "p")
+    monkeypatch.setitem(svc._CF, "servers", None); monkeypatch.setitem(svc._CF, "at", 0.0); monkeypatch.setitem(svc._CF, "retry", 0.0)
+    n = []
+    def down(*a, **k):
+        n.append(1); raise svc.httpx.ConnectError("no route")
+    monkeypatch.setattr(svc.httpx, "post", down)
+    rid = dm(amina, tunde)
+    out = start(amina, roomId=rid)
+    relay = [x for x in out["ice"] if x.get("username")][0]
+    assert relay["urls"] == ["turn:relay.example.com:3478"] and relay["username"] == "u"
+    amina.c.post(amina.url(f"/calls/{out['call']['id']}/end"))
+    start(amina, roomId=rid)
+    assert len(n) == 1                                   # it waits a minute before trying again
+    # an answer with no login in it counts as a failure too
+    monkeypatch.setitem(svc._CF, "retry", 0.0)
+    monkeypatch.setattr(svc.httpx, "post", lambda *a, **k: _Resp({"iceServers": [{"urls": ["stun:stun.cloudflare.com:3478"]}]}))
+    assert svc.cloudflare_ice() == []
+
+
+def test_cloudflare_alone_counts_as_a_relay_on_the_privacy_page(client, monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "call_cloudflare_turn_key_id", "key123")
+    monkeypatch.setattr(s, "call_cloudflare_turn_secret", "cf-secret-token")
+    assert "relay server is needed" in client.get("/privacy").text

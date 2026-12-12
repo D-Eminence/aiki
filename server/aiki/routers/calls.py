@@ -81,7 +81,7 @@ def history(before: int | None = None, limit: int = 30, ids: str = "", c: Ctx = 
 
 def options(uid: str) -> dict:
     s = get_settings()
-    return {"max": s.call_max_people, "recordings": s.call_recordings, "relay": bool([u for u in s.call_turn_urls.split(",") if u.strip()])}
+    return {"max": s.call_max_people, "recordings": s.call_recordings, "relay": calls.relay_on()}
 
 
 # ------------------------------------------------------------------ start

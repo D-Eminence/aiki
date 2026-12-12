@@ -152,7 +152,7 @@ def _talk_and_calls(s) -> dict:
     """The privacy page must describe team chat and calls exactly as this server runs them (calls and recordings can be switched off; the STUN helper is the operator's choice)."""
     stun = [u.strip() for u in (s.call_stun_urls or "").split(",") if u.strip()]
     google_stun = any("google.com" in u for u in stun)
-    relay = bool((s.call_turn_urls or "").strip())
+    relay = bool((s.call_turn_urls or "").strip()) or bool((s.call_cloudflare_turn_key_id or "").strip() and (s.call_cloudflare_turn_secret or "").strip())
     calls = (f'<li><strong>Calls and meetings:</strong> every call or meeting keeps a permanent record that the people who could see the call can open: who was invited, who joined and left and for how long, the notes people added the messages typed during the call, and who shared their screen and for how long (not what was on it). Nobody can edit or delete that record, and an administrator cannot open a private one-to-one call they were not on. '
              f'Sound, picture and shared screens go directly between the devices of the people on the call and are not stored on our servers'
              + (", except when a relay server is needed to connect two devices, which passes the encrypted stream along without keeping it" if relay else "")

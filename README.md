@@ -164,6 +164,7 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `CALL_MAX_PEOPLE` | Most people on one call. Default `12`. Everyone sends video to everyone, so past about 12 a phone or home connection runs out |
 | `CALL_STUN_URLS` | Comma-separated STUN servers the devices use to find each other. Default is two free Google ones (Google learns the devices' IP addresses; set your own to avoid that) |
 | `CALL_TURN_URLS`, `CALL_TURN_USERNAME`, `CALL_TURN_CREDENTIAL` | An optional relay (TURN) for people whose network blocks direct connections (some offices, schools and mobile networks). Leave empty to run without one |
+| `CALL_CLOUDFLARE_TURN_KEY_ID`, `CALL_CLOUDFLARE_TURN_SECRET` | Cloudflare's managed relay (the first 1,000 GB a month is free): create a TURN key in the Cloudflare dashboard under Realtime, TURN Server. Aiki asks Cloudflare for logins that expire after a day, so the secret never reaches a browser. Used first when set; `CALL_TURN_*` is the fallback |
 | `CALL_TURN_SECRET` | For your own coturn server with `use-auth-secret`: Aiki makes short-lived per-person passwords from this secret instead of using one shared username and password |
 | `CALL_RECORDINGS` | `true` (default) = a person on a call can record it (everyone is told). `false` = nobody can |
 | `CALL_RECORDING_MAX_MB` | One recording stops at this size. Default `300` |

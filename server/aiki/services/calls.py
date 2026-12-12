@@ -9,9 +9,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import time
 from datetime import datetime, timedelta
+from urllib.parse import quote
 
+import httpx
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
@@ -36,12 +39,58 @@ def name_of(u: User) -> str:
 
 
 # ------------------------------------------------------------------ connecting
+log = logging.getLogger("aiki.calls")
+_CF: dict = {"at": 0.0, "servers": None, "retry": 0.0}
+CF_TTL = 86400          # how long a Cloudflare login lasts
+CF_REUSE = 6 * 3600     # one login is shared by everyone for this long, so Cloudflare is asked about four times a day, not once per call
+
+
+def cloudflare_on() -> bool:
+    s = get_settings()
+    return bool(s.call_cloudflare_turn_key_id.strip() and s.call_cloudflare_turn_secret.strip())
+
+
+def relay_on() -> bool:
+    """Is there a relay server for people whose network blocks direct calls?"""
+    s = get_settings()
+    return cloudflare_on() or bool([u for u in s.call_turn_urls.split(",") if u.strip()])
+
+
+def cloudflare_ice() -> list[dict]:
+    """Short-lived relay logins from Cloudflare (called only for signed-in people who are joining a call). [] when not set up or when Cloudflare cannot be reached."""
+    if not cloudflare_on():
+        return []
+    now = time.time()
+    fresh = _CF["servers"] and now - _CF["at"] < CF_TTL - 900
+    if fresh and now - _CF["at"] < CF_REUSE:
+        return _CF["servers"]
+    if now < _CF["retry"]:
+        return _CF["servers"] if fresh else []
+    s = get_settings()
+    try:
+        r = httpx.post(f"https://rtc.live.cloudflare.com/v1/turn/keys/{quote(s.call_cloudflare_turn_key_id.strip(), safe='')}/credentials/generate-ice-servers",
+                       headers={"Authorization": f"Bearer {s.call_cloudflare_turn_secret.strip()}"}, json={"ttl": CF_TTL}, timeout=4.0)
+        r.raise_for_status()
+        servers = [{k: x[k] for k in ("urls", "username", "credential") if k in x} for x in (r.json().get("iceServers") or []) if isinstance(x, dict) and x.get("urls")]
+        if not any(x.get("username") and x.get("credential") for x in servers):
+            raise ValueError("no relay login in the answer")
+        _CF.update(at=now, servers=servers, retry=0.0)
+        return servers
+    except Exception as e:   # never log the secret or the answer
+        log.warning("Cloudflare relay logins could not be fetched (%s); falling back", type(e).__name__)
+        _CF["retry"] = now + 60
+        return _CF["servers"] if fresh else []
+
+
 def ice_servers(uid: str) -> list[dict]:
     s = get_settings()
     out: list[dict] = []
     stun = [u.strip() for u in s.call_stun_urls.split(",") if u.strip()]
     if stun:
         out.append({"urls": stun})
+    cf = cloudflare_ice()
+    if cf:
+        return out + cf
     turn = [u.strip() for u in s.call_turn_urls.split(",") if u.strip()]
     if turn and s.call_turn_secret:
         user = f"{int(time.time()) + 86400}:{uid}"

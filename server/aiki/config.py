@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     call_turn_username: str = ""
     call_turn_credential: str = ""
     call_turn_secret: str = ""
+    # Cloudflare's managed relay: the first 1,000 GB a month is free. Create a TURN key in the Cloudflare dashboard (Realtime, TURN Server) and give its key id
+    # and secret. The server asks Cloudflare for logins that expire after a day, so the secret never reaches a browser. Used first when set; the CALL_TURN_* relay above is the fallback.
+    call_cloudflare_turn_key_id: str = ""
+    call_cloudflare_turn_secret: str = ""
     call_max_people: int = 12  # everyone sends video to everyone (the picture is made smaller as more people join); past about 12 a phone or home connection runs out
     call_recordings: bool = True  # false = nobody can record a call
     call_recording_max_mb: int = 300  # one recording stops at this size (about an hour of a small video call)
