@@ -282,3 +282,36 @@ def test_a_meeting_invite_and_the_start_of_a_meeting_reach_the_people_invited(te
     assert len(sent) == n0 + 1 and "Friday" in inbox_for(sent, dz)[-1]["body"]
     assert a.c.post(a.url(f"/calls/{later}/join"), json={"sid": "h"}).status_code == 200
     assert "started Friday" in inbox_for(sent, dz)[-1]["title"]
+
+
+# ------------------------------------------------------------------ ringing: how fast and how long
+def test_a_call_is_sent_at_high_priority_and_expires_after_a_minute(team, sent):
+    a, t = team["amina"], team["tunde"]
+    dt = Device(); sign_up(t, dt)
+    a.c.post(a.url("/calls"), json={"kind": "video", "title": "Standup", "people": [uid(t)]})
+    ring = [(m, dt.open(m["body"])) for m in sent]
+    ring = [(m, n) for m, n in ring if n.get("kind") == "call"]
+    assert len(ring) == 1
+    m, n = ring[0]
+    assert m["headers"]["Urgency"] == "high" and m["headers"]["TTL"] == "60"   # a phone that was off does not ring a minute late
+    assert "ttl" not in n and n["urgency"] == "high" and n["tag"].startswith("meet-")
+
+
+def test_a_chat_message_is_high_priority_and_marked_as_a_message(team, sent):
+    a, t = team["amina"], team["tunde"]
+    dt = Device(); sign_up(t, dt)
+    rid = a.c.post(a.url("/talk/rooms"), json={"kind": "dm", "members": [uid(t)]}).json()["room"]["id"]
+    assert a.c.post(a.url(f"/talk/rooms/{rid}/posts"), json={"body": "Are you there?"}).status_code == 200
+    (n,) = inbox_for(sent, dt)
+    assert n["kind"] == "message" and n["urgency"] == "high"
+    (m,) = sent
+    assert m["headers"]["Urgency"] == "high" and m["headers"]["TTL"] == "86400"   # a message can wait for a phone that is off
+
+
+def test_work_given_to_someone_is_marked_as_work_and_high_priority(team, sent):
+    a, t = team["amina"], team["tunde"]
+    dt = Device(); sign_up(t, dt)
+    a.push([{"k": "todo", "id": "t_r", "create": {"id": "t_r", "key": "AK-1", "title": "Count the stock", "desc": "", "status": "todo", "priority": "medium",
+             "assignee": {"type": "person", "id": uid(t)}, "due": None, "space": None, "comments": [], "log": [], "created": 1, "updated": 1}}])
+    (n,) = inbox_for(sent, dt)
+    assert n["kind"] == "work" and n["urgency"] == "high"

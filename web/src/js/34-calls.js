@@ -7,6 +7,7 @@ Object.assign(IC,{
   notes:'<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/>',
   hand:'<path d="M8 13V6.5a1.5 1.5 0 013 0V11M11 11V4.5a1.5 1.5 0 013 0V11M14 11V6.5a1.5 1.5 0 013 0V14a6 6 0 01-6 6h-.5a5 5 0 01-4-2L4.2 14.6a1.5 1.5 0 012.3-1.9L8 14"/>',
   smile:'<circle cx="12" cy="12" r="9"/><path d="M8 14.5a4.5 4.5 0 008 0M9 9.5h.01M15 9.5h.01"/>',
+  pip:'<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="11.5" y="11.5" width="7" height="5" rx="1"/>',
   screen:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M9.5 10.5L12 8l2.5 2.5M12 8v5"/>'});
 
 const CL={s:null,det:{},hist:null,histErr:'',dismissed:new Set(),tick:null,more:false};
@@ -50,9 +51,10 @@ function clNewSession(r,media){
   const s={id:c.id,ws:db.cur,sid:r.sid,call:c,ice:r.ice||[],options:r.options||{},host:!!r.host,atrack:media.atrack,vtrack:media.vtrack,mic:!!media.atrack,cam:!!media.vtrack,
     why:media.why,peers:{},tiles:{},known:{},people:r.people||[],notes:r.notes||[],notesN:(r.notes||[]).length,recordings:r.recordings||[],recording:null,rec:null,
     after:0,mafter:0,rafter:r.rmax||0,msgs:(r.messages||[]),chatSeen:0,emojis:r.reactions||['👍','👏','❤️','😂','😮','🎉','🙏','🔥'],reactOpen:false,hand:false,handsSeen:{},lastSay:0,
-    fast:now()+20000,fail:0,sendq:Promise.resolve(),panel:'',timer:null,started:now(),over:null,rejoining:false,paintKey:'',seen:{},needTap:false};
+    fast:now()+20000,fail:0,net:null,sendq:Promise.resolve(),panel:'',timer:null,started:now(),over:null,rejoining:false,paintKey:'',seen:{},needTap:false};
   for(const p of s.people)s.known[p.uid]={name:p.name};
   s.mafter=s.msgs.reduce((a,m)=>Math.max(a,m.id),0);s.chatSeen=s.mafter;
+  clNetStart(s);clMediaSession(s);
   return s}
 function clWire(s,others){
   for(const o of others){s.known[o.uid]={name:o.name};clPeerNew(s,o.uid,o.name,o.sid,tkMe()<o.uid,true)}
@@ -81,11 +83,13 @@ A.clJoin=el=>{const c=clMeta().live.find(x=>x.id===el.dataset.id)||{};clEnter({j
 
 /* ---------- the loop that keeps the call going: who is here, messages from others ---------- */
 function clStartLoop(s){clearTimeout(s.timer);s.timer=setTimeout(()=>clPoll(s),400)}
+/* who this browser is connected to right now, so the server knows they are still on the call even when their own page cannot say so (a locked phone) */
+function clLinkQ(s){const ids=Object.values(s.peers).filter(p=>p.pc.connectionState==='connected').map(p=>p.uid);return ids.length?'&link='+encodeURIComponent(ids.join(',')):''}
 async function clPoll(s){
-  if(CL.s!==s||s.over)return;
-  let again=true;
+  if(CL.s!==s||s.over||s.pollBusy)return;
+  s.pollBusy=true;let again=true;
   try{
-    const r=await GET(clU(s,'/calls/'+encodeURIComponent(s.id)+'/poll?after='+s.after+'&mafter='+s.mafter+'&rafter='+s.rafter));
+    const r=await GET(clU(s,'/calls/'+encodeURIComponent(s.id)+'/poll?after='+s.after+'&mafter='+s.mafter+'&rafter='+s.rafter+(document.hidden?'&away=1':'')+clLinkQ(s)));
     s.fail=0;if(s.offline){s.offline=false;clPaint()}
     for(const g of r.signals){s.after=Math.max(s.after,g.id);clOnSignal(s,g)}
     s.people=r.people;for(const p of r.people)s.known[p.uid]={name:p.name};
@@ -101,12 +105,14 @@ async function clPoll(s){
     else if(!r.on){again=false;clRejoin(s)}
     else{
       clSyncPeople(s);for(const p of Object.values(s.peers))clTunePeer(s,p);
+      if(now()-(s.adaptAt||0)>4000){s.adaptAt=now();clAdapt(s)}
       const was=s.recording&&s.recording.id;s.recording=r.recording;
       if(r.recording&&r.recording.id!==was&&r.recording.by!==tkMe()&&!document.hidden)toast(r.recording.byName+' started recording this call.');
       if(r.notes!==s.notesN){s.notesN=r.notes;clLoadDetail(s)}}
   }catch(e){s.fail++;if(s.fail>=3&&!s.offline){s.offline=true;clPaint()}
     if(e&&(e.status===404||e.status===403||(s.guest&&e.status===401))){clOver(s,'You can no longer take part in this call.');again=false}}
-  if(again&&CL.s===s&&!s.over){clPaint();s.timer=setTimeout(()=>clPoll(s),s.fast>now()?1000:2500)}}
+  s.pollBusy=false;
+  if(again&&CL.s===s&&!s.over){clPaint();s.timer=setTimeout(()=>clPoll(s),s.fast>now()?1000:(document.hidden?5000:2500))}}
 async function clLoadDetail(s){
   try{const d=await GET(clU(s,'/calls/'+encodeURIComponent(s.id)));if(CL.s!==s)return;s.notes=d.notes;s.notesN=d.notes.length;s.recordings=d.recordings;s.call=d.call;s.host=d.host;clPaint()}catch(e){}}
 /* the server dropped us (a long network gap, or the browser slept): come back in with a new session id */
@@ -121,6 +127,7 @@ async function clRejoin(s){
     clStartLoop(s);clPaint()}
   catch(e){s.rejoining=false;if(e&&e.status&&e.status!==0&&e.status<500&&e.status!==429)clOver(s,(e&&e.message)||'The call is not available any more.');else{s.timer=setTimeout(()=>clRejoin(s),3000)}}}
 function clSyncPeople(s){
+  clPipSource(s);
   const me=tkMe(),here=(s.people||[]).filter(p=>p.present&&p.uid!==me);
   for(const id of Object.keys(s.peers))if(!here.some(p=>p.uid===id))clDrop(s,id);
   for(const p of here){
@@ -134,13 +141,14 @@ function clPeerNew(s,uid,name,sid,polite,offer){
   if(s.peers[uid])return s.peers[uid];
   const pc=new RTCPeerConnection({iceServers:s.ice});
   const audioEl=document.createElement('audio');audioEl.autoplay=true;audioEl.setAttribute('playsinline','');
+  audioEl.addEventListener('pause',()=>{if(CL.s===s&&!s.over&&audioEl.srcObject)audioEl.play().catch(()=>{})});   // another app or an alert paused the sound: start it again
   const p={uid,name,sid:sid||'',pc,polite,making:false,ignore:false,stream:new MediaStream(),audioEl,q:Promise.resolve(),state:'connecting',since:now(),restarts:0};
   s.peers[uid]=p;clMediaBox().appendChild(audioEl);audioEl.srcObject=p.stream;
   pc.ontrack=e=>{
-    const vs=clVids(p);if(e.track.kind==='video'&&vs.length>1&&e.transceiver===vs[1]){e.track.onunmute=e.track.onmute=()=>clPaintStage();clPaintStage();return}   // the second picture on the line is a shared screen, not a camera
+    const vs=clVids(p);if(e.track.kind==='video'&&vs.length>1&&e.transceiver===vs[1]){e.track.onunmute=e.track.onmute=()=>{clPaintStage();clPipSource(s)};clPaintStage();clPipSource(s);return}   // the second picture on the line is a shared screen, not a camera
     if(!p.stream.getTracks().includes(e.track))p.stream.addTrack(e.track);
     if(e.track.kind==='audio'){audioEl.srcObject=p.stream;audioEl.play().catch(()=>{s.needTap=true;clPaint()});clMixAdd(s,p)}
-    if(e.track.kind==='video'){p.hasVideo=true;e.track.onunmute=()=>clPaintTiles();e.track.onmute=()=>clPaintTiles()}
+    if(e.track.kind==='video'){p.hasVideo=true;e.track.onunmute=()=>{clPaintTiles();clPipSource(s)};e.track.onmute=()=>{clPaintTiles();clPipSource(s)}}
     clPaintTiles()};
   pc.onicecandidate=e=>{if(e.candidate)clSend(s,p,'ice',{cand:e.candidate})};
   pc.onnegotiationneeded=async()=>{
@@ -197,6 +205,7 @@ async function clHandle(s,p,kind,m){
 /* ---------- microphone, camera ---------- */
 function clSetState(s){
   const me=(s.people||[]).find(p=>p.uid===tkMe());if(me)me.state=Object.assign({},me.state,{mic:s.mic,cam:s.cam,hand:s.hand,handAt:s.hand?((me.state&&me.state.handAt)||now()):null});
+  clMsState(s);
   POST(clU(s,'/calls/'+encodeURIComponent(s.id)+'/state'),{mic:s.mic,cam:s.cam,hand:s.hand}).catch(()=>{})}
 A.clHand=()=>{const s=CL.s;if(!s)return;s.hand=!s.hand;s.handTs=now();clSetState(s);clPaint();clAnnounce(s.hand?'You raised your hand.':'You lowered your hand.')};
 A.clMic=()=>{const s=CL.s;if(!s)return;
@@ -234,7 +243,8 @@ A.clShare=async()=>{
   tr.onended=()=>{if(CL.s===s&&s.screenTrack===tr)clShareStop(s,true)};   // the browser's own "Stop sharing" button
   s.localScr=document.createElement('video');s.localScr.muted=true;s.localScr.setAttribute('playsinline','');s.localScr.srcObject=new MediaStream([tr]);s.localScr.play().catch(()=>{});
   for(const p of Object.values(s.peers))clSendScreen(s,p);
-  clPaint();clAnnounce('You are sharing your screen.')};
+  clPaint();clAnnounce('You are sharing your screen.');
+  if(clPipOk()&&!s.pip)clPip(s,true).then(ok=>{if(!ok&&!s.pipHint&&CL.s===s&&!s.over){s.pipHint=1;toast('Tip: tap Float to keep the people on this call in view while you work in another window.')}})};
 function clSendScreen(s,p){
   const t=clScrTx(p);if(!t)return;
   try{t.direction='sendrecv'}catch(e){}
@@ -249,17 +259,117 @@ function clShareStop(s,tell){
   if(tell)POST(clU(s,'/calls/'+encodeURIComponent(s.id)+'/state'),{mic:s.mic,cam:s.cam,hand:s.hand,share:false}).catch(()=>{});
   if(CL.s===s&&!s.over){clPaint();clAnnounce('You stopped sharing your screen.')}}
 A.clStopShare=el=>{const s=CL.s;if(!s||!el.dataset.u)return;POST(clU(s,'/calls/'+encodeURIComponent(s.id)+'/stop-share'),{uid:el.dataset.u}).then(()=>{const p=(s.people||[]).find(x=>x.uid===el.dataset.u);if(p&&p.state)p.state=Object.assign({},p.state,{share:false});clPaint()}).catch(errToast)};
+/* ---------- picture-in-picture: the call floats above other windows and apps ----------
+   A small always-on-top window shows the person who is talking to you (their camera, or the screen they share). When nobody has a camera on, it
+   shows a card with everyone's name and whether they are muted. Chrome, Edge and Safari do this; it follows the call by itself if people join,
+   leave or switch their camera on or off. The browser's own buttons in that window mute, switch the camera and hang up (see clMediaSession). */
+let CL_PIP_OK=null;
+function clPipOk(){
+  if(CL_PIP_OK!==null)return CL_PIP_OK;
+  try{const v=document.createElement('video');
+    CL_PIP_OK=!!(document.pictureInPictureEnabled&&v.requestPictureInPicture)||!!(v.webkitSetPresentationMode&&(!v.webkitSupportsPresentationMode||v.webkitSupportsPresentationMode('picture-in-picture')))}
+  catch(e){CL_PIP_OK=false}
+  return CL_PIP_OK}
+function clPipSource(s){
+  const P=s&&s.pip;if(!P)return;
+  const me=tkMe();let key='card',tr=null;
+  const sh=s.sharing?null:clSharer(s);
+  if(sh){const p=s.peers[sh.uid],t=p&&clScrTx(p),r=t&&t.receiver.track;if(r&&r.readyState==='live'){key='scr:'+r.id;tr=r}}   // a still screen sends little, so "muted" is not a reason to skip it
+  if(!tr)for(const q of (s.people||[]).filter(x=>x.present&&x.uid!==me&&x.state&&x.state.cam)){
+    const p=s.peers[q.uid],c=p&&clVids(p)[0],r=c&&c.receiver.track;
+    if(r&&r.readyState==='live'&&!r.muted){key='cam:'+r.id;tr=r;break}}
+  if(P.key===key)return;
+  P.key=key;
+  if(tr){clearInterval(P.timer);P.timer=0;P.v.srcObject=new MediaStream([tr])}
+  else{
+    if(!P.cv){P.cv=document.createElement('canvas');P.cv.width=480;P.cv.height=270;P.cs=P.cv.captureStream(2)}
+    clPipCard(s);P.v.srcObject=P.cs;clearInterval(P.timer);P.timer=setInterval(()=>{if(CL.s===s&&!s.over&&s.pip===P)clPipCard(s)},1000)}
+  P.v.play().catch(()=>{})}
+function clPipCard(s){
+  const P=s.pip,cv=P&&P.cv;if(!cv)return;
+  const g=cv.getContext('2d'),W_=cv.width,H_=cv.height,me=tkMe();
+  g.fillStyle='#16151b';g.fillRect(0,0,W_,H_);
+  g.fillStyle='#d9d8e2';g.font='600 15px system-ui,sans-serif';g.textBaseline='middle';g.textAlign='left';
+  let ti=clTitle(s.call)||'Call';if(ti.length>28)ti=ti.slice(0,27)+'…';
+  g.fillText('Aiki · '+ti,14,20);g.textAlign='right';g.fillText(clDur((now()-s.started)/1000),W_-14,20);
+  const here=(s.people||[]).filter(p=>p.present),mine=here.find(p=>p.uid===me),others=here.filter(p=>p.uid!==me);
+  const all=[Object.assign({},mine||{uid:me,name:(db.user&&db.user.name)||'You'},{me:true,mic:s.mic,hand:s.hand}),...others.map(p=>({uid:p.uid,name:p.name,mic:!(p.state&&p.state.mic===false),hand:!!(p.state&&p.state.hand),away:!!(p.state&&p.state.away)}))];
+  const shown=all.length>4?all.slice(0,3):all,more=all.length-shown.length;
+  const n=shown.length+(more?1:0),cols=n<=2?n:2,rows=Math.ceil(n/cols),top=40,gap=8,tw=(W_-gap*(cols+1))/cols,th=(H_-top-gap*(rows+1))/rows;
+  const hue=str=>{let h=0;for(const c of String(str))h=(h*31+c.charCodeAt(0))%360;return h};
+  for(let i=0;i<n;i++){
+    const x=gap+(i%cols)*(tw+gap),y=top+gap+Math.floor(i/cols)*(th+gap);
+    g.fillStyle='#2b2a35';g.beginPath();g.roundRect?g.roundRect(x,y,tw,th,12):g.rect(x,y,tw,th);g.fill();
+    const cx=x+tw/2;
+    if(i>=shown.length){g.fillStyle='#d9d8e2';g.textAlign='center';g.font='600 28px system-ui,sans-serif';g.fillText('+'+more,cx,y+th/2);continue}
+    const q=shown[i],r=Math.min(tw,th)*.26,cy=y+th/2-8;
+    g.fillStyle=`hsl(${hue(q.uid)} 45% 38%)`;g.beginPath();g.arc(cx,cy,r,0,Math.PI*2);g.fill();
+    g.fillStyle='#fff';g.textAlign='center';g.font=`600 ${Math.round(r*.8)}px system-ui,sans-serif`;g.fillText(initials(q.name),cx,cy+1);
+    let nm=q.me?'You':q.name;if(nm.length>16)nm=nm.slice(0,15)+'…';
+    g.font='500 14px system-ui,sans-serif';g.fillStyle='#fff';g.fillText(nm,cx,y+th-24);
+    g.font='12px system-ui,sans-serif';g.fillStyle=q.mic?'#9fe3b4':'#ff9aa0';g.fillText(q.mic?(q.away?'On the call, away':'On the call'):'Muted',cx,y+th-9);
+    if(q.hand){g.font='20px system-ui,sans-serif';g.textAlign='right';g.fillText('✋',x+tw-8,y+18)}}}
+async function clPip(s,auto){
+  if(!s||s.over)return false;
+  if(s.pip){clPipStop(s);return false}
+  if(!clPipOk()){if(!auto)toast('This browser cannot float the call over other windows. Try Chrome, Edge or Safari.','err');return false}
+  const v=document.createElement('video');v.muted=true;v.autoplay=true;v.setAttribute('playsinline','');v.setAttribute('aria-hidden','true');
+  v.style.cssText='position:fixed;left:-9999px;top:0;width:4px;height:4px;opacity:0;pointer-events:none';
+  try{v.autoPictureInPicture=true}catch(e){}
+  document.body.appendChild(v);
+  const P=s.pip={v,key:'',timer:0,cv:null,cs:null};
+  clPipSource(s);
+  try{
+    await v.play().catch(()=>{});
+    if(v.readyState<1)await new Promise(r=>{v.addEventListener('loadedmetadata',r,{once:true});setTimeout(r,2500)});
+    if(s.pip!==P)return false;
+    if(v.requestPictureInPicture&&document.pictureInPictureEnabled)await v.requestPictureInPicture();
+    else if(v.webkitSetPresentationMode)v.webkitSetPresentationMode('picture-in-picture');
+    else throw new Error('no pip');
+  }catch(e){if(s.pip===P)clPipStop(s);if(!auto)toast('Could not float the call here. Try again from the Float button.','err');return false}
+  if(s.pip!==P){clPipStop({pip:P});return false}
+  v.addEventListener('leavepictureinpicture',()=>{if(s.pip===P)clPipStop(s)});
+  v.addEventListener('webkitpresentationmodechanged',()=>{if(s.pip===P&&v.webkitPresentationMode!=='picture-in-picture')clPipStop(s)});
+  clPaint();clAnnounce('The call is floating. Close that window or tap Float to bring it back.');return true}
+function clPipStop(s){
+  const P=s&&s.pip;if(!P)return;s.pip=null;
+  clearInterval(P.timer);
+  try{if(document.pictureInPictureElement===P.v)document.exitPictureInPicture().catch(()=>{});else if(P.v.webkitPresentationMode==='picture-in-picture')P.v.webkitSetPresentationMode('inline')}catch(e){}
+  try{P.cs&&P.cs.getTracks().forEach(t=>t.stop())}catch(e){}
+  try{P.v.srcObject=null;P.v.remove()}catch(e){}
+  if(CL.s===s&&!s.over)clPaint()}
+A.clPip=()=>{const s=CL.s;if(s)clPip(s,false)};
 /* tell people when someone else starts or stops sharing (for screen readers too) */
 function clShareSeen(s){
   const sh=clSharer(s),k=sh?sh.uid:'';
   if(k!==(s.shareSeen||'')){const was=s.shareSeen;s.shareSeen=k;if(k)clAnnounce(sh.name+' is sharing their screen.');else if(was)clAnnounce('The screen share ended.')}}
 async function clKeepAwake(s){try{if(navigator.wakeLock){s.lock=await navigator.wakeLock.request('screen')}}catch(e){}}
-document.addEventListener('visibilitychange',()=>{const s=CL.s;if(!document.hidden&&s&&!s.over){clKeepAwake(s);for(const v of document.querySelectorAll('.cl-tile video'))v.play().catch(()=>{});for(const p of Object.values(s.peers))p.audioEl.play().catch(()=>{})}});
+/* A phone that locks, or someone who looks at another app, must not drop off the call: the page says it is stepping away (the server keeps the
+   person on the call, shown as away, for up to 10 minutes) and, when it is back, checks the connections at once instead of waiting for a timer. */
+function clAway(s){if(s&&!s.over&&SRV.on)apiRaw('POST',clU(s,'/calls/'+encodeURIComponent(s.id)+'/away'),{},{keepalive:true}).catch(()=>{})}
+async function clBack(s){
+  clKeepAwake(s);for(const v of document.querySelectorAll('.cl-tile video'))v.play().catch(()=>{});
+  for(const p of Object.values(s.peers)){p.audioEl.play().catch(()=>{});if(['disconnected','failed'].includes(p.pc.connectionState)){try{p.pc.restartIce()}catch(e){}}}
+  // a phone may have stopped the microphone while the screen was off: ask for it again and put it back on every connection
+  if(s.atrack&&s.atrack.readyState==='ended'){try{const st=await navigator.mediaDevices.getUserMedia({audio:CL_AUDIO}),t=st.getAudioTracks()[0];if(t){t.enabled=s.mic;s.atrack=t;
+    for(const p of Object.values(s.peers)){const x=p.pc.getTransceivers().find(y=>y.receiver&&y.receiver.track&&y.receiver.track.kind==='audio');if(x&&x.sender)x.sender.replaceTrack(t).catch(()=>{});}
+    clMixLocal(s)}}catch(e){}}
+  s.fast=now()+20000;clearTimeout(s.timer);clPoll(s)}
+document.addEventListener('visibilitychange',()=>{const s=CL.s;if(!s||s.over)return;if(document.hidden)clAway(s);else clBack(s)});
+document.addEventListener('freeze',()=>{clAway(CL.s)});
 
+/* tells the phone this is a call, so it treats the sound like one (a notification-bar control, and the screen's lock does not mute the tab as readily) */
+function clMediaSession(s){try{if(!('mediaSession' in navigator))return;navigator.mediaSession.metadata=new MediaMetadata({title:clTitle(s.call),artist:'Aiki call'});navigator.mediaSession.playbackState='playing';
+  for(const [a,f] of [['hangup',()=>{const c=CL.s;if(c&&!c.over)clLeave(c)}],['togglemicrophone',()=>A.clMic()],['togglecamera',()=>A.clCam()],
+    ['enterpictureinpicture',()=>{const c=CL.s;if(c&&!c.over&&!c.pip)return clPip(c,true)}]])   // the browser calls this itself when the person switches to another app or tab during a call
+    {try{navigator.mediaSession.setActionHandler(a,f)}catch(e){}}
+  clMsState(s)}catch(e){}}
+function clMsState(s){try{const m=navigator.mediaSession;if(m.setMicrophoneActive)m.setMicrophoneActive(!!s.mic);if(m.setCameraActive)m.setCameraActive(!!s.cam)}catch(e){}}
 /* ---------- leaving, ending ---------- */
 function clMediaBox(){let b=$('#cl-media');if(!b){b=document.createElement('div');b.id='cl-media';b.hidden=true;document.body.appendChild(b)}return b}
 function clTeardown(s){
-  clearTimeout(s.timer);
+  clearTimeout(s.timer);try{if('mediaSession' in navigator){navigator.mediaSession.metadata=null;navigator.mediaSession.playbackState='none'}}catch(e){}
+  clPipStop(s);
   for(const id of Object.keys(s.peers))clDrop(s,id);
   clStopTracks(s);try{s.lock&&s.lock.release()}catch(e){}
   if(s.mix){try{s.mix.ac.close()}catch(e){}s.mix=null}
@@ -280,7 +390,11 @@ A.clLeave=()=>{const s=CL.s;if(!s)return;
   if(s.host&&Object.values(s.peers).length&&s.call.status==='live'){
     dialog({title:'Leave the call?',body:`<p style="margin:0">Leave and let the others carry on, or end it for everyone.</p>`,actions:[{label:'Stay',kind:'ghost'},{label:'End for everyone',kind:'danger',fn:async()=>{try{await POST(clU(s,'/calls/'+encodeURIComponent(s.id)+'/end'),{})}catch(e){errToast(e);return false}clLeave(s,{msg:'You ended the call.'})}},{label:'Leave',kind:'secondary',fn:()=>{clLeave(s)}}]});return}
   clLeave(s)};
-addEventListener('pagehide',()=>{const s=CL.s;if(s&&!s.over&&SRV.on){try{if(s.rec&&s.rec.mr&&s.rec.mr.state!=='inactive')s.rec.mr.stop()}catch(e){}apiRaw('POST',clU(s,'/calls/'+encodeURIComponent(s.id)+'/leave'),{},{keepalive:true}).catch(()=>{})}});
+addEventListener('pagehide',e=>{const s=CL.s;if(!(s&&!s.over&&SRV.on))return;
+  // On a phone, "page hidden" is also what switching apps or locking the screen looks like, so it is not "leave". Closing the tab on a computer is.
+  if(e.persisted||matchMedia('(pointer:coarse)').matches){clAway(s);return}
+  try{if(s.rec&&s.rec.mr&&s.rec.mr.state!=='inactive')s.rec.mr.stop()}catch(x){}
+  apiRaw('POST',clU(s,'/calls/'+encodeURIComponent(s.id)+'/leave'),{},{keepalive:true}).catch(()=>{})});
 
 /* ---------- recording: the person who presses Record saves a mixed copy; everyone on the call is told ---------- */
 function clMixAdd(s,p){
@@ -390,11 +504,29 @@ function callsMetaChanged(old,cur){
   const had=new Set(((old&&old.live)||[]).map(c=>c.id));
   for(const c of cur.live)if(!had.has(c.id)&&!c.on&&c.by!==tkMe()&&!document.hidden&&!(CL.s&&!CL.s.over))clRing(c);
   if(cur.live.length||cur.soon.length){if(!CL.tick)CL.tick=setInterval(clTick,1000)}
+  if(RING.id){const still=cur.live.find(x=>x.id===RING.id);if(!still||still.on)clRingStop()}   // answered here or on another device, or it ended
   clFloat();refreshChrome();
   if(route.name==='talk'){tkPaintHead();tkPaintThread(false)}
   if(route.name==='calls')renderCurrent();
   if(route.name==='call'&&!(CL.s&&CL.s.id===route.params[0]&&!CL.s.over)){CL.det[route.params[0]]=null;renderCurrent()}}
-function clRing(c){try{if(typeof Notification!=='undefined'&&Notification.permission==='granted'&&document.hidden)new Notification((c.byName||'Someone')+' started a call',{body:c.title||'Open Aiki to join'})}catch(e){}}
+/* A call that starts while Aiki is open and in view rings here (about 25 seconds, two tones made in the browser, no sound file). When Aiki is in the
+   background or closed, the push notification does the ringing instead (see the service worker), so the two never sound together. */
+const RING={ctx:null,iv:null,id:null};
+function ringPrime(){try{if(RING.ctx)return;const AC=window.AudioContext||window.webkitAudioContext;if(AC)RING.ctx=new AC()}catch(e){}}
+/* browsers only let a page make sound after the person has touched it once, so the sound is made ready on the first tap or key press */
+['pointerdown','keydown'].forEach(ev=>document.addEventListener(ev,()=>{ringPrime();try{RING.ctx&&RING.ctx.state==='suspended'&&RING.ctx.resume()}catch(e){}},{once:true,passive:true}));
+function ringOnce(){const c=RING.ctx;if(!c)return;try{const g=c.createGain(),t=c.currentTime;g.gain.value=0;g.connect(c.destination);
+  for(const hz of [440,480]){const o=c.createOscillator();o.type='sine';o.frequency.value=hz;o.connect(g);o.start(t);o.stop(t+1.1)}
+  for(const [a,b] of [[0,.4],[.6,1]]){g.gain.setValueAtTime(0,t+a);g.gain.linearRampToValueAtTime(.18,t+a+.03);g.gain.setValueAtTime(.18,t+b-.03);g.gain.linearRampToValueAtTime(0,t+b)}}catch(e){}}
+function clRingStop(){if(RING.iv)clearInterval(RING.iv);RING.iv=null;RING.id=null}
+function clRing(c){try{
+  const n=(db.settings&&db.settings.notif)||{};
+  if(n.push===false||n.ring===false)return;
+  if(n.quiet){const h=tzParts(now(),db.user.tz).h;if(h>=22||h<7)return}      // the same quiet hours as every other alert
+  clRingStop();ringPrime();if(!RING.ctx)return;
+  try{RING.ctx.state==='suspended'&&RING.ctx.resume()}catch(e){}
+  RING.id=c.id;ringOnce();let k=0;
+  RING.iv=setInterval(()=>{if(++k>=8||document.hidden)clRingStop();else ringOnce()},3000)}catch(e){}}
 
 /* the person opened another workspace: leave the call they were on, and forget what was cached */
 function clWorkspaceChanged(wid){
@@ -406,15 +538,50 @@ const CL_Q=[{v:900000,a:48000,d:1,f:24},{v:500000,a:40000,d:1.25,f:24},{v:260000
 const CL_S=[{v:1500000,f:10,d:1},{v:900000,f:8,d:1},{v:500000,f:6,d:1.25},{v:300000,f:5,d:1.5}];   // a shared screen: sharp, few frames, smaller as more people each need a copy
 const clBucket=n=>n<=3?0:n<=5?1:n<=8?2:3;
 async function clTunePeer(s,p){
-  const n=Math.max(1,(s.people||[]).filter(x=>x.present).length),b=clBucket(n);
-  if(p.tuned===b||p.pc.connectionState!=='connected')return;p.tuned=b;const q=CL_Q[b];
+  const n=Math.max(1,(s.people||[]).filter(x=>x.present).length),b=clBucket(n),lv=(s.net&&s.net.level)||0,key=b+'/'+lv;
+  if(p.tuned===key||p.pc.connectionState!=='connected')return;p.tuned=key;const q=CL_Q[b];
   const scr=clScrTx(p);
   for(const t of p.pc.getTransceivers()){
     const k=t.receiver&&t.receiver.track&&t.receiver.track.kind;if(!k||!t.sender)continue;
-    try{const prm=t.sender.getParameters();if(!prm.encodings||!prm.encodings.length)prm.encodings=[{}];
-      if(k==='video'&&t===scr)Object.assign(prm.encodings[0],{maxBitrate:CL_S[b].v,scaleResolutionDownBy:CL_S[b].d,maxFramerate:CL_S[b].f});
-      else if(k==='video')Object.assign(prm.encodings[0],{maxBitrate:q.v,scaleResolutionDownBy:q.d,maxFramerate:q.f});else prm.encodings[0].maxBitrate=q.a;
+    try{const prm=t.sender.getParameters();if(!prm.encodings||!prm.encodings.length)prm.encodings=[{}];const e=prm.encodings[0];
+      if(k==='video'&&t===scr)Object.assign(e,{maxBitrate:CL_S[b].v,scaleResolutionDownBy:CL_S[b].d,maxFramerate:CL_S[b].f});
+      else if(k==='video'){   // the camera: lighter on a weak line, switched off (voice only) on a very slow one
+        if(lv>=2)e.active=false;
+        else Object.assign(e,{active:true},lv===1?{maxBitrate:Math.min(q.v,120000),scaleResolutionDownBy:Math.max(q.d,2),maxFramerate:Math.min(q.f,12)}:{maxBitrate:q.v,scaleResolutionDownBy:q.d,maxFramerate:q.f})}
+      else{e.maxBitrate=lv?Math.min(q.a,24000):q.a;try{e.priority='high';e.networkPriority='high'}catch(x){}}   // the voice always goes first
       await t.sender.setParameters(prm)}catch(e){}}}
+
+/* ---------- a slow or lossy line: a lighter picture first, then voice only, and back again when the line recovers ---------- */
+const CL_NET_TXT=['','Your connection is weak, so your picture is lighter to keep the call smooth.','Your connection is very slow, so your video is paused and only your voice is sent. Video comes back by itself when the line improves.'];
+async function clMeasure(s){
+  let loss=0,rtt=0,bw=Infinity,seen=false;
+  for(const p of Object.values(s.peers)){
+    if(p.pc.connectionState!=='connected')continue;
+    try{(await p.pc.getStats()).forEach(r=>{
+      if(r.type==='remote-inbound-rtp'&&typeof r.fractionLost==='number'){seen=true;loss=Math.max(loss,r.fractionLost);if(r.roundTripTime)rtt=Math.max(rtt,r.roundTripTime)}
+      else if(r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded'){seen=true;if(r.currentRoundTripTime)rtt=Math.max(rtt,r.currentRoundTripTime);if(r.availableOutgoingBitrate)bw=Math.min(bw,r.availableOutgoingBitrate)}})}catch(e){}}
+  return seen?{loss,rtt,bw}:null}
+/* 0 fine, 1 weak, 2 very slow. The bandwidth estimate only counts while the picture is being sent normally: a lighter or paused picture makes it low by itself. */
+function clGrade(m,cam,level){
+  if(!m)return 0;const lowBw=cam&&level===0&&m.bw<Infinity;
+  if(m.loss>=.25||m.rtt>=1.5||(lowBw&&m.bw<=90000))return 2;
+  if(m.loss>=.08||m.rtt>=.6||(lowBw&&m.bw<=250000))return 1;
+  return 0}
+async function clAdapt(s){
+  if(s.adapting||s.over)return;s.adapting=true;
+  try{const m=await clMeasure(s),n=s.net||(s.net={level:0,worse:0,better:0}),g=clGrade(m,s.cam,n.level),calm=!m||(m.loss<.04&&m.rtt<.4);
+    if(g>n.level){n.worse++;n.better=0;if(n.worse>=2)clNetLevel(s,n.level+1)}      // two bad readings in a row (about 8 seconds)
+    else if(g<n.level&&calm){n.better++;n.worse=0;if(n.better>=5)clNetLevel(s,n.level-1)}   // and a good stretch of about 20 seconds before it steps back up
+    else{n.worse=n.better=0}}
+  finally{s.adapting=false}}
+function clNetLevel(s,lv){
+  const n=s.net;n.level=lv;n.worse=n.better=0;
+  for(const p of Object.values(s.peers))p.tuned=null;
+  for(const p of Object.values(s.peers))clTunePeer(s,p);
+  clAnnounce(lv>0?CL_NET_TXT[lv]:'Your connection is better, so video is back to normal.');clPaint()}
+/* start lighter when the browser already says the line is slow (Data Saver, 2G, 3G) */
+function clNetStart(s){try{const c=navigator.connection||{},t=c.effectiveType||'';
+  const lv=/(^|-)2g$/.test(t)?2:(c.saveData||t==='3g')?1:0;s.net={level:lv,worse:0,better:0}}catch(e){s.net={level:0,worse:0,better:0}}}
 
 /* ---------- hands, reactions ---------- */
 function clAnnounce(text){const l=$('#cl-live');if(l){l.textContent='';setTimeout(()=>{l.textContent=text},30)}}

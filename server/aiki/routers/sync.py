@@ -34,7 +34,7 @@ def push(body: PushIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Se
     cursor = c.ws.change_seq
     db.commit()
     for n in notices:   # people who were just given work hear about it even with Aiki closed
-        webpush.notify([n["to"]], n["title"], n["body"], n["url"], tag=n.get("tag"))
+        webpush.notify([n["to"]], n["title"], n["body"], n["url"], tag=n.get("tag"), urgent=True, kind="work")
     if purge:
         from ..services.storage import get_storage
         for k in purge:

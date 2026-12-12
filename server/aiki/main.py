@@ -65,6 +65,55 @@ async def lifespan(app: FastAPI):
     scheduler.stop()
 
 
+class GzipJson:
+    """ASGI middleware: compresses the JSON the app talks in (a busy workspace's first download is hundreds of KB of repeating text, about a
+    tenth of that once squeezed, which is seconds on a phone connection). Only JSON from /api/, only for callers that ask for gzip, only
+    whole 200 answers: file downloads, partial content, live event streams and anything already encoded are left exactly as they are."""
+    MIN = 1024
+    LEVEL = 5
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("method") == "HEAD" or not scope.get("path", "").startswith("/api/"):
+            return await self.app(scope, receive, send)
+        if not any(k == b"accept-encoding" and b"gzip" in v.lower() for k, v in scope.get("headers") or []):
+            return await self.app(scope, receive, send)
+        held: dict | None = None
+        parts: list[bytes] = []
+        passthrough = False
+
+        async def wrapped(message):
+            nonlocal held, passthrough
+            if passthrough:
+                return await send(message)
+            if message["type"] == "http.response.start":
+                h = {k.lower(): v for k, v in message.get("headers") or []}
+                if message.get("status") == 200 and h.get(b"content-type", b"").startswith(b"application/json") and b"content-encoding" not in h and b"content-range" not in h:
+                    held = message
+                    return
+                passthrough = True
+                return await send(message)
+            if message["type"] == "http.response.body" and held is not None:
+                parts.append(message.get("body", b""))
+                if message.get("more_body", False):
+                    return
+                body = b"".join(parts)
+                headers = [(k, v) for k, v in held.get("headers") or [] if k.lower() not in (b"content-length",)]
+                if len(body) >= self.MIN:
+                    body = gzip.compress(body, self.LEVEL)
+                    vary = b", ".join([v for k, v in headers if k.lower() == b"vary"] + [b"Accept-Encoding"])
+                    headers = [(k, v) for k, v in headers if k.lower() != b"vary"] + [(b"content-encoding", b"gzip"), (b"vary", vary)]
+                headers.append((b"content-length", str(len(body)).encode()))
+                passthrough = True
+                await send(dict(held, headers=headers))
+                return await send({"type": "http.response.body", "body": body, "more_body": False})
+            return await send(message)
+
+        await self.app(scope, receive, wrapped)
+
+
 class StreamLargeResponses:
     """ASGI middleware for Vercel, which refuses buffered responses over 4.5 MB but accepts streamed ones. Responses
     bigger than LIMIT (a large first sync, a big file) are sent as a stream: no Content-Length, body in pieces."""
@@ -184,7 +233,7 @@ def create_app() -> FastAPI:
 
     from .landing import landing_response, wants_app
     from .routers import admin, apps, auth, billing, calls, chat, files, google_signin, internal, legal, meet, meta, push, sync, team, talk, workspaces, account
-    from . import pwa
+    from . import fontsplit, pwa
     for r in (auth.router, workspaces.router, sync.router, files.router, chat.router, apps.router, billing.router, meta.router, account.router,
               internal.router, google_signin.router, legal.router, pwa.router, team.router, talk.router, calls.router, meet.router, push.router, admin.router):
         app.include_router(r)
@@ -197,17 +246,35 @@ def create_app() -> FastAPI:
 
     _page: dict = {}
 
+    def _load_page() -> bool:
+        """Have the app page ready (built, fonts taken out, compressed). False when the web app was never built."""
+        m = _web_version(s)
+        if m is None:
+            return False
+        if _page.get("m") != m:
+            html = fontsplit.split(s.web_path.read_text(encoding="utf-8") if s.web_path.exists() else _build_from_src())
+            body = html.encode("utf-8")
+            _page.update(m=m, html=html, csp=_csp(html), etag='"' + hashlib.sha1(body).hexdigest()[:20] + '"', body=body, gz=gzip.compress(body, 6))
+        return True
+
+    @app.get("/fonts/{name}")
+    def font_file(name: str):
+        """One of the app's fonts, as it was taken out of the page. The name is a fingerprint of the content, so it never changes: kept forever."""
+        if not fontsplit.NAME.match(name):
+            raise HTTPException(404, detail={"code": "not_found", "message": "Not found."})
+        if name not in fontsplit.FILES:
+            _load_page()   # another copy of the server may have been the one to serve the page
+        raw = fontsplit.FILES.get(name)
+        if raw is None:
+            raise HTTPException(404, detail={"code": "not_found", "message": "Not found."})
+        return Response(raw, media_type="font/woff2", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
         if not wants_app(request):
             return landing_response()
-        m = _web_version(s)
-        if m is None:
+        if not _load_page():
             return HTMLResponse("<h1>Aiki server is running</h1><p>The web app has not been built. Run <code>python build.py</code> in the web folder.</p>", status_code=200)
-        if _page.get("m") != m:
-            html = s.web_path.read_text(encoding="utf-8") if s.web_path.exists() else _build_from_src()
-            body = html.encode("utf-8")
-            _page.update(m=m, html=html, csp=_csp(html), etag='"' + hashlib.sha1(body).hexdigest()[:20] + '"', body=body, gz=gzip.compress(body, 6))
         h = {"Content-Security-Policy": _page["csp"], "Cache-Control": "no-cache", "ETag": _page["etag"], "Vary": "Accept-Encoding", "X-Aiki-Page": "app"}
         # "no-cache" means: ask first. With the ETag the answer to "is my copy still the newest?" is a few bytes, not the whole 800 KB app.
         if _page["etag"] in [t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")]:
@@ -228,6 +295,7 @@ def create_app() -> FastAPI:
         raise HTTPException(404, detail={"code": "not_found", "message": "Not found."})
 
     from .runtime import RequestClock
+    app.add_middleware(GzipJson)   # inside StreamLargeResponses: that one measures what is actually sent
     if s.is_serverless:
         app.add_middleware(StreamLargeResponses)
     app.add_middleware(RequestClock)

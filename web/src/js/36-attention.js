@@ -43,8 +43,8 @@ function attItems(t0=now()){
     const kind=given?'work':self?'self':'shared',by=given?assignerOf(t):null;
     add({key:'w'+t.id,kind:'work',icon:'todo',id:t.id,act:'openTodo',title:t.title,at,left,
       sub:`${t.key} · ${given?'from '+(by?(by.id==='me'?'you':by.name):'someone'):self?'your own to-do':'for everyone'}`,
-      sev:left==null?'ok':sevOf(left),pen:left==null||kind==='shared'?'':attPenalty(kind==='self'?'self':'work',left<=0,!!t.penLate),
-      penShort:kind==='shared'?'':attPenShort(kind==='self'?'self':'work'),recorded:!!t.penLate,nodl:left==null})}
+      sev:left==null?'ok':sevOf(left),pen:left==null||kind==='shared'?'':attPenalty(kind==='self'?'self':'work',left<=0,!!t.penLate)+(given&&t.penalty?` ${left<=0?'The penalty set on it':'The person who gave it also set'}: ${penText(t.penalty)}.`:''),
+      penShort:kind==='shared'?'':attPenShort(kind==='self'?'self':'work')+(given&&t.penalty?' · '+penText(t.penalty):''),recorded:!!t.penLate,nodl:left==null})}
   for(const t of reviewQueue())add({key:'r'+t.id,kind:'review',icon:'star',id:t.id,act:'openReviewFor',title:'Review: '+t.title,sev:'soon',
     sub:`${(assigneeOf(t.assignee)||{}).name||'Someone'} handed it in ${ago(t.submittedAt||t.updated)}`,btn:'Review'});
   for(const p of policiesToAgree()){

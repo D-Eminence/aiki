@@ -17,6 +17,20 @@ async function buildCheck(){
 function buildWatch(){
   buildCheck();
   if(!BN.timer){BN.timer=setInterval(()=>{if(!document.hidden)buildCheck()},300000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)buildCheck()})}}
+/* Start-up used to ask one thing at a time: "is there a server?", then "who is signed in?", then "give me the workspace". On a slow connection each step
+   waits a full round trip for the one before it. The three questions do not depend on each other for a returning person (this device remembers
+   which workspace was open), so they are asked together, quietly. The real steps below use the answers when they came back fine and ask again the
+   normal way when they did not, so nothing about signing in, expired sessions or other accounts on the same device changes. */
+const EARLY={me:null,snap:null,wid:''};
+function earlyStart(){
+  if(location.protocol==='file:'||typeof fetch!=='function')return;
+  try{
+    if(localStorage.getItem('aiki.logout'))return;
+    const ask=p=>fetch(p,{credentials:'same-origin',headers:{'X-Requested-With':'aiki-web'}}).then(r=>r.ok?r.json():null).catch(()=>null);
+    EARLY.me=ask('/api/auth/me');
+    const wid=localStorage.getItem('aiki.lastws'),h=location.hash||'';
+    if(wid&&/^[\w-]{1,64}$/.test(wid)&&!/^#\/(meet|invite)\//.test(h)){EARLY.wid=wid;EARLY.snap=ask('/api/w/'+encodeURIComponent(wid)+'/snapshot')}
+  }catch(e){EARLY.me=EARLY.snap=null}}
 async function detectServer(){
   if(location.protocol==='file:')return null;
   try{
@@ -36,7 +50,7 @@ async function bootServer(cfg){
   /* a sign-out made while offline could not reach the server: finish it now */
   try{if(localStorage.getItem('aiki.logout')){await POST('/api/auth/logout',{});localStorage.removeItem('aiki.logout')}}catch(e){if(!(e instanceof ApiError&&e.status===0))try{localStorage.removeItem('aiki.logout')}catch(_){}}
   let me=null;
-  try{me=await GET('/api/auth/me')}catch(e){if(e instanceof ApiError&&e.status===0){if(!(await bootFromCopy()))renderOffline();return}}
+  try{me=(EARLY.me&&await EARLY.me)||await GET('/api/auth/me');EARLY.me=null}catch(e){EARLY.me=null;if(e instanceof ApiError&&e.status===0){if(!(await bootFromCopy()))renderOffline();return}}
   addEventListener('hashchange',()=>{if(SRV.on)handleReturnParams()});
   route=parseHash();
   /* someone outside the workspace opening the link from a meeting invitation: name and PIN, no account */
@@ -65,6 +79,7 @@ function bootOffline(){
   renderCurrent();
   setTimeout(schedTick,1500)}
 async function boot(){
+  earlyStart();
   const cfg=await detectServer();
   if(cfg)await bootServer(cfg);else bootOffline();
   if(cfg)buildWatch()}

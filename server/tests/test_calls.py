@@ -643,3 +643,109 @@ def test_a_meeting_has_a_calendar_file_only_people_who_can_see_it_can_download(t
     assert zainab.c.get(zainab.url(f"/calls/{cid}/calendar.ics")).status_code == 404   # not invited, not visible
     assert amina.c.post(amina.url(f"/calls/{cid}/cancel")).status_code == 200
     assert "STATUS:CANCELLED" in amina.c.get(amina.url(f"/calls/{cid}/calendar.ics")).text
+
+
+# ------------------------------------------------------------------ a locked phone stays on the call
+def test_someone_who_steps_away_stays_on_the_call_and_comes_back_without_a_new_join(team):
+    amina, tunde = team["amina"], team["tunde"]
+    cid = start(amina, people=[uid(tunde)])["call"]["id"]
+    join(amina, cid, "a1"); join(tunde, cid, "t1")
+    # an ordinary silent person is gone after half a minute...
+    stale(cid, tunde, 60)
+    assert not next(p for p in poll(amina, cid)["people"] if p["uid"] == uid(tunde))["present"]
+    join(tunde, cid, "t2")
+    # ...but one whose phone said it was stepping away is still there, shown as away
+    assert tunde.c.post(tunde.url(f"/calls/{cid}/away")).status_code == 200
+    stale(cid, tunde, 300)
+    p = next(p for p in poll(amina, cid)["people"] if p["uid"] == uid(tunde))
+    assert p["present"] and p["state"].get("away")
+    assert poll(amina, cid)["status"] == "live"
+    # coming back: the next poll clears "away" and they carry on, with no new join
+    time.sleep(3.2)                                     # a poll sent just before the page went away may arrive late and is ignored for 3 seconds
+    r = poll(tunde, cid)
+    assert r["on"] is True
+    p = next(p for p in poll(amina, cid)["people"] if p["uid"] == uid(tunde))
+    assert p["present"] and not p["state"].get("away")
+
+
+def test_away_runs_out_after_half_an_hour_when_nobody_is_connected_to_them(team):
+    amina, tunde = team["amina"], team["tunde"]
+    cid = start(amina, people=[uid(tunde)])["call"]["id"]
+    join(amina, cid, "a1"); join(tunde, cid, "t1")
+    tunde.c.post(tunde.url(f"/calls/{cid}/away"))
+    stale(cid, tunde, 1700)
+    assert next(p for p in poll(amina, cid)["people"] if p["uid"] == uid(tunde))["present"]   # still inside the half hour
+    stale(cid, tunde, 2000)
+    assert not next(p for p in poll(amina, cid)["people"] if p["uid"] == uid(tunde))["present"]
+
+
+def test_a_page_in_the_background_that_keeps_polling_stays_marked_away(team):
+    amina, tunde = team["amina"], team["tunde"]
+    cid = start(amina, people=[uid(tunde)])["call"]["id"]
+    join(amina, cid, "a1"); join(tunde, cid, "t1")
+    r = tunde.c.get(tunde.url(f"/calls/{cid}/poll"), params={"away": 1})
+    assert r.status_code == 200
+    time.sleep(3.2)
+    tunde.c.get(tunde.url(f"/calls/{cid}/poll"), params={"away": 1})
+    p = next(p for p in poll(amina, cid)["people"] if p["uid"] == uid(tunde))
+    assert p["state"].get("away")
+
+
+def test_a_call_with_only_an_away_person_left_does_not_end(team):
+    amina, tunde = team["amina"], team["tunde"]
+    cid = start(amina, people=[uid(tunde)])["call"]["id"]
+    join(amina, cid, "a1"); join(tunde, cid, "t1")
+    amina.c.post(amina.url(f"/calls/{cid}/away"))
+    stale(cid, amina, 400)
+    assert poll(tunde, cid)["status"] == "live"
+
+
+def test_leaving_on_purpose_is_immediate_even_when_away(team):
+    amina, tunde = team["amina"], team["tunde"]
+    cid = start(amina, people=[uid(tunde)])["call"]["id"]
+    join(amina, cid, "a1"); join(tunde, cid, "t1")
+    tunde.c.post(tunde.url(f"/calls/{cid}/away"))
+    assert tunde.c.post(tunde.url(f"/calls/{cid}/leave")).status_code == 200
+    assert not next(p for p in poll(amina, cid)["people"] if p["uid"] == uid(tunde))["present"]
+
+
+def test_someone_others_are_still_connected_to_stays_on_the_call_however_long_their_page_is_silent(team):
+    amina, tunde = team["amina"], team["tunde"]
+    cid = start(amina, people=[uid(tunde)])["call"]["id"]
+    join(amina, cid, "a1"); join(tunde, cid, "t1")
+    tunde.c.post(tunde.url(f"/calls/{cid}/away"))
+    for age in (900, 3000, 7200):
+        # Tunde's locked phone says nothing for this long, but Amina's browser reports that sound still flows between them
+        stale(cid, tunde, age)
+        r = amina.c.get(amina.url(f"/calls/{cid}/poll"), params={"link": uid(tunde)})
+        p = next(p for p in r.json()["people"] if p["uid"] == uid(tunde))
+        assert p["present"] and p["state"].get("away"), age
+    # without anyone vouching, the same silence does run out
+    stale(cid, tunde, 7200)
+    p = next(p for p in poll(amina, cid)["people"] if p["uid"] == uid(tunde))
+    assert not p["present"]
+
+
+def test_vouching_never_brings_back_someone_who_left_or_was_removed_and_cannot_be_faked_for_strangers(team):
+    amina, tunde = team["amina"], team["tunde"]
+    cid = start(amina, people=[uid(tunde)])["call"]["id"]
+    join(amina, cid, "a1"); join(tunde, cid, "t1")
+    assert tunde.c.post(tunde.url(f"/calls/{cid}/leave")).status_code == 200
+    stale(cid, tunde, 60)
+    r = amina.c.get(amina.url(f"/calls/{cid}/poll"), params={"link": f"{uid(tunde)},u_nobody,{uid(amina)}"})
+    p = next(p for p in r.json()["people"] if p["uid"] == uid(tunde))
+    assert not p["present"]                                   # leaving is final
+    assert r.json()["status"] == "live"
+
+
+def test_vouching_is_throttled_so_a_busy_call_does_not_write_on_every_poll(team):
+    amina, tunde = team["amina"], team["tunde"]
+    cid = start(amina, people=[uid(tunde)])["call"]["id"]
+    join(amina, cid, "a1"); join(tunde, cid, "t1")
+    from aiki.models import CallPerson
+    with session_scope() as db:
+        before = db.get(CallPerson, (cid, uid(tunde))).last_seen_at
+    for _ in range(3):
+        amina.c.get(amina.url(f"/calls/{cid}/poll"), params={"link": uid(tunde)})
+    with session_scope() as db:
+        assert db.get(CallPerson, (cid, uid(tunde))).last_seen_at == before   # fresh enough: nothing was written

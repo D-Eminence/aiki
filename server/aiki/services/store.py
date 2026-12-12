@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Connection, Entity, Membership, PolicyAck, PollVote, StoredFile, User, Workspace, new_id, utcnow
 from . import bus
-from . import plans
+from . import penalties, plans
 
 ROLE_RANK = {"guest": 0, "member": 1, "admin": 2, "owner": 3}
 ROLE_LABEL = {"owner": "Owner", "admin": "Admin", "member": "Member", "guest": "Guest"}
@@ -252,6 +252,20 @@ def _assigned_notice(user: User, to: str, d: dict) -> dict:
     return {"to": to, "title": f"{who} gave you work", "body": title + due, "url": "/?app=1#/todos", "tag": "work-" + str(d.get("id") or d.get("key") or title)[:20]}
 
 
+def _todo_penalty_on_create(data: dict) -> None:
+    """A penalty only makes sense on work given to somebody else. Anything else is dropped; a bad one is refused."""
+    if "penalty" not in data:
+        return
+    try:
+        pen = penalties.clean(data.get("penalty"))
+    except ValueError as ex:
+        raise OpError("bad_value", str(ex)) from ex
+    if pen and needs_review(data):
+        data["penalty"] = pen
+    else:
+        data.pop("penalty", None)
+
+
 def check_todo_change(old: dict, st: dict, uid: str, rank: int, *, deleting: bool = False) -> tuple[dict, bool]:
     """The rules for a to-do that is assigned to somebody else. `st` holds the fields about to be set (canonical ids).
     Returns (extra fields the server sets, whether this hands the work in for review). A value of None in the extras
@@ -286,6 +300,23 @@ def check_todo_change(old: dict, st: dict, uid: str, rank: int, *, deleting: boo
             raise OpError("forbidden", "This to-do is fully done and closed.")
         if req and not boss:
             raise OpError("forbidden", "Only the person who assigned this, or an admin, can change the deadline.")
+    if "penalty" in st:
+        try:
+            pen = penalties.clean(st["penalty"])
+        except ValueError as ex:
+            raise OpError("bad_value", str(ex)) from ex
+        if pen != penalties.clean_or_none(old.get("penalty")):
+            if closed:
+                raise OpError("forbidden", "This to-do is fully done and closed.")
+            if req and not boss:
+                raise OpError("forbidden", "Only the person who assigned this, or an admin, can change the penalty.")
+        st.pop("penalty")
+        if pen and req:
+            extra["penalty"] = pen
+        elif old.get("penalty") is not None or "penalty" in old:
+            extra["penalty"] = None
+    elif not req and old.get("penalty"):   # it was handed back to yourself or to nobody: no one is on the other side any more
+        extra["penalty"] = None
     if "status" in st and st["status"] != old.get("status"):
         new, was = st["status"], old.get("status")
         if closed:
@@ -813,6 +844,7 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
                 if data.get("status") in ("review", "done"):
                     data["status"] = "todo"
                 out.setdefault("notices", []).append(_assigned_notice(user, who, data))
+            _todo_penalty_on_create(data)
         if k == "policy":
             _policy_fields(db, ws, data)
             data.update(ver=1, by=uid, at=now_ms())

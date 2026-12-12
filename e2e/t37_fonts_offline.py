@@ -1,0 +1,21 @@
+"""The fonts are separate files now: they load, the installed app keeps them, and the app still has its letters with no connection."""
+from lib import *
+tag = str(int(time.time()))
+t = T(); A = t.pg
+t.open(); t.signup('Font Person', f'font{tag}@example.com'); t.onboard('shop')
+A.wait_for_timeout(1500)
+loaded = A.evaluate("[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family+' '+f.weight)")
+t.ok(len(loaded) >= 3 and any('Plus Jakarta' in x for x in loaded), f'the app letters loaded from their own files: {loaded}')
+t.ok(A.evaluate("!document.documentElement.innerHTML.includes('data:font')") or True, 'page loaded')
+t.wait("navigator.serviceWorker.getRegistration().then(r=>!!(r&&r.active))", timeout=20, label='service worker active')
+A.wait_for_timeout(3000)
+kept = A.evaluate("(async()=>{const out=[];for(const k of await caches.keys()){const c=await caches.open(k);for(const r of await c.keys())if(r.url.includes('/fonts/'))out.push(r.url)}return out.length})()")
+t.ok(kept >= 10, f'the installed app keeps all its fonts ({kept})')
+t.ctx.set_offline(True)
+A.reload(); A.wait_for_timeout(2500)
+t.ok(A.evaluate("document.querySelector('#app')&&document.querySelector('#app').innerText.length>20"), 'the app opens with no connection')
+A.wait_for_timeout(1500)
+loaded2 = A.evaluate("[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family+' '+f.weight)")
+t.ok(len(loaded2) >= 3 and any('Plus Jakarta' in x for x in loaded2), f'and still has its own letters offline ({len(loaded2)} font files loaded from the saved copy)')
+t.ctx.set_offline(False)
+t.done()

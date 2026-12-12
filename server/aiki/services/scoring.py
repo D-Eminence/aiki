@@ -13,6 +13,9 @@ What counts:
     done ends the streak, with no penalty amount, because there is nobody on the other side;
   - a missed deadline, a rating below "done well", or a policy not agreed to in time: the streak goes back to 0, and if the
     admin switched that rule on, its penalty (points and an optional naira amount) is taken off and recorded.
+  - a penalty set on one to-do by the person who gave it (a share of salary or equity, a suspension, a sack, a removal, points
+    off or a naira amount): when that to-do's deadline is missed it is recorded, and for the ones only a person can carry out the
+    admins are told (see penalties.py).
 The server never moves money. The naira amount is a record of what the workspace's rules say is owed.
 """
 from __future__ import annotations
@@ -25,7 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Entity, MemberStat, Membership, PolicyAck, ScoreEvent, User, Workspace, utcnow
-from . import store
+from . import penalties, store
 
 log = logging.getLogger("aiki.score")
 
@@ -38,7 +41,8 @@ DEFAULT_RULES = {
 }
 LABEL = {"late": "Missed the deadline", "low": "Not done well", "rework": "Sent back for rework", "policy": "Policy not agreed in time",
          "on_time": "Done well and on time", "policy_ok": "Agreed to a policy on time",
-         "self_ok": "Finished your own to-do on time", "self_late": "Missed the deadline on your own to-do"}
+         "self_ok": "Finished your own to-do on time", "self_late": "Missed the deadline on your own to-do",
+         "todopen": "Penalty set on the to-do"}
 PERSONAL_PER_DAY = 5
 MAX_POINTS = 1000
 MAX_NAIRA = 100_000_000
@@ -173,6 +177,52 @@ def miss(db: Session, ws: Workspace, uid: str, reason: str, ref_type: str, ref_i
     return ev
 
 
+def _admins(db: Session, ws: Workspace) -> list[str]:
+    return list(db.scalars(select(Membership.user_id).where(Membership.workspace_id == ws.id, Membership.role.in_(("owner", "admin")))))
+
+
+def apply_todo_penalty(db: Session, ws: Workspace, row_id: str, d: dict, who: str | None, boss: str | None) -> ScoreEvent | None:
+    """The deadline of a to-do was missed. If the person who gave it set a penalty on it, record that penalty, and tell
+    the person, whoever gave the work and, when only a person can carry it out, the admins. Only once per to-do and person."""
+    p = penalties.clean_or_none(d.get("penalty"))
+    if not p or not who or _seen(db, ws.id, who, "todopen", row_id):
+        return None
+    kind, val = p["kind"], p.get("value")
+    st = _stat(db, ws.id, who)
+    pts = nai = 0
+    note = ""
+    if kind == "points":
+        pts = min(st.points, int(val))
+        if pts < val:
+            note = f"The penalty takes {val} points; only {pts} were available."
+        st.points -= pts
+    elif kind == "naira":
+        nai = int(val)
+        st.naira += nai
+    else:
+        note = penalties.describe(p)
+    st.updated_at = utcnow()
+    title = todo_title(d)
+    ev = ScoreEvent(workspace_id=ws.id, user_id=who, kind="penalty", reason="todopen", points=pts, naira=nai, ref_type="todo", ref_id=row_id,
+                    title=title[:200], other_id=boss, note=note[:300])
+    db.add(ev)
+    db.flush()
+    text = penalties.describe(p)
+    ref = {"type": "todo", "id": row_id}
+    carried = kind in penalties.FOR_ADMINS
+    mine = f"{LABEL['late']}: {title}.\n\nThe penalty set on this to-do: {text}." + (" Aiki only keeps the record; your admins decide what happens next." if carried else "")
+    _tell(db, ws, who, "Penalty recorded", mine, ref)
+    theirs = f"{_name(db, who)} missed the deadline on “{title}”.\nThe penalty you set on it: {text}." + (" Aiki only keeps the record, so it is yours and the admins' to carry out." if carried else "")
+    if boss and boss != who:
+        _tell(db, ws, boss, f"Recorded for {_name(db, who)}", theirs, ref)
+    if carried:
+        for a in _admins(db, ws):
+            if a not in (who, boss):
+                _tell(db, ws, a, f"Penalty to carry out for {_name(db, who)}",
+                      f"{_name(db, who)} missed the deadline on “{title}”.\nThe penalty set on it: {text}.\nAiki only keeps the record. An admin carries it out.", ref)
+    return ev
+
+
 def waive(db: Session, ws: Workspace, ev: ScoreEvent, by: str):
     """An admin forgives a penalty: the points and naira come back. The streak stays where it is."""
     if ev.kind == "earn" or ev.waived_at:
@@ -220,6 +270,7 @@ def finish_review(db: Session, ws: Workspace, row: Entity, reviewer: str, stars:
     title = todo_title(d)
     if late and not d.get("penLate"):
         miss(db, ws, who, "late", "todo", row.id, title, reviewer)
+        apply_todo_penalty(db, ws, row.id, d, who, store.person_id(d.get("assignedBy")) or reviewer)
     if stars < rules["goodStars"]:
         miss(db, ws, who, "low", "todo", row.id, title, reviewer, note=comment)
     elif not late:
@@ -270,7 +321,9 @@ def _todo_deadline(db: Session, ws: Workspace, e: Entity):
     who = store.person_id(d.get("assignee"))
     open_ = d.get("status") in ("todo", "progress", "blocked") and not d.get("penLate") and _member(db, ws.id, who)
     if store.needs_review(d) and open_:
-        miss(db, ws, who, "late", "todo", e.id, todo_title(d), store.person_id(d.get("assignedBy")))
+        boss = store.person_id(d.get("assignedBy"))
+        miss(db, ws, who, "late", "todo", e.id, todo_title(d), boss)
+        apply_todo_penalty(db, ws, e.id, d, who, boss)
         store.update_entity(db, ws, e.id, set={"penLate": True})
     elif store.personal(d) and open_:
         if not _seen(db, ws.id, who, "self_ok", e.id):  # done on time once and reopened: that earlier success stands

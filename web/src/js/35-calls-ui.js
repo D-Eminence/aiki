@@ -14,7 +14,7 @@ function clTileList(s){
   out.push({uid:me,name:(db.user&&db.user.name)||'You',me:true,hand:s.hand,cam:!!(s.cam&&s.vtrack),mic:s.mic,video:clTile(s,me).vid,tile:clTile(s,me)});
   for(const p of (s.people||[]).filter(x=>x.present&&x.uid!==me)){
     const peer=s.peers[p.uid],t=clTile(s,p.uid);
-    out.push({uid:p.uid,name:p.name,me:false,hand:!!(p.state&&p.state.hand),cam:!!(p.state&&p.state.cam)&&!!(peer&&peer.hasVideo),mic:!(p.state&&p.state.mic===false),video:t.vid,tile:t,peer})}
+    out.push({uid:p.uid,name:p.name,me:false,away:!!(p.state&&p.state.away),hand:!!(p.state&&p.state.hand),cam:!!(p.state&&p.state.cam)&&!!(peer&&peer.hasVideo),mic:!(p.state&&p.state.mic===false),video:t.vid,tile:t,peer})}
   return out}
 function clPaintTiles(){
   const s=CL.s;if(!s||s.over)return;const grid=$('#cl-grid');if(!grid)return;
@@ -27,7 +27,7 @@ function clPaintTiles(){
     else{const ps=t.peer&&t.peer.stream;if(ps&&v.srcObject!==ps)v.srcObject=ps;if(!ps)v.srcObject=null}
     d.classList.toggle('nocam',!t.cam);d.classList.toggle('me',t.me);d.querySelector('.cl-hand').hidden=!t.hand;
     d.querySelector('.cl-av').textContent=initials(t.name);
-    d.querySelector('.n').textContent=t.me?'You':t.name;
+    d.querySelector('.n').textContent=t.me?'You':t.name+(t.away?' (away)':'');
     d.querySelector('.mi').innerHTML=t.mic?'':ic('micoff','ak-ic--sm');d.querySelector('.mi').title=t.mic?'':'Microphone off';
     let st='';if(!t.me){const ps=t.peer?t.peer.state:'new';st=!t.peer||ps==='new'||ps==='connecting'?'Connecting…':ps==='disconnected'?'Connection is weak…':ps==='failed'?'Cannot connect':''}
     d.querySelector('.cl-st').textContent=st;d.classList.toggle('bad',st==='Cannot connect')}
@@ -42,6 +42,7 @@ function clBarHtml(s){
   return b('clMic',s.mic?'mic':'micoff',s.mic?'Mute microphone':'Unmute microphone',s.mic?'Mute':'Unmute',{off:!s.mic||!s.atrack})
    +b('clCam',s.cam?'video':'videooff',s.cam?'Turn camera off':'Turn camera on','Video',{off:!s.cam})
    +(clCanShare()?b('clShare','screen',s.sharing?'Stop sharing your screen':'Share your screen',s.sharing?'Stop share':'Share',{pressed:!!s.sharing,cls:s.sharing?'on-share':''}):'')
+   +(clPipOk()?b('clPip','pip',s.pip?'Bring the call back from the floating window':'Float the call over other windows and apps',s.pip?'Dock':'Float',{pressed:!!s.pip,cls:s.pip?'on-share':''}):'')
    +b('clHand','hand','Raise hand','Hand',{pressed:s.hand,cls:s.hand?'on-hand':''})
    +b('clReactBar','smile','Send a reaction','React',{pressed:s.reactOpen})
    +b('clPanel','chats','Chat with everyone on the call','Chat',{v:'chat',pressed:s.panel==='chat',badge:unread?`<i class="cnt">${unread>9?'9+':unread}</i>`:''})
@@ -92,6 +93,7 @@ function clBanners(s){
   const out=[],rec=s.rec?{byName:'You'}:s.recording;
   if(rec)out.push(`<div class="cl-ban rec">${ic('record','ak-ic--sm')}<span>${rec.byName==='You'?'You are recording this call. Everyone on it can see this notice.':esc(rec.byName)+' is recording this call. What is said and shown is being saved to the call’s record.'}</span></div>`);
   if(s.offline)out.push(`<div class="cl-ban warn">${ic('wifi','ak-ic--sm')}<span>Connection lost. Trying to get you back into the call…</span></div>`);
+  if(s.net&&s.net.level)out.push(`<div class="cl-ban warn" role="status">${ic('wifi','ak-ic--sm')}<span>${esc(CL_NET_TXT[s.net.level])}</span></div>`);
   if(s.why)out.push(`<div class="cl-ban">${ic('alert','ak-ic--sm')}<span>${esc(s.why)}</span><button type="button" class="iconbtn" data-act="clWhyClose" aria-label="Dismiss">${ic('x','ak-ic--sm')}</button></div>`);
   if(s.needTap)out.push(`<div class="cl-ban warn">${ic('alert','ak-ic--sm')}<span>Your browser is holding back the sound.</span><button type="button" class="ak-btn ak-btn--sm" data-act="clTap">Tap to hear everyone</button></div>`);
   const bad=Object.values(s.peers).some(p=>p.state==='failed');
@@ -146,7 +148,7 @@ function clInviteHtml(d){
   const pin=d.pin?`<div class="cl-pin"><div class="grow"><div class="ak-overline">PIN for people outside the workspace</div><div class="cl-pinv" id="cl-pinv" aria-label="PIN ${esc(String(d.pin).split('').join(' '))}">${esc(d.pin)}</div></div><div class="wrap-row"><button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="clPinCopy" data-pin="${esc(d.pin)}">Copy PIN</button><button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="clPinNew" data-id="${esc(c.id)}">New PIN</button></div></div>
     <div class="cl-pin"><div class="grow"><div class="ak-overline">Link for guests</div><div style="font-size:14px;overflow-wrap:anywhere">${esc(link)}</div></div><div class="wrap-row"><button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="clPinCopy" data-pin="${esc(link)}" data-what="Link">Copy link</button></div></div>`:'';
   return `<section class="ak-stack"><h2 class="ak-h3">Invite by email</h2><div class="ak-card ak-stack" style="padding:var(--space-4)">${pin}
-    <form data-submit="clInvite" data-id="${esc(c.id)}" class="ak-stack" novalidate><div class="ak-field"><label for="cli">Email addresses</label><textarea id="cli" name="e" class="ak-textarea" rows="2" maxlength="1500" placeholder="name@example.com, another@example.com" autocomplete="off" spellcheck="false"></textarea><span class="ak-help">Separate addresses with commas or new lines. People in this workspace get a link and join with one click. Everyone else gets the link and the PIN. Sending an address again sends it again.</span></div><div><button type="submit" class="ak-btn ak-btn--secondary">Send invitations</button></div></form>
+    <form data-submit="clInvite" data-id="${esc(c.id)}" class="ak-stack" novalidate><div class="ak-field"><label for="cli">Email addresses</label><textarea id="cli" name="e" class="ak-textarea" rows="2" maxlength="1500" placeholder="name@example.com, another@example.com" autocomplete="off" spellcheck="false"></textarea><span class="ak-help">Add several at once (up to 30), separated by commas, spaces or new lines. People in this workspace get a link and join with one click. Everyone else gets the link and the PIN. Sending an address again sends it again.</span></div><div><button type="submit" class="ak-btn ak-btn--secondary">Send invitations</button></div></form>
     ${rows?`<div class="ak-card flush">${rows}</div>`:''}<p class="ak-help" style="margin:0">Guests can talk, see and chat on this call only. They cannot see notes, recordings or anything else in the workspace. A new PIN stops the old one working; people already inside stay until you remove them.</p></div></section>`}
 A.clInvite=async f=>{
   const id=f.dataset.id,emails=[...new Set(f.e.value.split(/[\s,;]+/).map(x=>x.trim().toLowerCase()).filter(Boolean))],bad=emails.find(x=>!validEmail(x));
@@ -277,12 +279,13 @@ A.clMeeting=()=>{
        <span class="ak-help" id="cld2h">${esc(zhelp())}</span><span class="ak-help cl-err" id="cld2e" role="alert" hidden></span></div>
      <div class="ak-field"><label for="clw">Who</label><select id="clw" name="room" class="ak-select"><option value="">People I choose</option>${rooms.map(r=>`<option value="${esc(r.id)}">${esc(r.kind==='channel'?'Everyone in #'+r.name:tkTitle(r))}</option>`).join('')}</select></div>
      <div class="ak-stack" id="clpeople" style="gap:var(--space-1);max-height:min(30vh,240px);overflow:auto" role="group" aria-label="People">${rows||'<div class="ak-help">There is nobody else in this workspace yet. Invite people in Settings, Members.</div>'}</div>
-     <div class="ak-field"><label for="cle">Invite by email (optional)</label><textarea id="cle" name="e" class="ak-textarea" rows="2" maxlength="1500" placeholder="name@example.com, another@example.com" autocomplete="off" spellcheck="false"></textarea><span class="ak-help">People in this workspace get a link and join with one click. Anyone else gets a link and a PIN from you, and can join from any browser with no account.</span></div>
+     <div class="ak-field"><label for="cle">Invite by email (optional)</label><textarea id="cle" name="e" class="ak-textarea" rows="3" maxlength="1500" placeholder="name@example.com, another@example.com" autocomplete="off" spellcheck="false" aria-describedby="clec clee"></textarea><span class="ak-help" id="clec" aria-live="polite">Add as many people as you like in one go (up to 30), separated by commas, spaces or new lines. Each gets their own invitation to this same meeting.</span><span class="ak-help cl-err" id="clee" hidden></span><span class="ak-help">People in this workspace get a link and join with one click. Anyone else gets a link and a PIN from you, and can join from any browser with no account.</span></div>
      <div class="ak-field"><label for="cla">Agenda (optional)</label><textarea id="cla" name="a" class="ak-textarea" rows="2" maxlength="1000" placeholder="What the meeting is for"></textarea></div>`,
     actions:[{label:'Cancel',kind:'ghost'},{label:'Set up meeting',id:'clgo',fn:async d=>{
       const room=d.val('room'),ids=[...d.el.querySelectorAll('[name=who]:checked')].map(x=>x.value),later=d.val('when')==='later';
       const emails=[...new Set(d.val('e').split(/[\s,;]+/).map(x=>x.trim().toLowerCase()).filter(Boolean))],badMail=emails.find(x=>!validEmail(x));
       if(badMail){toast(`"${badMail}" is not an email address. Check it, or take it out.`,'err');return false}
+      if(emails.length>30){toast(`That is ${emails.length} addresses. Up to 30 can be invited to one meeting at a time.`,'err');return false}
       if(!room&&!ids.length&&!emails.length){toast('Pick at least one person, type an email address, or choose a conversation.','err');return false}
       let at=null;
       if(later){at=parse(d.val('at'));
@@ -293,6 +296,12 @@ A.clMeeting=()=>{
     ctl.$('#clpeople').hidden=!!ctl.val('room');w.hidden=!later;ctl.$('#clgo').textContent=later?'Set up meeting':'Start meeting';
     // the field appears under the sheet's fold on a small screen: bring it into view rather than leave the person guessing
     if(later&&was)requestAnimationFrame(()=>w.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'}))};
+  ctl.el.addEventListener('input',e=>{if(e.target.id!=='cle')return;
+    const em=[...new Set(e.target.value.split(/[\s,;]+/).map(x=>x.trim().toLowerCase()).filter(Boolean))],bad=em.find(x=>!validEmail(x)),n=ctl.$('#clec'),er=ctl.$('#clee');
+    n.textContent=em.length?`${plural(em.length,'address','addresses')}, one invitation each.`:'Add as many people as you like in one go (up to 30), separated by commas, spaces or new lines. Each gets their own invitation to this same meeting.';
+    // only call an address wrong once the person has moved on from it: the last piece may still be being typed
+    const done=/[\s,;]$/.test(e.target.value),chk=done?bad:em.slice(0,-1).find(x=>!validEmail(x));
+    er.hidden=!chk;er.textContent=chk?`"${chk}" is not an email address.`:'';e.target.toggleAttribute('aria-invalid',!!chk)});
   ctl.el.addEventListener('change',e=>{
     if(e.target.id==='clz'){   // keep the same moment, shown in the other zone
       const f=ctl.$('#cld2'),ms=parse(f.value);off=e.target.value==='dev'?devOff:WAT;zname=e.target.value==='dev'?undefined:'Africa/Lagos';

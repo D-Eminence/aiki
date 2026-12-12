@@ -157,7 +157,9 @@ def test_unread_chat_is_remembered_after_ten_minutes_once_an_hour(team, sent, tu
     now = datetime.now(UTC)
     sent.clear()
     assert reminders.run(now + timedelta(minutes=5), force=True)["reminders"] == 0                    # too soon: they may be reading it
-    base = now.replace(minute=1, second=0, microsecond=0) + timedelta(hours=2)                         # early in an hour, so the steps below stay inside it
+    base = (now + timedelta(minutes=15)).replace(minute=1, second=0, microsecond=0) + timedelta(hours=1)   # early in an hour, so the steps below stay inside it...
+    while not 10 <= base.hour < 13:                                                                     # ...and between the summary hours and the afternoon nudge (11:00-14:00 in Lagos), within a day of the message
+        base += timedelta(hours=1)
     assert reminders.run(base, force=True)["reminders"] == 1
     (n,) = seen(sent, tunde)
     assert n["title"] == "1 unread message" and n["body"] == "In #general" and n["tag"] == "chat-unread" and n["url"].endswith(f"#/talk/{gid}")

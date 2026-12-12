@@ -127,7 +127,7 @@ def _announce(db: Session, c: Ctx, call: Call) -> None:
     if ids:
         who = talk.display(c.user)
         push.notify(ids[:200], f"{who} started {call.title or ('a video call' if call.kind == 'video' else 'a call')}", "Tap to join", f"/?app=1#/call/{call.id}",
-                    tag=f"meet-{call.id}", urgent=True)
+                    tag=f"meet-{call.id}", urgent=True, kind="call", ttl=push.RING_TTL)
 
 
 def _host_extras(db: Session, call: Call) -> dict:
@@ -244,6 +244,20 @@ def leave(cid: str, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+@router.post("/{cid}/away")
+def stepped_away(cid: str, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
+    """The page is going to the background (a locked screen, another app) and may not be able to say anything for a while. The person stays on the call,
+    shown as away, for up to AWAY_FOR seconds. Coming back, the next poll clears it. Leaving on purpose still uses /leave."""
+    c.need_call()
+    call = _call(db, c, cid)
+    me = _mine(db, call, c.user.id)
+    if me and me.joined_at and me.left_at is None and call.status == "live":
+        now = utcnow()
+        me.state, me.last_seen_at = {**(me.state or {}), "away": calls.ms(now)}, now
+        db.commit()
+    return {"ok": True}
+
+
 @router.post("/{cid}/end")
 def end(cid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
     c.need("member")
@@ -337,16 +351,28 @@ def remove_guest(cid: str, body: RemoveIn, c: Ctx = Depends(workspace_ctx), db: 
 
 # ------------------------------------------------------------------ while it is going on
 @router.get("/{cid}/poll")
-def poll(cid: str, request: Request, after: int = 0, mafter: int = 0, rafter: int = 0, c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
+def poll(cid: str, request: Request, after: int = 0, mafter: int = 0, rafter: int = 0, away: int = 0, link: str = "", c: Ctx = Depends(meet_ctx), db: Session = Depends(get_db)):
     """What a browser asks about once a second or so on a call: it is also the sign of life that keeps the person counted as present."""
     c.need_call()
     ratelimit.limit(request, "call_poll", 400, 60, c.user.id)
     call = _call(db, c, cid)
     me = _mine(db, call, c.user.id)
     now = utcnow()
-    if me and me.joined_at and me.left_at is None and (me.last_seen_at is None or (now - me.last_seen_at).total_seconds() >= 4):
-        me.last_seen_at = now
-        db.commit()
+    if me and me.joined_at and me.left_at is None:
+        st = me.state or {}
+        stale = me.last_seen_at is None or (now - me.last_seen_at).total_seconds() >= 4
+        if away and not st.get("away"):       # the page is in the background (a locked screen, another app): stay on the call, shown as away
+            me.state, me.last_seen_at = {**st, "away": calls.ms(now)}, now
+            db.commit()
+        elif not away and st.get("away") and calls.ms(now) - (st["away"] if isinstance(st["away"], int) else 0) > 3000:   # back in the app (a poll sent a moment ago can still arrive late)
+            me.state, me.last_seen_at = {k: v for k, v in st.items() if k != "away"}, now
+            db.commit()
+        elif stale:
+            me.last_seen_at = now
+            db.commit()
+    if link and me and me.joined_at and me.left_at is None and call.status == "live":   # who this browser is connected to right now (see calls.vouch)
+        if calls.vouch(db, call, c.user.id, [x[:32] for x in link.split(",")[:60]], now):
+            db.commit()
     calls.reconcile(db, c.ws, call)
     db.commit()
     on = bool(me and me.joined_at and me.left_at is None and call.status == "live")

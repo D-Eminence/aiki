@@ -136,14 +136,19 @@ def _post(endpoint: str, body: bytes, headers: dict) -> int:
     return r.status_code
 
 
-def send_one(sub: dict, payload: dict, *, urgency: str = "normal") -> int:
+RING_TTL = 60   # seconds. A call that nobody picked up a minute ago is not worth ringing a phone that was off or out of range for.
+
+
+def send_one(sub: dict, payload: dict, *, urgency: str = "normal", ttl: int | None = None) -> int:
+    ttl = ttl if ttl is not None else payload.get("ttl")
+    payload = {k: v for k, v in payload.items() if k != "ttl"}   # the push service needs it, the phone does not
     data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
     if len(data) > MAX_PAYLOAD:
         payload = {**payload, "body": str(payload.get("body", ""))[:200]}
         data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
     body = encrypt_payload(data, unb64u(sub["p256dh"]), unb64u(sub["auth"]))
     headers = {"Authorization": vapid_header(sub["endpoint"]), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
-               "TTL": "86400", "Urgency": urgency}
+               "TTL": str(int(ttl) if ttl else 86400), "Urgency": urgency}
     if payload.get("tag"):
         headers["Topic"] = b64u(str(payload["tag"]).encode())[:32]     # a newer message with the same tag replaces one still waiting
     return _post(sub["endpoint"], body, headers)
@@ -199,7 +204,8 @@ def _quiet(prefs: dict, tz: str) -> bool:
     return h >= 22 or h < 7
 
 
-def notify(user_ids: list[str], title: str, body: str = "", url: str = "/?app=1", *, tag: str | None = None, urgent: bool = False, force: bool = False) -> int:
+def notify(user_ids: list[str], title: str, body: str = "", url: str = "/?app=1", *, tag: str | None = None, urgent: bool = False, force: bool = False,
+           kind: str | None = None, ttl: int | None = None) -> int:
     """Pushes a notification to every device of these people who agreed to them. Returns how many devices it will try.
     Never raises: a notification must not break what caused it. People who turned push off, or are in their quiet hours, are skipped
     (unless force, which only the "send a test" button uses)."""
@@ -216,6 +222,10 @@ def notify(user_ids: list[str], title: str, body: str = "", url: str = "/?app=1"
                 if u.disabled or (not force and (n.get("push") is False or _quiet(u.prefs, u.tz))):
                     continue
                 payload = {"title": title[:120], "body": (body or "")[:300], "url": url, "tag": tag or "", "urgency": "high" if urgent else "normal"}
+                if kind:   # call, message or work: the phone shows each its own way (a call keeps ringing, a message buzzes once)
+                    payload["kind"] = kind
+                if ttl:
+                    payload["ttl"] = int(ttl)
                 if force:
                     payload["force"] = True
                 jobs.append(({"id": sub.id, "endpoint": sub.endpoint, "p256dh": sub.p256dh, "auth": sub.auth}, payload))

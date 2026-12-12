@@ -197,7 +197,7 @@ t.wait("!CL.s.recording", pg=C, timeout=12, label='the notice goes away for ever
 # ---------- 5. someone closes the tab: the others see them go, and the record says when
 C.close() if False else None
 cC.close()
-t.wait(f"!(CL.s.people||[]).some(p=>p.uid==='{uidC}'&&p.present)", pg=A, timeout=40, label='the others see a closed tab leave')
+t.wait(f"!(CL.s.people||[]).some(p=>p.uid==='{uidC}'&&p.present)", pg=A, timeout=100, label='the others see a closed tab leave (within about a minute: a dropped line is given time to come back)')
 t.ok(len(tiles(A)) == 2, 'their tile disappears: ' + str(tiles(A)) + ' ' + A.evaluate("CL.s.people.map(p=>p.name+':'+p.present+':'+(p.leftAt||''))").__str__())
 
 # ---------- 6. the history and the record page
@@ -239,7 +239,7 @@ A.fill('#clt', 'Weekly review'); A.fill('#cla', 'Targets and stock')
 A.check(f'input[name=who][value="{uidB}"]')
 A.select_option('#clh', 'later')
 import datetime
-when = (datetime.datetime.now() + datetime.timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%M')
+when = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1, minutes=10)).strftime('%Y-%m-%dT%H:%M')   # the form takes West Africa Time (UTC+1), whatever this machine's clock says
 A.fill('#cld2', when)
 t.ok('Set up meeting' in A.inner_text('#clgo'), 'the form button says what it will do')
 A.click('#clgo'); A.wait_for_timeout(1500)

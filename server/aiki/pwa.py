@@ -68,6 +68,13 @@ self.addEventListener('install', e => {
         const res = await fetch(new Request(u, {cache: 'reload'}));
         if (!res.ok) return;
         const key = u === '/?app=1' ? APP : u;
+        if (u === '/?app=1') {
+          // the app's fonts are separate files (named after their content): keep them too, so the app looks right with no connection
+          try {
+            const names = new Set((await res.clone().text()).match(/\/fonts\/[0-9a-f]{20}\.woff2/g) || []);
+            await Promise.all([...names].map(async f => { try { const r = await fetch(f); if (r.ok) await c.put(f, r); } catch (_) {} }));
+          } catch (_) {}
+        }
         await c.put(key, res);
       } catch (_) {}
     }));
@@ -114,8 +121,15 @@ function offlinePage() {
 }
 
 async function page(e, req, url) {
-  // the network first, so people always get the newest app; the saved copy answers when the network fails or is slow
   const live = fetch(req).then(res => { try { e.waitUntil(remember(url, res.clone()).catch(() => {})); } catch (_) {} return res; });
+  // The installed app (and any visit made with ?app=1) opens from the saved copy straight away, however slow the network or the server is, while the
+  // newest copy is fetched and kept for the next start. The page itself notices when it is behind and offers "A newer version of Aiki is ready".
+  if (url.pathname === '/' && url.searchParams.has('app')) {
+    const c = await caches.open(SHELL);
+    const mine = await c.match(APP, {ignoreVary: true});
+    if (mine) { e.waitUntil(live.catch(() => {})); return mine; }
+  }
+  // everything else: the network first, so people always get the newest page; the saved copy answers when the network fails or is slow
   const slow = new Promise(r => setTimeout(() => r(null), SLOW_MS));
   const first = await Promise.race([live.catch(() => undefined), slow]);
   if (first) return first;
@@ -133,23 +147,45 @@ async function fixed(req) {
   return res;
 }
 
-// Web push: a notification arrives even when Aiki is closed. The page only needs to be told when someone taps it.
+// Web push: a notification arrives even when Aiki is closed or the device is locked. A call keeps ringing for about half a minute
+// (the notification is shown again, with sound and vibration, until someone answers or dismisses it); a message buzzes once.
+// A browser cannot play its own ringtone or take over the lock screen like a phone call: the sound is the device's notification sound.
+const BUZZ = {call: [700, 250, 700, 250, 700, 250, 700], message: [120, 80, 120], work: [200, 100, 200]};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function seen() {
+  const wins = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+  return wins.some(w => w.visibilityState === 'visible' && w.focused);
+}
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = {title: 'Aiki', body: e.data ? e.data.text() : ''}; }
   e.waitUntil((async () => {
     // someone looking at Aiki right now already sees it inside the app (a test notification is always shown)
-    const wins = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
-    if (!d.force && wins.some(w => w.visibilityState === 'visible' && w.focused)) return;
-    await self.registration.showNotification(d.title || 'Aiki', {
+    if (!d.force && await seen()) return;
+    const call = d.kind === 'call', title = d.title || 'Aiki';
+    const opts = {
       body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
-      data: {url: d.url || '/?app=1'}, requireInteraction: d.urgency === 'high',
-    });
+      data: {url: d.url || '/?app=1', kind: d.kind || ''}, silent: false, timestamp: Date.now(),
+      vibrate: BUZZ[d.kind] || [150, 80, 150],
+      // a call stays on the screen until it is answered; so does an urgent reminder, but not every message
+      requireInteraction: call || (d.urgency === 'high' && !d.kind),
+    };
+    if (call) opts.actions = [{action: 'join', title: 'Join'}, {action: 'dismiss', title: 'Not now'}];
+    await self.registration.showNotification(title, opts);
+    if (!call || !d.tag) return;
+    for (let i = 0; i < 5; i++) {
+      await sleep(6000);
+      const open = await self.registration.getNotifications({tag: d.tag});
+      if (!open.length) return;                                        // answered, dismissed or replaced
+      if (await seen()) { open.forEach(n => n.close()); return; }      // they opened Aiki: it rings inside the app
+      await self.registration.showNotification(title, opts);           // same tag: replaces the old one and alerts again
+    }
   })());
 });
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
+  if (e.action === 'dismiss') return;
   const target = new URL((e.notification.data && e.notification.data.url) || '/?app=1', location.origin);
   if (target.origin !== location.origin) return;
   e.waitUntil((async () => {
@@ -170,7 +206,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname === '/drive-picker' || url.pathname === '/admin') return;  // the Drive picker page is always live (it needs a fresh token), and so is the admin page
   if (req.mode === 'navigate') return e.respondWith(page(e, req, url));
-  if (url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/icons/')) e.respondWith(fixed(req).catch(() => Response.error()));
+  if (url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/icons/') || url.pathname.startsWith('/fonts/')) e.respondWith(fixed(req).catch(() => Response.error()));
 });
 """
 

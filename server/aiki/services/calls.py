@@ -21,7 +21,10 @@ from . import store, talk
 from .storage import get_storage
 
 REACTIONS = ("👍", "👏", "❤️", "😂", "😮", "🎉", "🙏", "🔥")  # the only emoji that can be sent as a reaction
-PRESENT_FOR = 25  # seconds without a sign of life before someone counts as having left
+PRESENT_FOR = 45  # seconds without a sign of life before someone counts as having left (a slow or patchy connection can go quiet for a while)
+AWAY_FOR = 1800    # seconds. Someone whose phone locked or who switched to another app said so ("away"). The call goes on for them: their sound keeps
+                   # playing and, while anyone else is still connected to them, they stay on it for as long as that lasts (see vouch). Only when nobody is
+                   # connected to them any more and they are silent does this much time run out. Leaving, or being removed by the host, is always immediate.
 
 
 def ms(t: datetime | None) -> int | None:
@@ -71,7 +74,28 @@ def get_for(db: Session, ws: Workspace, uid: str, cid: str, *, lock: bool = Fals
 
 # ------------------------------------------------------------------ presence
 def _alive(p: CallPerson, now: datetime) -> bool:
-    return p.joined_at is not None and p.left_at is None and p.last_seen_at is not None and (now - p.last_seen_at).total_seconds() <= PRESENT_FOR
+    if p.joined_at is None or p.left_at is not None or p.last_seen_at is None:
+        return False
+    gap = (now - p.last_seen_at).total_seconds()
+    return gap <= PRESENT_FOR or (gap <= AWAY_FOR and bool((p.state or {}).get("away")))
+
+
+VOUCH_EVERY = 10   # seconds. How often the people connected to someone need to refresh their sign of life
+
+
+def vouch(db: Session, call: Call, by: str, uids: list[str], now: datetime) -> bool:
+    """A browser reports which other people it is connected to right now, sound and picture going straight between the two devices. That is a better
+    sign that someone is still on the call than their own page being active: a phone with a locked screen cannot run the page, but the call
+    carries on. Only people still on the call are refreshed (nobody who left or was removed comes back this way). True if anything changed."""
+    want = {u for u in uids if u and u != by}
+    if not want:
+        return False
+    changed = False
+    for p in people_of(db, call):
+        if p.user_id in want and p.joined_at is not None and p.left_at is None and (p.last_seen_at is None or (now - p.last_seen_at).total_seconds() >= VOUCH_EVERY):
+            p.last_seen_at = now
+            changed = True
+    return changed
 
 
 def people_of(db: Session, call: Call) -> list[CallPerson]:

@@ -62,7 +62,9 @@ document.addEventListener('click',e=>{
   const el=e.target.closest('[data-act]');if(!el||el.disabled||el.getAttribute('aria-disabled')==='true')return;const f=A[el.dataset.act];if(!f)return;
   if(el.tagName==='A'&&el.getAttribute('href')==='#')e.preventDefault();
   if(popEl&&popEl.el.contains(el)&&el.dataset.keep===undefined)closePop();
-  f(el,e)});
+  try{const r=f(el,e);if(r&&typeof r.then==='function')r.catch(x=>actFail(x,el))}catch(x){actFail(x,el)}});
+/* a button that throws must never look dead: say so, and keep the cause in the console for a bug report */
+function actFail(x,el){try{console.error('Aiki: the "'+((el&&el.dataset&&el.dataset.act)||'?')+'" button failed',x)}catch(_){}toast('That did not open. Reload the page once and try again. If it keeps happening, tell us which button it was.','err')}
 document.addEventListener('input',e=>{const el=e.target.closest('[data-in]');if(el&&IN[el.dataset.in])IN[el.dataset.in](el,e)});
 document.addEventListener('change',e=>{const el=e.target.closest('[data-ch]');if(el&&CH[el.dataset.ch])CH[el.dataset.ch](el,e)});
 document.addEventListener('keydown',e=>{const el=e.target.closest('[data-key]');if(el&&KEY_H[el.dataset.key])KEY_H[el.dataset.key](el,e)});

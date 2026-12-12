@@ -308,7 +308,7 @@ def _push_post(db: Session, c: Ctx, r, text: str) -> None:
     else:
         ids = talk.member_ids(db, c.ws, r.id)
         title = who
-    push.notify([i for i in ids if i != c.user.id][:200], title, text[:160], f"/?app=1#/talk/{r.id}", tag="talk-" + r.id[:24])
+    push.notify([i for i in ids if i != c.user.id][:200], title, text[:160], f"/?app=1#/talk/{r.id}", tag="talk-" + r.id[:24], urgent=True, kind="message")
 
 
 class PostIn(BaseModel):

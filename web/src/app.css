@@ -599,3 +599,12 @@ body.att-has-bar .main{padding-top:calc(var(--att-h,0px) + var(--space-2))}
 .ak-chip--count.wsb{background:var(--primary);color:var(--on-primary);font-weight:700}
 .sidebar-top .ak-ws .wsb{flex:none;margin-left:auto}
 .ak-menuitem .wsb{flex:none}
+
+.pen-box[hidden],.pen-val[hidden]{display:none!important}
+.pen-box .pen-val{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.pen-box .pen-val .ak-input{min-width:0;flex:1 1 90px}
+.pen-box .pen-unit{flex:none;color:var(--ink-muted);font-size:13px;white-space:nowrap}
+
+/* the people list in a dialog keeps its height and scrolls inside itself, instead of being squeezed into overlapping rows */
+#clpeople{flex:none;border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:2px}
+.tk-pick{flex:none}

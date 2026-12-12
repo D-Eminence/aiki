@@ -87,7 +87,7 @@ A.pollEdit=el=>{const p=W().polls.find(x=>x.id===el.dataset.id);if(!p)return;con
 
 /* ---------- documents ---------- */
 const docFile=d=>fileById(d.fileId);
-const docGroups=()=>[...new Set(W().docs.map(d=>d.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+const docGroups=()=>[...new Set((W().docs||[]).map(d=>d.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 ui.docFilter=ui.docFilter||{q:'',group:''};
 const kindIcon=f=>FILE_ICON[(f&&f.kind)||'other']||'files';
 function docRow(d){
@@ -108,7 +108,7 @@ V.docs={title:()=>'Documents',render(el){
 IN.docQ=el=>{ui.docFilter.q=el.value;const b=$('#doc-body');if(b)b.innerHTML=docList()};
 CH.docGroup=el=>{ui.docFilter.group=el.value;const b=$('#doc-body');if(b)b.innerHTML=docList()};
 A.docClear=()=>{ui.docFilter={q:'',group:''};rerender()};
-const groupInput=(val,id='nd_g')=>`<div class="ak-field"><label for="${id}">Product or project</label><input id="${id}" name="group" class="ak-input" maxlength="60" list="${id}_l" value="${esc(val||'')}" placeholder="Payments app" autocomplete="off"><datalist id="${id}_l">${[...new Set(docGroups().concat(W().spaces.map(s=>s.name)))].map(g=>`<option value="${esc(g)}">`).join('')}</datalist><span class="ak-help">Documents with the same name are kept together.</span></div>`;
+const groupInput=(val,id='nd_g')=>`<div class="ak-field"><label for="${id}">Product or project</label><input id="${id}" name="group" class="ak-input" maxlength="60" list="${id}_l" value="${esc(val||'')}" placeholder="Payments app" autocomplete="off"><datalist id="${id}_l">${[...new Set(docGroups().concat((W().spaces||[]).map(s=>s.name)))].map(g=>`<option value="${esc(g)}">`).join('')}</datalist><span class="ak-help">Documents with the same name are kept together.</span></div>`;
 const docFields=(d={})=>`<div class="ak-field"><label for="nd_t">Title</label><input id="nd_t" name="title" class="ak-input" maxlength="120" value="${esc(d.title||'')}" placeholder="Product requirements" data-autofocus></div>${groupInput(d.group)}<div class="ak-field"><label for="nd_d">What is it? (optional)</label><textarea id="nd_d" name="desc" class="ak-textarea" rows="3" maxlength="2000">${esc(d.desc||'')}</textarea></div>`;
 function pickLibFile(inp){const f=inp&&inp.files&&inp.files[0];if(!f)return null;if(!LIB_EXT.includes(extOf(f.name))){toast('Use a PDF, Word, Excel, PowerPoint, CSV, text, Markdown or picture file.','err');return undefined}return f}
 A.addLibDoc=()=>{const ctl=dialog({title:'Add a document',sub:'Everyone on the team can open it.',body:`<div class="ak-field"><label for="nd_f">File</label><input id="nd_f" type="file" class="ak-input" accept="${LIB_ACCEPT}"><span class="ak-help">PDF, Word, Excel, PowerPoint, CSV, text, Markdown or a picture, up to ${(SRV.cfg&&SRV.cfg.maxUploadMb)||25} MB.</span></div>${docFields()}`,

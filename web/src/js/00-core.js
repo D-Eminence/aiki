@@ -122,7 +122,7 @@ function fresh(){db={v:1,user:{name:'',email:'',lang:'en',tz:guessTz(),onboarded
 function load(){try{db=JSON.parse(localStorage.getItem(KEY))}catch(e){db=null}if(!db||db.v!==1)fresh();migrate()}
 /* how a workspace scores assigned work (the server holds the real values: these are what a fresh workspace starts with) */
 const DEFAULT_RULES={late:{on:false,points:5,naira:0},low:{on:false,points:3,naira:0},policy:{on:false,points:5,naira:0},rework:{on:false,points:2,naira:0},goodStars:3};
-function migrate(){for(const w of Object.values(db.ws)){w.policies=w.policies||[];w.polls=w.polls||[];w.docs=w.docs||[];w.customAbilities=w.customAbilities||[];w.approvals=w.approvals||[];w.activity=w.activity||[];w.usage=w.usage||{day:dkey(),used:0}}}
+function migrate(){for(const w of Object.values(db.ws)){w.policies=w.policies||[];w.spaces=w.spaces||[];w.polls=w.polls||[];w.docs=w.docs||[];w.customAbilities=w.customAbilities||[];w.approvals=w.approvals||[];w.activity=w.activity||[];w.usage=w.usage||{day:dkey(),used:0}}}
 let saveFail=false;
 function save(){if(SRV.on){Sync.touch();return}try{localStorage.setItem(KEY,JSON.stringify(db));saveFail=false}catch(e){if(!saveFail){saveFail=true;toast('Your browser storage is full. Delete files you do not need so Aiki can keep saving.','err')}}}
 let rq=false;
