@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .. import ratelimit, runtime
 from ..db import get_db, session_scope
 from ..deps import Ctx, current_user, err, workspace_ctx
-from ..models import Workspace
+from ..models import Membership, Workspace
 from ..services import bus, files, store
 from ..services import push as webpush
 
@@ -34,6 +34,8 @@ def push(body: PushIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Se
     cursor = c.ws.change_seq
     db.commit()
     for n in notices:   # people who were just given work hear about it even with Aiki closed
+        if not store.not_paused(db, c.ws.id, [n["to"]]):
+            continue
         webpush.notify([n["to"]], n["title"], n["body"], n["url"], tag=n.get("tag"), urgent=True, kind="work")
     if purge:
         from ..services.storage import get_storage
@@ -57,8 +59,11 @@ async def events(wid: str, request: Request):
     with session_scope() as db:
         user = current_user(request, db)
         ws = db.get(Workspace, wid)
-        if not ws or not store.role_of(db, wid, user.id):
+        m = db.get(Membership, (wid, user.id)) if ws else None
+        if not ws or not m:
             raise err(404, "not_found", "Workspace not found.")
+        if m.suspended_at:
+            raise err(403, "suspended", "An admin has paused your access to this workspace.")
         seq = ws.change_seq
     q = bus.watch(wid, seq)
     loop = asyncio.get_running_loop()

@@ -608,3 +608,16 @@ body.att-has-bar .main{padding-top:calc(var(--att-h,0px) + var(--space-2))}
 /* the people list in a dialog keeps its height and scrolls inside itself, instead of being squeezed into overlapping rows */
 #clpeople{flex:none;border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:2px}
 .tk-pick{flex:none}
+
+/* ---------- Members ---------- */
+.mem-row{gap:var(--space-2)}.mem-row.paused .mem-main{opacity:.72}.mem-row[hidden]{display:none}
+.mem-main{display:flex;align-items:center;gap:var(--space-3);flex:1;min-width:0;min-height:44px;background:none;border:0;padding:0;margin:0;text-align:left;font:inherit;color:inherit;cursor:pointer;border-radius:var(--radius-md)}
+div.mem-main{cursor:default}
+.mem-main:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.mem-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px}
+.mem-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2)}.mem-stats.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mem-stats .ak-stat{padding:var(--space-3)}.mem-stats .ak-stat .num{font-size:22px;line-height:28px;overflow-wrap:anywhere}
+.mem-note{padding:var(--space-3);border-radius:var(--radius-md);background:var(--surface-sunken)}.mem-note.mine{background:var(--status-progress-bg)}
+.mem-aud{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
+.mem-aud label{display:flex;gap:10px;align-items:flex-start;padding:var(--space-2) var(--space-3);border:1px solid var(--border-hairline);border-radius:var(--radius-md);cursor:pointer;font:400 14px/20px var(--font-sans)}
+.mem-aud input{margin-top:3px;flex:none}

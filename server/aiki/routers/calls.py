@@ -123,7 +123,7 @@ def _announce(db: Session, c: Ctx, call: Call) -> None:
     ids = [p.user_id for p in calls.people_of(db, call) if p.invited]
     if call.room_id:
         ids += talk.member_ids(db, c.ws, call.room_id)
-    ids = [i for i in dict.fromkeys(ids) if i != c.user.id and not i.startswith("g_")]
+    ids = store.not_paused(db, c.ws.id, [i for i in dict.fromkeys(ids) if i != c.user.id and not i.startswith("g_")])
     if ids:
         who = talk.display(c.user)
         push.notify(ids[:200], f"{who} started {call.title or ('a video call' if call.kind == 'video' else 'a call')}", "Tap to join", f"/?app=1#/call/{call.id}",

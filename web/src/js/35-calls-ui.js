@@ -249,7 +249,7 @@ A.clMore=()=>clLoadHist(true);
 /* ---------- set up a meeting ---------- */
 A.clMeeting=()=>{
   if(!tkCanWrite())return;
-  const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&m.uid!==tkMe()&&m.role!=='Guest');
+  const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&m.status!=='suspended'&&m.uid!==tkMe()&&m.role!=='Guest');
   if(!TK.loaded)tkLoadRooms();
   const rooms=TK.rooms.filter(r=>!r.archived);
   // Times are typed in West Africa Time (Lagos) unless the person picks their own device's zone. Lagos is UTC+1 all year (no daylight saving),

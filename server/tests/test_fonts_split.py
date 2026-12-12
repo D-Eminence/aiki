@@ -16,7 +16,7 @@ def test_the_app_page_no_longer_carries_its_fonts_inside_it(client):
     assert "data:font/woff2" not in page.text
     names = set(re.findall(r"/fonts/([0-9a-f]{20}\.woff2)", page.text))
     assert len(names) >= 10                                  # every weight and alphabet the app uses
-    assert len(page.content) < 700_000                       # it was about 860 KB with the fonts in it
+    assert len(page.content) < 800_000                       # about 905 KB with the fonts in it; the app itself keeps growing, so this has room
 
 
 def test_every_font_the_page_asks_for_is_served_for_good(client):

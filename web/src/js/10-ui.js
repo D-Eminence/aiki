@@ -1,8 +1,8 @@
 /* ================= Aiki: UI primitives, router, shell, palette ================= */
 const A={}, IN={}, CH={}, V={}, DR={}, ui={drawer:null,todoView:'board',todoFilter:{q:'',pri:'',who:''},fileFilter:'all',appTab:'personal',appCat:'All',appQ:'',inboxFilter:'all',settingsTab:'profile',draft:'',attach:[]};
-const NAV=[['today','Today','home'],['chat','Chat','chat'],['talk','Team chat','chats'],['calls','Calls','phone'],['todos','To-dos','todo'],['files','Files','files'],['inbox','Inbox','inbox'],['routines','Routines','bolt'],['helpers','Helpers','helper'],['abilities','Abilities','book'],['apps','Apps','plug'],['spaces','Spaces','users'],['polls','Polls','poll'],['docs','Documents','library'],['scores','Scores','star'],['policies','Policies','shield']];
+const NAV=[['today','Today','home'],['chat','Chat','chat'],['talk','Team chat','chats'],['calls','Calls','phone'],['todos','To-dos','todo'],['files','Files','files'],['inbox','Inbox','inbox'],['routines','Routines','bolt'],['helpers','Helpers','helper'],['abilities','Abilities','book'],['apps','Apps','plug'],['spaces','Spaces','users'],['polls','Polls','poll'],['docs','Documents','library'],['members','Members','team'],['policies','Policies','shield']];
 /* Scores and Policies are for teams on the server: the single-person offline app has no use for them */
-const navItems=()=>NAV.filter(n=>SRV.on||!['scores','policies','polls','docs','talk','calls'].includes(n[0]));
+const navItems=()=>NAV.filter(n=>SRV.on||!['members','policies','polls','docs','talk','calls'].includes(n[0]));
 const go=p=>{if(location.hash==='#'+p)renderCurrent();else location.hash='#'+p};
 
 /* ---------- toast ---------- */
@@ -84,8 +84,8 @@ const themeSeg=()=>`<div class="ak-seg" role="group" aria-label="Theme" style="w
 
 /* ---------- router ---------- */
 let route={name:'',params:[],q:new URLSearchParams()},lastKey='';
-function parseHash(){const h=location.hash.replace(/^#\/?/,'');const [p,q]=h.split('?');const parts=p.split('/').filter(Boolean).map(decodeURIComponent);return {name:parts[0]||'today',params:parts.slice(1),q:new URLSearchParams(q||'')}}
-function onRoute(){if(typeof GU!=='undefined'&&GU.on)return;route=parseHash();closePop();if(route.name!=='chat')ui.helperId=null;if(ui.drawer&&route.name!=='todos'&&route.name!=='spaces')closeDrawer();renderCurrent(true)}
+function parseHash(){const h=location.hash.replace(/^#\/?/,'');const [p,q]=h.split('?');const parts=p.split('/').filter(Boolean).map(decodeURIComponent);if(parts[0]==='scores')parts.splice(0,1,'members','scores');return {name:parts[0]||'today',params:parts.slice(1),q:new URLSearchParams(q||'')}}
+function onRoute(){if(typeof GU!=='undefined'&&GU.on)return;route=parseHash();closePop();if(route.name!=='chat')ui.helperId=null;if(ui.drawer&&!(ui.drawer.type==='member'?route.name==='members':route.name==='todos'||route.name==='spaces'))closeDrawer();renderCurrent(true)}
 addEventListener('hashchange',onRoute);
 
 /* ---------- shell ---------- */

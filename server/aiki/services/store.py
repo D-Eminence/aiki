@@ -408,11 +408,21 @@ def member_rows(db: Session, ws: Workspace) -> list:
                       .where(Membership.workspace_id == ws.id).order_by(Membership.created_at)).all()
 
 
+def not_paused(db: Session, ws_id: str, ids: list[str]) -> list[str]:
+    """These people minus the ones an admin has paused in this workspace: a paused person gets no alerts about it."""
+    ids = [i for i in ids if i]
+    if not ids:
+        return []
+    gone = set(db.scalars(select(Membership.user_id).where(Membership.workspace_id == ws_id, Membership.user_id.in_(ids), Membership.suspended_at.isnot(None))))
+    return [i for i in ids if i not in gone]
+
+
 def members_list(db: Session, ws: Workspace, uid: str, rows: list | None = None) -> list[dict]:
     out = []
     for m, u in (member_rows(db, ws) if rows is None else rows):
         out.append({"id": "me" if u.id == uid else u.id, "uid": u.id, "name": u.name or u.email.split("@")[0],
-                    "email": u.email, "role": ROLE_LABEL[m.role], "status": "active"})
+                    "email": u.email, "role": ROLE_LABEL[m.role], "status": "suspended" if m.suspended_at else "active",
+                    "joined": int(m.created_at.timestamp() * 1000)})
     from ..models import Invitation
     inv = db.execute(select(Invitation).where(Invitation.workspace_id == ws.id, Invitation.accepted_at.is_(None),
                                               Invitation.revoked_at.is_(None), Invitation.expires_at > utcnow())).scalars()
@@ -994,12 +1004,17 @@ def log_activity(db: Session, ws: Workspace, text: str, helper: str = "aiki", us
     create_entity(db, ws, "activity", {"at": now_ms(), "text": text, "helper": helper}, user_id, owner=None)
 
 
+def store_not_paused(db: Session, ws_id: str, uid: str) -> bool:
+    return bool(not_paused(db, ws_id, [uid]))
+
+
 def inbox_item(db: Session, ws: Workspace, owner_id: str, title: str, text: str, *, helper: str = "aiki", kind: str = "system", ref=None) -> Entity:
     e = create_entity(db, ws, "inbox", {"title": title, "kind": kind, "from": {"type": "helper", "id": helper}, "at": now_ms(), "unread": True,
                                         "thread": [{"who": {"type": "helper", "id": helper}, "at": now_ms(), "text": text}], "ref": ref},
                       owner_id, owner=owner_id)
     from . import push
-    push.notify([owner_id], title, text, "/?app=1#/inbox", tag="inbox-" + e.id[:24])
+    if store_not_paused(db, ws.id, owner_id):
+        push.notify([owner_id], title, text, "/?app=1#/inbox", tag="inbox-" + e.id[:24])
     return e
 
 

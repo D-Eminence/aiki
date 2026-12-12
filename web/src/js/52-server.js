@@ -44,14 +44,16 @@ async function enterApp(user,o={}){
   setUser(user);
   let wid=null;
   try{wid=localStorage.getItem('aiki.cur.'+user.id)}catch(e){}
-  if(!SRV.workspaces.some(w=>w.id===wid))wid=SRV.workspaces[0]&&SRV.workspaces[0].id;
+  const live=SRV.workspaces.filter(w=>!w.suspended);   // a workspace an admin paused cannot be opened
+  if(!live.some(w=>w.id===wid))wid=live[0]&&live[0].id;
+  if(!wid&&SRV.workspaces.length&&!o.invite)toast('An admin paused your access to '+(SRV.workspaces[0].name||'your workspace')+'.','err');
   if(o.invite){
     try{const r=await POST('/api/invites/'+encodeURIComponent(o.invite.token)+'/accept');wid=r.workspaceId;setUser((await GET('/api/auth/me')).user);toast('You joined '+o.invite.workspace)}
     catch(e){toast(e.message,'err')}}
   if(!wid){await finishNoWorkspace(true);return}
   try{await loadWorkspace(wid)}catch(e){
     if(e instanceof ApiError&&e.status===0){if(!(await bootFromCopy()))renderOffline();return}
-    if(e instanceof ApiError&&e.status===404){await finishNoWorkspace(true);return}
+    if(e instanceof ApiError&&(e.status===404||(e.status===403&&e.code==='suspended'))){await finishNoWorkspace(true);return}
     throw e}
   if(o.invited||o.invite){db.user.onboarded=true;Sync.touch()}
   ui.authKey='';ui.auth=null;ui.onb=null;
@@ -263,8 +265,8 @@ A.srvDelWs=()=>{const ws=W();dialog({title:`Delete ${ws.name}?`,body:`<p style="
 TS.members=()=>{
   const ws=W(),admin=['owner','admin'].includes(ws.role),owner=ws.role==='owner',lim=planOf().members||null,seats=ws.members.length;
   const limit=(SRV.billing&&SRV.billing.limits&&SRV.billing.limits.members)||null;
-  return `<h2>Members</h2><p class="ak-muted" style="margin:0">People in <strong>${esc(ws.name)}</strong>${limit?`. Your ${esc(planOf().name)} plan has room for ${limit} ${limit===1?'person':'people'}, including pending invitations.`:'.'}</p><div class="ak-card flush members">${ws.members.map(m=>{const me=m.id==='me',inv=m.status==='invited',own=m.role==='Owner',canEdit=admin&&!me&&!own&&!inv&&(owner||m.role!=='Admin');
-    return `<div class="lrow">${avatarHtml({type:'person',...m})}<div class="grow"><div class="t clip">${esc(m.name||'You')}${me?' (you)':''}</div><div class="s clip">${esc(m.email||'')}${inv?' · invited':''}</div></div>${canEdit?`<label class="sr" for="rl_${m.id}">Role for ${esc(m.name)}</label><select id="rl_${m.id}" class="ak-select" style="width:auto" data-ch="srvRole" data-id="${m.id}">${['Admin','Member','Guest'].filter(r=>owner||r!=='Admin'||m.role==='Admin').map(r=>`<option${m.role===r?' selected':''}>${r}</option>`).join('')}</select><button type="button" class="iconbtn" data-act="srvRemove" data-id="${m.id}" aria-label="Remove ${esc(m.name)}">${ic('trash','ak-ic--sm')}</button>`:inv&&admin?`<span class="ak-chip">${esc(m.role)}</span><button type="button" class="ak-btn ak-btn--ghost ak-btn--sm" data-act="srvRevoke" data-id="${m.id}">Cancel invite</button>`:`<span class="ak-chip">${esc(m.role)}</span>${me&&!own?`<button type="button" class="ak-btn ak-btn--ghost ak-btn--sm" data-act="srvRemove" data-id="me">Leave</button>`:''}`}</div>`}).join('')}</div>${admin?`<button type="button" class="ak-btn" style="align-self:flex-start" data-act="invite">${ic('plus','ak-ic--sm')} Invite someone</button>`:`<p class="ak-help" style="margin:0">Only the owner or an admin can invite people.</p>`}`};
+  return `<h2>Members</h2><p class="ak-muted" style="margin:0">People in <strong>${esc(ws.name)}</strong>${limit?`. Your ${esc(planOf().name)} plan has room for ${limit} ${limit===1?'person':'people'}, including pending invitations.`:'.'} <a href="#/members">Open the Members page</a> to see streaks, leave comments${admin?', pause someone’s access':''} and more.</p><div class="ak-card flush members">${ws.members.map(m=>{const me=m.id==='me',inv=m.status==='invited',own=m.role==='Owner',canEdit=admin&&!me&&!own&&!inv&&(owner||m.role!=='Admin');
+    return `<div class="lrow">${avatarHtml({type:'person',...m})}<div class="grow"><div class="t clip">${esc(m.name||'You')}${me?' (you)':''}</div><div class="s clip">${esc(m.email||'')}${inv?' · invited':m.status==='suspended'?' · paused':''}</div></div>${canEdit?`<label class="sr" for="rl_${m.id}">Role for ${esc(m.name)}</label><select id="rl_${m.id}" class="ak-select" style="width:auto" data-ch="srvRole" data-id="${m.id}">${['Admin','Member','Guest'].filter(r=>owner||r!=='Admin'||m.role==='Admin').map(r=>`<option${m.role===r?' selected':''}>${r}</option>`).join('')}</select><button type="button" class="iconbtn" data-act="srvRemove" data-id="${m.id}" aria-label="Remove ${esc(m.name)}">${ic('trash','ak-ic--sm')}</button>`:inv&&admin?`<span class="ak-chip">${esc(m.role)}</span><button type="button" class="ak-btn ak-btn--ghost ak-btn--sm" data-act="srvRevoke" data-id="${m.id}">Cancel invite</button>`:`<span class="ak-chip">${esc(m.role)}</span>${me&&!own?`<button type="button" class="ak-btn ak-btn--ghost ak-btn--sm" data-act="srvRemove" data-id="me">Leave</button>`:''}`}</div>`}).join('')}</div>${admin?`<button type="button" class="ak-btn" style="align-self:flex-start" data-act="invite">${ic('plus','ak-ic--sm')} Invite someone</button>`:`<p class="ak-help" style="margin:0">Only the owner or an admin can invite people.</p>`}`};
 async function loadBilling(){try{SRV.billing=await GET(WU('/billing'));if(route.name==='settings'&&['billing','members'].includes(route.params[0]))rerender()}catch(e){}}
 TS.billing=()=>{
   const ws=W(),b=SRV.billing;if(!b){loadBilling();return `<h2>Plans and usage</h2><p class="ak-muted" role="status">Loading…</p>`}

@@ -32,7 +32,7 @@ def notify_new(db: Session, ws: Workspace, e: Entity, uid: str):
     d = e.data or {}
     when = f" Voting closes on {d['closes']}." if d.get("closes") else ""
     who = store.display_name(db, uid)
-    rows = db.scalars(select(Membership).where(Membership.workspace_id == ws.id, Membership.role != "guest", Membership.user_id != uid).limit(200)).all()
+    rows = db.scalars(select(Membership).where(Membership.workspace_id == ws.id, Membership.role != "guest", Membership.suspended_at.is_(None), Membership.user_id != uid).limit(200)).all()
     for m in rows:
         store.inbox_item(db, ws, m.user_id, f"New poll: {d.get('title', '')}"[:120], f"{who} started a poll: “{d.get('title', '')}”.{when} Open Polls to vote.",
                          kind="system", ref={"type": "poll", "id": e.id})

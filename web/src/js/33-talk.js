@@ -182,7 +182,7 @@ A.tkEditSave=async el=>{
 
 /* ---------- new conversation, new channel, about this conversation ---------- */
 A.tkNew=()=>{
-  if(!tkCanWrite())return;const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&m.uid!==tkMe()&&m.role!=='Guest');
+  if(!tkCanWrite())return;const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&m.status!=='suspended'&&m.uid!==tkMe()&&m.role!=='Guest');
   if(!people.length){dialog({title:'New message',body:`<p style="margin:0">There is nobody else in this workspace yet. Invite someone in Settings, Members, then message them here.</p>`,actions:[{label:'Close',kind:'ghost'},{label:'Invite people',fn:()=>{go('/settings/members');}}]});return}
   const rows=people.map(m=>`<label class="tk-pick" for="tkp_${esc(m.uid)}"><input type="checkbox" id="tkp_${esc(m.uid)}" name="who" value="${esc(m.uid)}" style="width:22px;height:22px;flex:none">${avatarHtml({type:'person',name:m.name},'ak-avatar--sm')}<span class="grow clip"><span class="t">${esc(m.name)}</span><span class="s clip">${esc(m.role)}${m.email?' · '+esc(m.email):''}</span></span></label>`).join('');
   const ctl=dialog({title:'New message',sub:'Pick one person to message them, or several to start a group.',body:`<div class="ak-stack" style="gap:var(--space-1);max-height:min(50vh,360px);overflow:auto" role="group" aria-label="People">${rows}</div><div class="ak-field" id="tkgname" hidden><label for="tkgn">Group name (optional)</label><input id="tkgn" name="gname" class="ak-input" maxlength="80" placeholder="Store team"></div>`,
@@ -205,7 +205,7 @@ A.tkJoin=async el=>{
   try{const j=await POST(WU('/talk/rooms/'+encodeURIComponent(el.dataset.id)+'/join'));stack.forEach(s=>s.close());await tkLoadRooms();go('/talk/'+j.room.id)}
   catch(e){el.disabled=false;errToast(e)}};
 A.tkNewGroup=()=>{
-  if(!tkCanWrite())return;const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&m.uid!==tkMe()&&m.role!=='Guest');
+  if(!tkCanWrite())return;const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&m.status!=='suspended'&&m.uid!==tkMe()&&m.role!=='Guest');
   dialog({title:'New group',sub:'A group is a conversation for some of the people in this workspace.',
     body:`<div class="ak-field"><label for="tkgn2">Name</label><input id="tkgn2" name="n" class="ak-input" maxlength="80" placeholder="Rota swaps" data-autofocus></div><div class="ak-field"><label for="tkgt2">What is it for? (optional)</label><input id="tkgt2" name="t" class="ak-input" maxlength="200" placeholder="Trade shifts here"></div>
       <label class="tk-pick" for="tkgo"><input type="checkbox" id="tkgo" name="open" checked style="width:22px;height:22px;flex:none"><span class="grow"><span class="t">Anyone in this workspace can find and join it</span><span class="s">Turn this off for a private group: only the people you add can see it.</span></span></label>
@@ -241,7 +241,7 @@ A.tkRemove=async el=>{
   try{await DEL(WU('/talk/rooms/'+encodeURIComponent(r.id)+'/members/'+encodeURIComponent(el.dataset.u)));await tkLoadRooms();stack.forEach(s=>s.close());tkPaintList();tkPaintHead();tkPaintThread(false);toast('Removed')}catch(e){errToast(e)}};
 A.tkAdd=()=>{
   const r=tkRoom(route.params[0]);if(!r)return;const inn=new Set((r.people||[]).map(p=>p.uid));
-  const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&!inn.has(m.uid)&&m.role!=='Guest');
+  const people=W().members.filter(m=>m.uid&&m.status!=='invited'&&m.status!=='suspended'&&!inn.has(m.uid)&&m.role!=='Guest');
   if(!people.length){toast('Everyone in the workspace is already in this group.');return}
   dialog({title:'Add people',body:`<div class="ak-stack" style="gap:var(--space-1);max-height:min(50vh,360px);overflow:auto">${people.map(m=>`<label class="tk-pick" for="tka_${esc(m.uid)}"><input type="checkbox" id="tka_${esc(m.uid)}" name="who" value="${esc(m.uid)}" style="width:22px;height:22px;flex:none">${avatarHtml({type:'person',name:m.name},'ak-avatar--sm')}<span class="grow clip"><span class="t">${esc(m.name)}</span></span></label>`).join('')}</div>`,
     actions:[{label:'Cancel',kind:'ghost'},{label:'Add',fn:async d=>{const ids=[...d.el.querySelectorAll('[name=who]:checked')].map(x=>x.value);if(!ids.length){toast('Pick at least one person.','err');return false}

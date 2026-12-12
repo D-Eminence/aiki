@@ -77,7 +77,7 @@ def user_out(db: Session, u: User) -> dict:
     prefs = u.prefs or {}
     return {"id": u.id, "name": u.name, "email": u.email, "emailVerified": u.email_verified, "tz": u.tz, "lang": u.lang,
             "prefs": prefs, "onboarded": bool(prefs.get("onboarded")), "hasPassword": bool(u.has_password), "google": bool(u.google_sub),
-            "workspaces": [{"id": w.id, "name": w.name, "role": m.role, "plan": w.plan} for m, w in rows]}
+            "workspaces": [{"id": w.id, "name": w.name, "role": m.role, "plan": w.plan, **({"suspended": True} if m.suspended_at else {})} for m, w in rows]}
 
 
 def _valid_tz(tz: str | None) -> str:

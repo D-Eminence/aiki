@@ -264,7 +264,7 @@ def run(now: datetime | None = None, *, force: bool = False) -> dict:
             users = {u.id: u for u in db.scalars(select(User).where(User.id.in_(ids), User.disabled.is_(False)))}
             users = {k: u for k, u in users.items() if _opted(u, "remind")}
             member: dict[str, list[str]] = {}
-            for uid, wid in db.execute(select(Membership.user_id, Membership.workspace_id).where(Membership.user_id.in_(list(users)))).all():
+            for uid, wid in db.execute(select(Membership.user_id, Membership.workspace_id).where(Membership.user_id.in_(list(users)), Membership.suspended_at.is_(None))).all():
                 member.setdefault(uid, []).append(wid)
             for step in (_meeting_pass, _daily_pass, _chat_pass):
                 sp = db.begin_nested()

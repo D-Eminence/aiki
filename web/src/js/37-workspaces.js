@@ -12,8 +12,8 @@ const wsChip=(id,cls='')=>{const n=wsBadge(id);return n?`<span class="ak-chip ak
 
 function wsRows(){
   return wsChoices().map(w=>{
-    const here=w.id===db.cur,role=((SRV.workspaces||[]).find(x=>x.id===w.id)||{}).role,n=wsBadge(w.id);
-    const sub=[here?'Open now':'Tap to open',role?role[0].toUpperCase()+role.slice(1):''].filter(Boolean).join(' · ');
+    const here=w.id===db.cur,info=(SRV.workspaces||[]).find(x=>x.id===w.id)||{},role=info.role,n=wsBadge(w.id);
+    const sub=[here?'Open now':info.suspended?'Paused by an admin':'Tap to open',role?role[0].toUpperCase()+role.slice(1):''].filter(Boolean).join(' · ');
     const act=here?'':' role="button" tabindex="0" data-key="row" data-act="switchWsTo" data-id="'+esc(w.id)+'"';
     return `<div class="lrow wsrow${here?' here':' link'}"${act}${here?' aria-current="true"':''}><span class="wsmark" aria-hidden="true">${esc(initials(w.name))}</span><div class="grow"><div class="t clip">${esc(w.name)}</div><div class="s">${esc(sub)}${n?` · <b>${n} waiting</b>`:''}</div></div>${wsChip(w.id)}${here?ic('check','ak-ic--sm'):''}</div>`}).join('')}
 /* invitations sent to this person's email address, shown with their workspaces so a workspace they were invited to cannot go missing */

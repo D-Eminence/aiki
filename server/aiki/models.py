@@ -114,6 +114,23 @@ class Membership(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
     role: Mapped[str] = mapped_column(String(8), default="member")  # owner | admin | member | guest
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    # an admin paused this person: they stay on the member list but cannot open the workspace until an admin resumes them
+    suspended_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class MemberNote(Base):
+    """A comment about a person. `audience` is who may read it: "person" = only the one it is about (and whoever wrote it), "everyone" =
+    everyone in the workspace who is not a guest (and the person it is about)."""
+    __tablename__ = "member_notes"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("mn"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    body: Mapped[str] = mapped_column(Text)
+    audience: Mapped[str] = mapped_column(String(8), default="person")  # person | everyone
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+    __table_args__ = (Index("ix_member_notes_subject", "workspace_id", "subject_id", "created_at"),)
 
 
 class Invitation(Base):

@@ -88,11 +88,14 @@ def meet_ctx(wid: str, cid: str, request: Request, db: Session = Depends(get_db)
 
 def workspace_ctx(wid: str, user: User = Depends(current_user), db: Session = Depends(get_db)) -> Ctx:
     # the workspace and this person's role in it in ONE query
-    row = db.execute(select(Workspace, Membership.role).outerjoin(Membership, (Membership.workspace_id == Workspace.id) & (Membership.user_id == user.id))
+    row = db.execute(select(Workspace, Membership.role, Membership.suspended_at)
+                     .outerjoin(Membership, (Membership.workspace_id == Workspace.id) & (Membership.user_id == user.id))
                      .where(Workspace.id == wid)).first()
-    ws, role = row if row else (None, None)
+    ws, role, paused = row if row else (None, None, None)
     if not ws or not role:  # same answer for "missing" and "not yours"
         raise HTTPException(404, detail={"code": "not_found", "message": "Workspace not found."})
+    if paused:   # an admin paused this person: they stay on the member list, but nothing in the workspace opens until they are resumed
+        raise HTTPException(403, detail={"code": "suspended", "message": "An admin has paused your access to this workspace."})
     return Ctx(ws, user, role)
 
 

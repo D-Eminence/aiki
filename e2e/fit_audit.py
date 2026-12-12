@@ -17,7 +17,7 @@ for a in sys.argv:
     if a.startswith('only='): DEVICES = [d for d in DEVICES if d[0] in a[5:].split(',')]
 PUBLIC = ['/', '/about', '/privacy', '/terms']
 APP = ['today', 'chat', 'todos', 'files', 'inbox', 'routines', 'helpers', 'abilities', 'apps', 'spaces', 'settings/profile', 'settings/appearance',
-       'talk', 'calls', 'scores', 'policies', 'polls', 'docs', 'settings/workspace', 'settings/members', 'settings/billing', 'settings/notifications', 'settings/security', 'settings/data', 'settings/developer', 'settings/about']
+       'talk', 'calls', 'members', 'members/scores', 'policies', 'polls', 'docs', 'settings/workspace', 'settings/members', 'settings/billing', 'settings/notifications', 'settings/security', 'settings/data', 'settings/developer', 'settings/about']
 
 PROBE = r"""(()=>{
  const vw=innerWidth, out=[], small=[], zoom=[], clipped=[];

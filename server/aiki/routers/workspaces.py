@@ -13,7 +13,7 @@ from .. import ratelimit
 from ..config import get_settings
 from ..db import get_db
 from ..deps import Ctx, current_user, err, workspace_ctx
-from ..models import Connection, Entity, Invitation, Membership, StoredFile, User, Workspace, utcnow
+from ..models import Connection, Entity, Invitation, MemberNote, Membership, StoredFile, User, Workspace, utcnow
 from ..security import encrypt, hash_token, random_token
 from ..services import google, mailer, plans, store
 from ..services.storage import get_storage
@@ -41,7 +41,8 @@ def workspace_badges(request: Request, u: User = Depends(current_user), db: Sess
     Only counts, nothing from inside the workspaces."""
     from ..services import talk
     ratelimit.limit(request, "ws_badges", 120, 60, u.id)
-    rows = db.execute(select(Membership, Workspace).join(Workspace, Workspace.id == Membership.workspace_id).where(Membership.user_id == u.id)).all()
+    rows = db.execute(select(Membership, Workspace).join(Workspace, Workspace.id == Membership.workspace_id)
+                      .where(Membership.user_id == u.id, Membership.suspended_at.is_(None))).all()
     ids = [w.id for _, w in rows]
     live = (Entity.workspace_id.in_(ids), Entity.deleted.is_(False))
     inbox = dict(db.execute(select(Entity.workspace_id, func.count()).where(*live, Entity.kind == "inbox", Entity.owner_id == u.id,
@@ -166,6 +167,7 @@ def remove_member(uid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depen
         if m.role == "admin" and c.role != "owner":
             raise err(403, "forbidden", "Only the owner can remove an admin.")
     db.delete(m)
+    db.execute(delete(MemberNote).where(MemberNote.workspace_id == c.ws.id, MemberNote.subject_id == uid))   # what was written about them goes with them
     for conn in db.scalars(select(Connection).where(Connection.workspace_id == c.ws.id, Connection.user_id == uid)):
         db.delete(conn)  # their connected apps leave with them
     store.next_change(db, c.ws.id)

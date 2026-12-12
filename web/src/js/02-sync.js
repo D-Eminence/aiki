@@ -100,7 +100,7 @@ const Sync={
     }catch(e){
       if(e instanceof ApiError){
         if(e.status===0||e.status>=500||e.status===429){this.retry(e.status===429?15000:0);this.persist();this.saveCopy();throw e}
-        if(e.status===404&&/not_found/.test(e.code)){this.lost();return}
+        if((e.status===404&&/not_found/.test(e.code))||(e.status===403&&e.code==='suspended')){this.lost();return}
         if(e.status!==401){toast(e.message,'err')}
       }else console.error(e);
       throw e}},
@@ -153,7 +153,7 @@ const Sync={
     while(more){
       let r;
       try{r=await GET(WU('/sync/pull?cursor='+this.cursor))}
-      catch(e){if(e instanceof ApiError&&e.status===404){this.lost();return}throw e}
+      catch(e){if(e instanceof ApiError&&(e.status===404||(e.status===403&&e.code==='suspended'))){this.lost();return}throw e}
       if(db.cur!==wid)return;
       changed=this.applyPull(r)||changed;this.cursor=r.cursor;more=r.more}
     const n=this.msgNote;this.msgNote=null;
@@ -202,7 +202,11 @@ const Sync={
     return changed},
   lost(){
     this.stop();SRV.ready=false;
-    GET('/api/auth/me').then(r=>{setUser(r.user);const w=SRV.workspaces.find(x=>x.id!==db.cur);if(w)return loadWorkspace(w.id,{keepRoute:false}).then(()=>toast('That workspace is no longer available to you.','err'));return finishNoWorkspace()}).catch(()=>{})},
+    const gone=db.cur;
+    GET('/api/auth/me').then(r=>{setUser(r.user);
+      const was=SRV.workspaces.find(x=>x.id===gone),why=was&&was.suspended?'An admin paused your access to '+(was.name||'that workspace')+'.':'That workspace is no longer available to you.';
+      const w=SRV.workspaces.find(x=>x.id!==gone&&!x.suspended);   // a paused workspace cannot be opened: go to another one
+      if(w)return loadWorkspace(w.id,{keepRoute:false}).then(()=>toast(why,'err'));return finishNoWorkspace().then(()=>toast(why,'err'))}).catch(()=>{})},
 
   /* ----- live updates ----- */
   helperBusy(){const w=W();return !!w&&(w.chats||[]).some(c=>(c.msgs||[]).some(m=>m.state==='working'))},
