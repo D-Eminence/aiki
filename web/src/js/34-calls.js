@@ -272,7 +272,7 @@ function clSendScreen(s,p){
   const t=clScrTx(p);if(!t)return;
   try{t.direction='sendrecv'}catch(e){}
   t.sender.replaceTrack(s.screenTrack||null).catch(()=>{});
-  p.tuned=null;clTunePeer(s,p)}
+  p.tuned=null;p.viaRelay=undefined;clTunePeer(s,p)}
 function clShareStop(s,tell){
   const tr=s.screenTrack;s.screenTrack=null;s.sharing=false;
   for(const p of Object.values(s.peers)){const t=clScrTx(p);if(t&&t.sender.track)t.sender.replaceTrack(null).catch(()=>{})}
@@ -561,18 +561,30 @@ function clWorkspaceChanged(wid){
 const CL_Q=[{v:900000,a:48000,d:1,f:24},{v:500000,a:40000,d:1.25,f:24},{v:260000,a:32000,d:1.5,f:15},{v:140000,a:28000,d:2,f:12}];
 const CL_S=[{v:1500000,f:10,d:1},{v:900000,f:8,d:1},{v:500000,f:6,d:1.25},{v:300000,f:5,d:1.5}];   // a shared screen: sharp, few frames, smaller as more people each need a copy
 const clBucket=n=>n<=3?0:n<=5?1:n<=8?2:3;
+/* Is this connection going through a relay server? A relay carries every byte of the call (and a free relay has a monthly allowance), so then the picture is
+   made lighter and the voice stays clear: voice is cheap (about 20 MB an hour), video is not. */
+async function clViaRelay(p){
+  try{const st=await p.pc.getStats(),by={};let sel=null,cp=null;
+    st.forEach(r=>{by[r.id]=r;if(r.type==='transport'&&r.selectedCandidatePairId)sel=r.selectedCandidatePairId});
+    cp=sel&&by[sel];
+    if(!cp)st.forEach(r=>{if(r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded')cp=r});
+    if(!cp)return false;
+    const l=by[cp.localCandidateId],r=by[cp.remoteCandidateId];
+    return !!((l&&l.candidateType==='relay')||(r&&r.candidateType==='relay'))}catch(e){return false}}
 async function clTunePeer(s,p){
-  const n=Math.max(1,(s.people||[]).filter(x=>x.present).length),b=clBucket(n),lv=(s.net&&s.net.level)||0,key=b+'/'+lv;
+  if(p.pc.connectionState!=='connected')return;
+  if(p.viaRelay===undefined){p.viaRelay=await clViaRelay(p);s.viaRelay=Object.values(s.peers).some(x=>x.viaRelay);if(CL.s===s)clPaint()}
+  const n=Math.max(1,(s.people||[]).filter(x=>x.present).length),b=clBucket(n),lv=(s.net&&s.net.level)||0,rl=p.viaRelay?1:0,key=b+'/'+lv+'/'+rl;
   if(p.tuned===key||p.pc.connectionState!=='connected')return;p.tuned=key;const q=CL_Q[b];
   const scr=clScrTx(p);
   for(const t of p.pc.getTransceivers()){
     const k=t.receiver&&t.receiver.track&&t.receiver.track.kind;if(!k||!t.sender)continue;
     try{const prm=t.sender.getParameters();if(!prm.encodings||!prm.encodings.length)prm.encodings=[{}];const e=prm.encodings[0];
-      if(k==='video'&&t===scr)Object.assign(e,{maxBitrate:CL_S[b].v,scaleResolutionDownBy:CL_S[b].d,maxFramerate:CL_S[b].f});
+      if(k==='video'&&t===scr)Object.assign(e,rl?{maxBitrate:Math.min(CL_S[b].v,300000),scaleResolutionDownBy:Math.max(CL_S[b].d,1.5),maxFramerate:Math.min(CL_S[b].f,4)}:{maxBitrate:CL_S[b].v,scaleResolutionDownBy:CL_S[b].d,maxFramerate:CL_S[b].f});
       else if(k==='video'){   // the camera: lighter on a weak line, switched off (voice only) on a very slow one
         if(lv>=2)e.active=false;
-        else Object.assign(e,{active:true},lv===1?{maxBitrate:Math.min(q.v,120000),scaleResolutionDownBy:Math.max(q.d,2),maxFramerate:Math.min(q.f,12)}:{maxBitrate:q.v,scaleResolutionDownBy:q.d,maxFramerate:q.f})}
-      else{e.maxBitrate=lv>=2?16000:lv?Math.min(q.a,24000):q.a;try{e.priority='high';e.networkPriority='high';e.adaptivePtime=true}catch(x){}}   // the voice always goes first; on a slow line it goes in longer, fewer packets
+        else Object.assign(e,{active:true},lv===1||rl?{maxBitrate:Math.min(q.v,120000),scaleResolutionDownBy:Math.max(q.d,2),maxFramerate:Math.min(q.f,12)}:{maxBitrate:q.v,scaleResolutionDownBy:q.d,maxFramerate:q.f})}
+      else{e.maxBitrate=lv>=2?16000:lv?Math.min(q.a,24000):rl?Math.min(q.a,32000):q.a;try{e.priority='high';e.networkPriority='high';e.adaptivePtime=true}catch(x){}}   // the voice always goes first; on a slow line it goes in longer, fewer packets
       await t.sender.setParameters(prm)}catch(e){}}}
 
 /* ---------- a slow or lossy line: a lighter picture first, then voice only, and back again when the line recovers ---------- */

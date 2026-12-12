@@ -97,6 +97,7 @@ function clBanners(s){
   if(s.why)out.push(`<div class="cl-ban">${ic('alert','ak-ic--sm')}<span>${esc(s.why)}</span><button type="button" class="iconbtn" data-act="clWhyClose" aria-label="Dismiss">${ic('x','ak-ic--sm')}</button></div>`);
   if(s.needTap)out.push(`<div class="cl-ban warn" role="alert" data-act="clTap">${ic('alert','ak-ic--sm')}<span>Your browser is holding back the sound. Tap anywhere to hear everyone.</span><button type="button" class="ak-btn ak-btn--sm" data-act="clTap">Hear everyone</button></div>`);
   const bad=Object.values(s.peers).some(p=>p.state==='failed');
+  if(s.viaRelay&&!(s.net&&s.net.level))out.push(`<div class="cl-ban" role="status">${ic('info','ak-ic--sm')}<span>This call is connecting through a relay, so video is lighter to save data. Voice stays clear.</span></div>`);
   if(bad&&!s.options.relay)out.push(`<div class="cl-ban warn">${ic('alert','ak-ic--sm')}<span>Cannot connect to someone. Some phone networks and offices block direct calls. Ask your workspace owner to set up a relay (TURN) for Aiki, or try a different network.</span></div>`);
   return out.join('')}
 A.clWhyClose=()=>{const s=CL.s;if(s){s.why='';clPaint()}};
