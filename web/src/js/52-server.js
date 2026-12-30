@@ -29,7 +29,7 @@ function applyAppsConfig(){
 function loadPlansFromConfig(){const p=SRV.cfg&&SRV.cfg.plans;if(!p)return;PLANS=Object.fromEntries(Object.entries(p).map(([id,x])=>[id,{name:x.name,price:x.price,limit:x.limit,perks:x.perks,purchasable:x.purchasable}]))}
 const lastWsKey=()=>'aiki.cur.'+(SRV.user?SRV.user.id:'');
 async function loadWorkspace(wid,o={}){
-  tkReset();if(typeof clWorkspaceChanged==='function')clWorkspaceChanged(wid);Sync.stop();SRV.ready=false;
+  SRV.checking=false;tkReset();if(typeof clWorkspaceChanged==='function')clWorkspaceChanged(wid);Sync.stop();SRV.ready=false;
   let ws,cached=Sync.restore(wid);
   if(cached){ws=cached.ws;db.ws={[wid]:ws};db.cur=wid;Sync.revive(cached);try{localStorage.removeItem(Sync.cacheKey())}catch(e){}}
   else{let snap=null;if(EARLY.snap&&EARLY.wid===wid){try{snap=await EARLY.snap}catch(e){}}EARLY.snap=null;   // asked for already while the page was starting (see earlyStart)
@@ -70,22 +70,39 @@ async function finishNoWorkspace(announce){
   }catch(e){errToast(e)}}
 /* No connection at start-up: open the copy of the workspace this device kept the last time it was online. Changes made now
    are kept as unsent edits and go to the server once the connection is back (see Sync). */
-async function bootFromCopy(){
-  const c=await Sync.loadCopy();if(!c)return false;
-  SRV.online=false;SRV.fromCopy=true;setUser(c.user);
+async function bootFromCopy(saved){
+  const c=saved||await Sync.loadCopy();if(!c)return false;
+  /* `saved` is the quick start of a returning person: the connection is not known to be down, and syncing waits for confirmSaved */
+  SRV.online=!!saved;SRV.fromCopy=true;setUser(c.user);
   const wid=c.wid,j=Sync.restore(wid)||c,ws=j.ws;
   db.ws={[wid]:ws};db.cur=wid;Sync.revive(j);
   applyMeta({name:ws.name,members:ws.members,apps:ws.apps,usage:ws.usage,ai:ws.ai,role:ws.role,plan:ws.plan,planStatus:ws.planStatus,planRenews:ws.planRenews,template:ws.template,seq:ws.seq});
   SRV.ready=true;ui.chatId=null;ui.helperId=null;ui.draft='';ui.attach=[];
-  Sync.start();
+  if(!saved)Sync.start();
   ui.authKey='';ui.auth=null;ui.onb=null;
   route=parseHash();
   if(!location.hash||location.hash==='#'||location.hash==='#/')location.hash='#/today';
   route=parseHash();renderCurrent(true);
   return true}
+/* The device copy is on screen (quickStart in 99-boot.js). Ask the server, behind it, whether this is still the same signed-in
+   person; only then are changes sent and fetched. A session that has ended shows the sign-in page (sessionLost). */
+let _confirming=false;
+async function confirmSaved(){
+  if(!SRV.checking||_confirming)return;_confirming=true;
+  const uid=SRV.user&&SRV.user.id,wid=db.cur;let me=null;
+  try{me=(EARLY.me&&await EARLY.me)||await GET('/api/auth/me')}
+  catch(e){EARLY.me=null;_confirming=false;if(SRV.user)setTimeout(confirmSaved,8000);return}
+  EARLY.me=null;_confirming=false;
+  if(!SRV.checking||!SRV.user||!me||!me.user)return;
+  if(me.user.id!==uid){SRV.ready=false;Sync.stop();await Sync.dropCopy();location.reload();return}   // someone else signed in on this browser
+  setUser(me.user);SRV.checking=false;SRV.fromCopy=false;
+  const w=SRV.workspaces.find(x=>x.id===wid);
+  if(!w||w.suspended){Sync.lost();return}
+  Sync.start();Sync.kick();wbLoad(true);refreshChrome();handleReturnParams()}
 /* the connection is back: refresh who we are (plan, workspaces) and show the server's version of things */
 function leaveCopyMode(){
   if(!SRV.fromCopy)return;
+  if(SRV.checking){confirmSaved();return}
   GET('/api/auth/me').then(r=>{setUser(r.user);SRV.fromCopy=false;if(typeof refreshChrome==='function')refreshChrome();Sync.kick()}).catch(()=>{})}
 function renderOffline(){
   $('#app').innerHTML=authShell(`<div><h1 class="ak-h2" tabindex="-1">You are offline</h1><p class="ak-muted" style="margin:6px 0 0">Aiki could not reach the server, and this device has no saved copy of your workspace yet. Connect to the internet and sign in once, and Aiki will open without a connection from then on.</p></div><button type="button" class="ak-btn ak-btn--lg" data-act="reload">Try again</button>`)}
@@ -152,8 +169,9 @@ async function serverRunRoutine(r){
 
 /* ---------- files: stored on the server ---------- */
 function installServerBlobs(){
-  idb.get=async id=>{try{const r=await apiRaw('GET',WU('/files/'+encodeURIComponent(id)+'/content'));if(!r.ok)return null;return await r.blob()}catch(e){return null}};
-  idb.put=async()=>{}}
+  idb.get=id=>KEEP.file(id);
+  idb.put=async()=>{};
+  idb.del=id=>KEEP.del(KEEP.key(id))}
 /* Servers on Vercel take at most 4.5 MB per request, so they ask for bigger files in pieces (config uploadChunkMb). */
 const chunkBytes=()=>Math.floor(((SRV.cfg&&SRV.cfg.uploadChunkMb)||0)*1048576);
 async function withRetry(fn){for(let t=1;;t++){try{return await fn()}catch(e){if(t>=4||!(e instanceof ApiError)||!(e.status===0||e.status>=500||e.status===429))throw e;await new Promise(r=>setTimeout(r,800*t))}}}
@@ -184,7 +202,7 @@ function serverSaveText(f,v){
       /* on Vercel (4.5 MB per request) text that grows past ~4 MB once JSON-encoded is sent in pieces instead */
       const cb=chunkBytes(),big=cb&&v.length>cb/8&&JSON.stringify(v).length>cb;
       const j=big?await chunkedUpload(new Blob([v],{type:'text/plain'}),{name:f.name,replace:f.id}):await api('PUT',WU('/files/'+encodeURIComponent(f.id)+'/text'),{text:v},{keepalive:v.length<50000});
-      const d=j.file.data;f.size=d.size;f.edited=d.edited;const sh=Sync.sh.file.get(f.id);if(sh)sh.f.edited=JSON.stringify(d.edited);
+      const d=j.file.data;f.size=d.size;f.edited=d.edited;const kb=new Blob([v],{type:'text/plain'});KEEP.put(KEEP.key(f.id),KEEP.ver(f),kb,kb.size);const sh=Sync.sh.file.get(f.id);if(sh)sh.f.edited=JSON.stringify(d.edited);
       const s=$('#fsave');if(s)s.textContent='Saved'
     }catch(e){const s=$('#fsave');if(s)s.textContent='Not saved. '+(e.status===0?'You are offline.':e.message);if(e.status!==0)errToast(e,true)}})}
 

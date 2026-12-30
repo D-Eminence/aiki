@@ -21,9 +21,12 @@ function apLoad(){
   return AP.busy}
 async function apFetch(){
   const ws=db.cur;
+  /* the list as it was last time, on screen (and readable offline) while a fresh one is asked for */
+  if(AP.ws!==ws){const k=await KEEP.data('applications');if(k&&ws===db.cur){AP.data=k;AP.ws=ws;AP.err='';if(apHere()&&!apTyping())rerender()}}
   try{
     const d=await GET(WU('/applications'));
     if(ws!==db.cur)return;
+    KEEP.keepData('applications',d);
     const sig=JSON.stringify(d),changed=sig!==AP.seen||AP.ws!==ws;
     AP.data=d;AP.ws=ws;AP.seen=sig;AP.err='';AP.at=Date.now();
     const moved=apFollow(d);

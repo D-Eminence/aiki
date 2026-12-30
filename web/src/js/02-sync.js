@@ -77,7 +77,7 @@ const Sync={
     this.flushing=(async()=>{try{do{this.again=false;await this.flushOnce()}while(this.again)}finally{this.flushing=null}})();
     return this.flushing},
   async flushOnce(){
-    if(!SRV.ready||!db||!W())return;
+    if(!SRV.ready||SRV.checking||!db||!W())return;   // shown from the device copy: nothing is sent until the server has confirmed who this is
     const wid=db.cur;
     try{
       await this.syncProfile();
@@ -148,8 +148,8 @@ const Sync={
     this.pullP=(async()=>{try{do{this.pullAgain=false;await this.pullOnce()}while(this.pullAgain)}finally{this.pullP=null}})();
     return this.pullP},
   async pullOnce(){
-    if(!SRV.ready||!db||!W())return;
-    const wid=db.cur;let more=true,changed=false;this.msgNote={chat:new Map(),kinds:new Set(),ap:new Set()};
+    if(!SRV.ready||SRV.checking||!db||!W())return;
+    const wid=db.cur;let more=true,changed=false;this.msgNote={chat:new Map(),kinds:new Set(),ap:new Set()};this.early=[];
     while(more){
       let r;
       try{r=await GET(WU('/sync/pull?cursor='+this.cursor))}
@@ -161,13 +161,17 @@ const Sync={
   applyPull(r){
     let ch=false;
     for(const d of r.deletes||[])ch=this.applyDelete(d)||ch;
-    for(const e of r.upserts||[])ch=this.applyUpsert(e,false)||ch;
+    /* Changes come in the order they were last made, so a chat written to after its messages arrives after them. Messages go
+       last, and one whose chat is on a later page waits for it; otherwise it would be dropped and the chat shown without it. */
+    for(const e of r.upserts||[])if(e.k!=='msg')ch=this.applyUpsert(e,false)||ch;
+    const msgs=[...(this.early||[]),...(r.upserts||[]).filter(e=>e.k==='msg')];this.early=[];
+    for(const e of msgs){if(W().chats.some(c=>c.id===e.parent))ch=this.applyUpsert(e,false)||ch;else this.early.push(e)}
     ch=applyMeta(r.meta)||ch;
     return ch},
   applyDelete(d){
     const had=!!this.find(d.k,d.id);
     if(d.k==='msg'){const c=W().chats.find(x=>x.id===d.parent);if(c){const i=c.msgs.findIndex(m=>m.id===d.id);if(i>-1)c.msgs.splice(i,1)}this.sh.msg.delete(d.id);if(had)this.note('msg',{chat:d.parent,m:null});return had}
-    if(d.k==='file'){try{const u=urlCache.get(d.id);if(u){URL.revokeObjectURL(u);urlCache.delete(d.id)}}catch(e){}}
+    if(d.k==='file'){KEEP.del(KEEP.key(d.id));try{const u=urlCache.get(d.id);if(u){URL.revokeObjectURL(u);urlCache.delete(d.id)}}catch(e){}}
     this.removeLocal(d.k,d.id);if(had)this.note(d.k);return had},
   note(kind,x){const n=this.msgNote;if(!n)return;n.kinds.add(kind);if(kind==='msg'&&x)n.chat.set(x.chat,x.m||null)},
   applyUpsert(e,force){
@@ -188,7 +192,9 @@ const Sync={
   mergeInto(kind,obj,data,force){
     let sh=this.sh[kind].get(obj.id);if(!sh){sh={f:fieldsOf(kind,obj),parent:undefined};this.sh[kind].set(obj.id,sh)}
     const hide=HIDE[kind]||[];let changed=false;
-    if(kind==='file'&&'edited' in data&&data.edited!==obj.edited&&obj.text){obj.text='';changed=true}
+    if(kind==='file'&&'edited' in data&&data.edited!==obj.edited){
+      const u=urlCache.get(obj.id);if(u){URL.revokeObjectURL(u);urlCache.delete(obj.id)}   // the preview made from the old contents
+      if(obj.text){obj.text='';changed=true}}
     for(const k of new Set([...Object.keys(data),...Object.keys(sh.f)])){
       if(k==='id'||k==='msgs'||k[0]==='_')continue;
       const has=k in data,rs=has?JSON.stringify(data[k]):undefined;
@@ -201,7 +207,7 @@ const Sync={
     if(kind==='todo')for(const k of HIDE.todo)if(k in obj&&!(k in data)){delete obj[k];changed=true}   // the server took it away (a to-do sent back, or reassigned)
     return changed},
   lost(){
-    this.stop();SRV.ready=false;
+    this.stop();SRV.ready=false;SRV.checking=false;KEEP.clear();
     const gone=db.cur;
     GET('/api/auth/me').then(r=>{setUser(r.user);
       const was=SRV.workspaces.find(x=>x.id===gone),why=was&&was.suspended?'An admin paused your access to '+(was.name||'that workspace')+'.':'That workspace is no longer available to you.';
@@ -247,6 +253,7 @@ const Sync={
   offT:null,
   saveCopy(){
     if(!SRV.ready||!SRV.user||!db||!W()||!this.prof||(typeof PWA!=='undefined'&&!PWA.on()))return;
+    KEEP.warmSoon();
     clearTimeout(this.offT);
     this.offT=setTimeout(()=>{
       if(!SRV.ready||!SRV.user||!db||!W()||!this.prof)return;
@@ -256,7 +263,7 @@ const Sync={
       }catch(e){}},1500)},
   async loadCopy(){
     try{const j=JSON.parse((await kv.get(OFFLINE_KEY))||'null');return j&&j.v===CACHE_V&&j.user&&j.ws&&j.ws.id===j.wid?j:null}catch(e){return null}},
-  dropCopy(){clearTimeout(this.offT);return kv.del(OFFLINE_KEY)}
+  dropCopy(){clearTimeout(this.offT);KEEP.clear();return kv.del(OFFLINE_KEY)}
 };
 addEventListener('pagehide',()=>{try{Sync.persist()}catch(e){}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){try{Sync.persist();Sync.saveCopy()}catch(e){}}else if(SRV.ready){Sync.kick()}});

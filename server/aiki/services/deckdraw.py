@@ -75,9 +75,12 @@ class Slide:
             flat = Image.new("RGBA", im.size, "#" + tint)
             flat.putalpha(im.getchannel("A"))
             im = flat
-        im.thumbnail((int(w * 2.5) + 1, int(h * 2.5) + 1))   # sharp enough to project, small enough to upload
+        im.thumbnail((int(w * 1.8) + 1, int(h * 1.8) + 1))   # twice the sharpness of a 1080p projector at this size, and quick to open
         out = io.BytesIO()
-        im.save(out, "PNG", optimize=True)
+        if im.getchannel("A").getextrema()[0] >= 250:   # nothing see-through (a photo or a screen): a fraction of the size as JPEG
+            im.convert("RGB").save(out, "JPEG", quality=86, optimize=True)
+        else:
+            im.save(out, "PNG", optimize=True)
         k = min(w / im.width, h / im.height)
         pw, ph = im.width * k, im.height * k
         self.ops.append(("image", x + (w - pw) / 2, y + (h - ph) / 2, pw, ph, out.getvalue()))

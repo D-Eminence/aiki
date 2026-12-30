@@ -1,7 +1,7 @@
 /* ================= Aiki: server connection (API client) =================
    The same page works two ways. Opened as a file it is the offline app (data in this browser).
    Served by the Aiki server it signs in, syncs with the server and lets the server run helpers and routines. */
-const SRV={on:false,cfg:null,user:null,workspaces:[],ready:false,online:true,fromCopy:false,authMsg:''};
+const SRV={on:false,cfg:null,user:null,workspaces:[],ready:false,online:true,fromCopy:false,authMsg:'',checking:false};
 class ApiError extends Error{constructor(status,code,message,body){super(message);this.status=status;this.code=code||'error';this.body=body||null;this.friendly=message}}
 /* A guest on a meeting (someone outside the workspace who typed the PIN) has no account: their pass goes with every call-room request instead */
 const GUEST={pass:'',wid:'',cid:''};
@@ -40,5 +40,5 @@ addEventListener('offline',()=>setOnline(false));
 let _lostShown=false;
 function sessionLost(){
   if(!SRV.on||!SRV.user||_lostShown)return;_lostShown=true;
-  try{Sync.persist()}catch(e){}Sync.stop();Sync.dropCopy();if(typeof markIn==='function')markIn(false);SRV.user=null;SRV.ready=false;SRV.authMsg='Your session ended, so please sign in again. Changes you made while signed out are kept and will sync after you sign in.';
+  try{Sync.persist()}catch(e){}Sync.stop();Sync.dropCopy();SRV.checking=false;if(typeof markIn==='function')markIn(false);SRV.user=null;SRV.ready=false;SRV.authMsg='Your session ended, so please sign in again. Changes you made while signed out are kept and will sync after you sign in.';
   setTimeout(()=>{_lostShown=false;renderGate()},0)}

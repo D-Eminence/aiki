@@ -78,7 +78,30 @@ function bootOffline(){
   if(db.user.onboarded&&!db.user.signedOut){for(const r of W().routines)if(r.on&&!r.next)r.next=computeNext(r)}
   renderCurrent();
   setTimeout(schedTick,1500)}
+/* A device that has signed in before does not wait for the server to show its own work: the saved copy is drawn at once and
+   checked behind it (confirmSaved). Links that carry something to act on (an invitation, a reset, Google's answer) and a
+   sign-out still to be sent go the normal way. */
+async function quickStart(){
+  if(location.protocol==='file:'||typeof indexedDB==='undefined')return false;
+  try{
+    if(localStorage.getItem('aiki.logout'))return false;
+    const cfg=JSON.parse(localStorage.getItem('aiki.off.cfg')||'null');
+    if(!cfg||cfg.server!==true||cfg.pwa===false)return false;
+    if(/^#\/(meet|invite|reset|verify)\b/.test(location.hash||'')||/[?&](g|joined|gnote)=/.test(location.search+location.hash))return false;
+    const c=await Sync.loadCopy();
+    if(!c||!c.user.onboarded)return false;
+    const pref=localStorage.getItem('aiki.cur.'+c.user.id);if(pref&&pref!==c.wid)return false;
+    SRV.on=true;SRV.cfg=cfg;loadPlansFromConfig();applyAppsConfig();db=serverFresh();Sync.reset();installServerBlobs();
+    applyTheme();route=parseHash();SRV.checking=true;
+    EARLY.me=fetch('/api/auth/me',{credentials:'same-origin',headers:{'X-Requested-With':'aiki-web'}}).then(r=>r.ok?r.json():null).catch(()=>null);
+    await bootFromCopy(c);
+    addEventListener('hashchange',()=>{if(SRV.on)handleReturnParams()});
+    PWA.start();confirmSaved();
+    detectServer().then(f=>{if(f&&SRV.on){SRV.cfg=f;loadPlansFromConfig();applyAppsConfig();PWA.start()}});
+    return true
+  }catch(e){console.error(e);SRV.checking=false;EARLY.me=null;return false}}
 async function boot(){
+  if(await quickStart()){buildWatch();return}
   earlyStart();
   const cfg=await detectServer();
   if(cfg)await bootServer(cfg);else bootOffline();
