@@ -51,6 +51,9 @@ IN.fileQ=el=>{ui.fileQ=el.value;paintFiles()};
 A.fileFilter=el=>{ui.fileFilter=el.dataset.v;rerender()};
 A.openFolder=el=>go('/files/folder/'+el.dataset.id);
 A.openFile=el=>go('/files/open/'+el.dataset.id);
+/* Close goes back to where the file was opened from: a chat, a folder or the list. */
+addEventListener('hashchange',e=>{const was=e.oldURL.split('#')[1]||'';if(!was.startsWith('/files/open/'))ui.fileFrom=was});
+A.fileClose=el=>go(ui.fileFrom||(el.dataset.folder?'/files/folder/'+el.dataset.folder:'/files'));
 
 /* ---------- create / rename / move / delete ---------- */
 A.newFolder=()=>dialog({title:'New folder',body:`<div class="ak-field"><label for="nf1">Name</label><input id="nf1" name="n" class="ak-input" maxlength="60" placeholder="Invoices" data-autofocus></div><div class="ak-field"><label for="nf2">Who can see it</label><select id="nf2" name="v" class="ak-select"><option value="private">Only me</option><option value="shared">Everyone in this workspace</option></select></div>`,actions:[{label:'Cancel',kind:'ghost'},{label:'Create folder',fn:d=>{const n=d.val('n').trim();if(!n){toast('Give the folder a name.','err');return false}mut(()=>{addFolder({name:n,vis:d.val('v')});logActivity(`You created the folder “${n}”`,'me')});toast('Folder created')}}]});
@@ -75,7 +78,7 @@ function renderFileOpen(el,id){
   const f=fileById(id);if(!f){go('/files');return}
   const ext=extOf(f.name),fo=f.folder&&folderById(f.folder),text=isTextName(f.name),csv=/^(csv|tsv)$/.test(ext);
   const sync=!f.blob||(f.text&&f.text!=='');
-  const actions=`<button type="button" class="ak-btn ak-btn--secondary" data-act="askAboutFile" data-id="${f.id}">${ic('spark','ak-ic--sm')} Ask a helper</button><button type="button" class="ak-btn ak-btn--secondary" data-act="fileDownload" data-id="${f.id}">${ic('download','ak-ic--sm')} Download</button><button type="button" class="iconbtn" data-act="fileMenu" data-id="${f.id}" aria-haspopup="menu" aria-label="More options">${ic('more')}</button>`;
+  const actions=`<button type="button" class="ak-btn" data-act="fileClose" data-folder="${fo?fo.id:''}">${ic('x','ak-ic--sm')} Close</button><button type="button" class="ak-btn ak-btn--secondary" data-act="askAboutFile" data-id="${f.id}">${ic('spark','ak-ic--sm')} Ask a helper</button><button type="button" class="ak-btn ak-btn--secondary" data-act="fileDownload" data-id="${f.id}">${ic('download','ak-ic--sm')} Download</button><button type="button" class="iconbtn" data-act="fileMenu" data-id="${f.id}" aria-haspopup="menu" aria-label="More options">${ic('more')}</button>`;
   let body='';
   if(text&&csv&&!ui.csvRaw)body=`<div class="toolbar" style="margin:0"><button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="csvRaw">${ic('edit','ak-ic--sm')} Edit as text</button><span class="ak-help">${sync?plural(Math.max(0,parseCsv(f.text||'').length-1),'row'):''}</span></div><div id="fbody">${sync?csvTable(f.text||''):'<div class="ak-muted">Loading…</div>'}</div>`;
   else if(text)body=`${csv?`<div class="toolbar" style="margin:0"><button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="csvRaw">${ic('table','ak-ic--sm')} Show as table</button></div>`:''}<label class="sr" for="fed">Contents of ${esc(f.name)}</label><textarea id="fed" class="editor" data-in="fileEdit" data-id="${f.id}" spellcheck="true" ${sync?'':'disabled'}></textarea><div class="ak-help" id="fsave" aria-live="polite">${sync?'Changes save on their own':'Loading…'}</div>`;
