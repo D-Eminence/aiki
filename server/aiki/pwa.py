@@ -9,9 +9,10 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from .config import get_settings
 
@@ -43,6 +44,8 @@ MANIFEST = {
         {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
         {"src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
     ],
+    # "Share to Aiki" on Android: a shared link or message lands on the Applications page
+    "share_target": {"action": "/share", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}},
     "shortcuts": [
         {"name": "Today", "url": "/?app=1#/today", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"}]},
         {"name": "Chat with a helper", "short_name": "Chat", "url": "/?app=1#/chat", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"}]},
@@ -250,6 +253,13 @@ def manifest():
         raise HTTPException(404)
     return Response(json.dumps(MANIFEST, separators=(",", ":")), media_type="application/manifest+json",
                     headers={"Cache-Control": "public, max-age=3600"})
+
+
+@router.get("/share")
+def share(title: str = "", text: str = "", url: str = ""):
+    """Takes what was shared into the app and opens the Applications page with it in the box. Nothing is added until they press Add."""
+    shared = "\n".join(x.strip() for x in (url, text, title) if x.strip())[:4000]
+    return RedirectResponse(f"{START}#/applications?add={quote(shared, safe='')}", status_code=303, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/icons/{name}")

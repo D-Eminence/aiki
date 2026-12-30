@@ -57,7 +57,7 @@ class AgentError(Exception):
 
 def http_client() -> httpx.Client:
     """Replaced in tests."""
-    return httpx.Client(base_url=get_settings().anthropic_base_url, timeout=httpx.Timeout(120, connect=10))
+    return httpx.Client(base_url=get_settings().anthropic_base_url, timeout=httpx.Timeout(get_settings().ai_timeout, connect=10))
 
 
 def key_for(ws: Workspace) -> str | None:
@@ -68,12 +68,20 @@ def model_for(ws: Workspace) -> str:
     return ((ws.settings or {}).get("model") or get_settings().default_model).strip()
 
 
+def effort_for(model: str) -> dict:
+    """The effort setting for a request, for the models that take one."""
+    effort = (get_settings().ai_effort or "").strip().lower()
+    if effort not in ("low", "medium", "high", "xhigh", "max") or not re.match(r"claude-(sonnet|opus|fable)-5", model):
+        return {}
+    return {"output_config": {"effort": effort}}
+
+
 def _call_timeout() -> httpx.Timeout | None:
     """Per-call timeout when the invocation has a deadline (Vercel); None keeps the client's own timeout."""
     left = runtime.time_left()
     if left is None:
         return None
-    return httpx.Timeout(max(5.0, min(120.0, left - 10)), connect=10)
+    return httpx.Timeout(max(5.0, min(float(get_settings().ai_timeout), left - 10)), connect=10)
 
 
 def call_claude(key: str, body: dict, own_key: bool) -> dict:
@@ -446,7 +454,9 @@ def converse(ctx: Ctx, messages: list[dict], *, on_step=None, should_stop=None, 
         run = {"label": "Working on it" if i else "Thinking", "state": "run", "t0": store.now_ms()}
         on_step and on_step("push", run)
         try:
-            resp = call_claude(key, {"model": model, "max_tokens": 4096, "system": system, "messages": messages, **({"tools": tools} if tools else {})}, own)
+            effort = effort_for(model)   # thinking counts towards max_tokens, so a higher effort needs more room
+            resp = call_claude(key, {"model": model, "max_tokens": 32000 if effort else 4096, "system": system, "messages": messages,
+                                     **({"tools": tools} if tools else {}), **effort}, own)
         finally:
             on_step and on_step("pop", run)
         if not counted:

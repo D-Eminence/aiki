@@ -167,7 +167,7 @@ def redirect_uri() -> str:
 def auth_url(ws_id: str, user_id: str, app_id: str, scope: str) -> str:
     s = get_settings()
     state = sign({"w": ws_id, "u": user_id, "a": app_id, "s": scope}, "oauth")
-    q = {"client_id": s.google_client_id, "redirect_uri": redirect_uri(), "response_type": "code", "access_type": "offline", "prompt": "consent",
+    q = {"client_id": s.google_client_id, "redirect_uri": redirect_uri(), "response_type": "code", "access_type": "offline", "prompt": "select_account consent",
          "scope": " ".join(["openid", "email"] + app_scopes(app_id)), "state": state}
     return AUTH_URL + "?" + urlencode(q)
 

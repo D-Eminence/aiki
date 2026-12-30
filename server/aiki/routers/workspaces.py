@@ -13,7 +13,7 @@ from .. import ratelimit
 from ..config import get_settings
 from ..db import get_db
 from ..deps import Ctx, current_user, err, workspace_ctx
-from ..models import Connection, Entity, Invitation, MemberNote, Membership, StoredFile, User, Workspace, utcnow
+from ..models import ApplyFact, ApplyItem, ApplyPref, Connection, Entity, Invitation, MemberNote, Membership, StoredFile, User, Workspace, utcnow
 from ..security import encrypt, hash_token, random_token
 from ..services import google, mailer, plans, store
 from ..services.storage import get_storage
@@ -170,6 +170,8 @@ def remove_member(uid: str, c: Ctx = Depends(workspace_ctx), db: Session = Depen
     db.execute(delete(MemberNote).where(MemberNote.workspace_id == c.ws.id, MemberNote.subject_id == uid))   # what was written about them goes with them
     for conn in db.scalars(select(Connection).where(Connection.workspace_id == c.ws.id, Connection.user_id == uid)):
         db.delete(conn)  # their connected apps leave with them
+    for table in (ApplyItem, ApplyFact, ApplyPref):   # their applications and saved answers were private to them
+        db.execute(delete(table).where(table.workspace_id == c.ws.id, table.user_id == uid))
     store.next_change(db, c.ws.id)
     db.commit()
     return {"ok": True}

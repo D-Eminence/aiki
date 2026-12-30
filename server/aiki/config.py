@@ -44,7 +44,11 @@ class Settings(BaseSettings):
     # Claude
     anthropic_api_key: str = ""
     anthropic_base_url: str = "https://api.anthropic.com"
-    default_model: str = "claude-sonnet-5-5"
+    default_model: str = "claude-sonnet-5-6"
+    # How hard the model works on each request: low | medium | high | xhigh ("Extra") | max. Empty = the model's own default.
+    # Higher gives better answers, takes longer and costs more. Only sent to models that accept it.
+    ai_effort: str = "xhigh"
+    ai_timeout: int = 280  # seconds to wait for one answer from the model (never past the function's own deadline)
 
     # Google (Gmail, Calendar, Drive)
     google_client_id: str = ""

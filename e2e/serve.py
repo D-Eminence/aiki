@@ -42,7 +42,7 @@ if os.environ.get("STORAGE_BACKEND") == "s3":  # a fresh bucket for every run
     except Exception:  # noqa: BLE001
         _s3.create_bucket(Bucket=os.environ["S3_BUCKET"])
 
-from aiki.services import agent, google, paystack, mailer  # noqa: E402
+from aiki.services import agent, applications, applyforms, google, paystack, mailer  # noqa: E402
 
 CLAUDE_LOG: list[dict] = []
 DELAY = float(os.environ.get("CLAUDE_DELAY", "0.4"))
@@ -54,6 +54,9 @@ def claude(req: httpx.Request):
     time.sleep(DELAY)
     msgs = body["messages"]
     last = msgs[-1]
+    names = [x.get("name") for x in body.get("tools", [])]
+    if "fill_application" in names or "add_calls" in names or "match_replies" in names:
+        return apply_claude(names, msgs[0]["content"])
     if last["role"] == "user" and isinstance(last["content"], list) and last["content"] and last["content"][0].get("type") == "tool_result":
         return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "All done. I took care of that for you."}]})
     txt = last["content"] if isinstance(last["content"], str) else " ".join(b.get("text", "") for b in last["content"] if isinstance(b, dict))
@@ -73,6 +76,39 @@ def claude(req: httpx.Request):
     return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "Hello! I am your Aiki helper. Tell me what to do."}]})
 
 
+def apply_claude(names, content):
+    """The Applications page: a drafted form, a search result and a matched reply."""
+    def use(name, data):
+        return httpx.Response(200, json={"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "tu_a", "name": name, "input": data}]})
+    if "fill_application" in names:
+        answered = "PAYING-CUSTOMERS" in content or "None yet" in content
+        return use("fill_application", {"title": "Seed Fund 2027", "deadline": "2027-01-30", "answers": [
+            {"field_id": "f1", "value": "Ada Obi"}, {"field_id": "f2", "value": "Records that follow the patient between clinics. Used by 40 clinics."},
+            {"field_id": "f3", "value": "Pilot"}, {"field_id": "f5", "values": ["Health"]}] + ([{"field_id": "f4", "value": "None yet"}] if answered else []),
+            "questions": [] if answered else [{"question": "How many customers pay you today?", "field_ids": ["f4"], "why": "The form asks for it."}]})
+    if "add_calls" in names:
+        return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
+            {"type": "web_search_tool_result", "content": [{"url": "https://grants.example.org/list"}]},
+            {"type": "tool_use", "id": "tu_b", "name": "add_calls", "input": {"calls": [
+                {"title": "Health Innovation Challenge", "link": "https://grants.example.org/health", "deadline": "2027-02-15", "why": "Grant for health startups in Africa. No equity."}]}}]})
+    ids = re.findall(r'"id": "(ap_[a-f0-9]+)"', content)
+    return use("match_replies", {"matches": [{"email_id": "mail00000001", "application_id": ids[0], "kind": "shortlisted",
+                                              "summary": "You are shortlisted. Send your pitch video by 5 January.", "due": "2027-01-05"}] if ids else []})
+
+
+def fform(req: httpx.Request):
+    if req.url.host == "forms.gle":
+        return httpx.Response(302, headers={"location": "https://docs.google.com/forms/d/e/1FAIpQLSe2e/viewform?usp=send_form"})
+    def q(i, title, kind, entry, options=None, required=1):
+        return [i, title, None, kind, [[entry, [[o, None, None, None, 0] for o in options] if options else None, required]]]
+    items = [q(1, "Full name", 0, 101), q(2, "Describe your solution", 1, 102), q(3, "Stage", 2, 103, ["Idea", "Pilot", "Revenue"]),
+             q(4, "How many paying customers do you have?", 0, 104), q(5, "Sectors", 4, 105, ["Health", "Education", "Finance"], 0),
+             q(6, "I agree to the terms and conditions", 4, 106, ["I agree"]), q(7, "Upload your pitch deck", 13, 107)]
+    data = [None, ["Apply by 30 January.", items, None, None, None, None, None, None, "Seed Fund 2027"], "/forms", "Seed Fund 2027"]
+    return httpx.Response(200, text=f"<script>var FB_PUBLIC_LOAD_DATA_ = {json.dumps(data)};</script>")
+
+
+applyforms.web_client = lambda: httpx.Client(transport=httpx.MockTransport(fform), follow_redirects=False)
 agent.http_client = lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(claude), timeout=30)
 
 GOOGLE_CALLS: list[str] = []
@@ -101,6 +137,12 @@ def fgoogle(req: httpx.Request):
         return httpx.Response(200, json={"email": GSIGN["email"], "sub": GSIGN["sub"], "email_verified": GSIGN["email_verified"], "name": GSIGN["name"]})
     if u.startswith("https://oauth2.googleapis.com/revoke"):
         return httpx.Response(200, json={})
+    base = u.split("?")[0]
+    if base.endswith("/users/me/messages") and req.method == "GET":
+        return httpx.Response(200, json={"messages": [{"id": "mail00000001"}]})
+    if base.endswith("/messages/mail00000001"):
+        return httpx.Response(200, json={"snippet": "You are shortlisted", "payload": {"headers": [
+            {"name": "From", "value": "Seed Fund <team@seedfund.example>"}, {"name": "Subject", "value": "Your application to Seed Fund 2027"}]}})
     if u.endswith("/messages/send"):
         return httpx.Response(200, json={"id": "sent1"})
     m = re.match(r"https://www\.googleapis\.com/drive/v3/files/([A-Za-z0-9_-]+)$", u.split("?")[0])
@@ -178,6 +220,7 @@ if __name__ == "__main__":
         agent.POOL = RefusingPool()
         from aiki.services import scheduler
         scheduler.POOL = RefusingPool()
+        applications.POOL = RefusingPool()
         mailer._POOL = RefusingPool()
         served = VercelSim(app, max_seconds=float(os.environ.get("SIM_MAX_SECONDS", "300")))
 

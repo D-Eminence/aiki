@@ -114,6 +114,12 @@ def tick() -> dict:
         out["reminders"] = reminders.run().get("reminders", 0)   # morning summary, nudges, meetings about to start, unread chat (push)
     except Exception:  # noqa: BLE001
         log.exception("reminders failed")
+    try:
+        from . import applications, applymail
+        out["applications"] = applications.tick()   # daily search for new calls, and drafts still waiting
+        out["replies"] = applymail.tick()   # answers to sent applications, from the Gmail chosen for them
+    except Exception:  # noqa: BLE001
+        log.exception("applications tick failed")
     return out
 
 

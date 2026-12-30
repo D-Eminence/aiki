@@ -15,7 +15,7 @@ from .. import ratelimit
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user, err
-from ..models import AuthSession, Connection, Entity, Membership, StoredFile, User, Workspace
+from ..models import ApplyFact, ApplyItem, ApplyPref, AuthSession, Connection, Entity, Membership, StoredFile, User, Workspace
 from ..security import verify_password
 from ..services import google, store
 from ..services.storage import get_storage
@@ -65,6 +65,13 @@ def _export_plan(db: Session, u: User) -> tuple[bytes, list[list[tuple[str, str]
         snap = store.snapshot(db, ws, u, m.role)
         for k in ("apps", "members"):
             snap.pop(k, None)
+        items = db.scalars(select(ApplyItem).where(ApplyItem.workspace_id == ws.id, ApplyItem.user_id == u.id).order_by(ApplyItem.created_at)).all()
+        facts = db.scalars(select(ApplyFact).where(ApplyFact.workspace_id == ws.id, ApplyFact.user_id == u.id).order_by(ApplyFact.updated_at)).all()
+        if items or facts:
+            snap["applications"] = {
+                "items": [{"for": i.scope, "title": i.title, "url": i.url, "deadline": i.deadline, "status": i.status, "note": i.note, "form": i.form,
+                           "answers": i.answers, "replies": i.replies, "createdAt": i.created_at, "submittedAt": i.submitted_at} for i in items],
+                "savedAnswers": [{"for": f.scope, "question": f.question, "answer": f.answer} for f in facts]}
         out["workspaces"].append(snap)
         for e in db.scalars(select(Entity).where(Entity.workspace_id == ws.id, Entity.kind == "file", Entity.deleted.is_(False)).order_by(Entity.id)):
             if e.owner_id not in (None, u.id):
@@ -156,6 +163,8 @@ def delete_account(body: DeleteIn, request: Request, response_: None = None, u: 
     for conn in db.scalars(select(Connection).where(Connection.user_id == u.id)).all():
         google.revoke(conn)  # end Aiki's access with Google too, not only our copy of the token
     db.execute(delete(Connection).where(Connection.user_id == u.id))
+    for table in (ApplyItem, ApplyFact, ApplyPref):
+        db.execute(delete(table).where(table.user_id == u.id))
     db.execute(delete(AuthSession).where(AuthSession.user_id == u.id))
     db.delete(u)
     db.commit()

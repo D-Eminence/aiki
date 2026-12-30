@@ -526,3 +526,48 @@ class PushKey(Base):
     public: Mapped[str] = mapped_column(String(200))
     private_enc: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+# --------------------------------------------------------------------------- applications
+# A person's own list of grants, programmes and forms to apply for. Private to that person inside a workspace.
+class ApplyItem(Base):
+    __tablename__ = "apply_items"
+    __table_args__ = (Index("ix_apply_items_owner", "workspace_id", "user_id", "status"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("ap"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    scope: Mapped[str] = mapped_column(String(4), default="me")  # me | org
+    url: Mapped[str] = mapped_column(Text, default="")
+    title: Mapped[str] = mapped_column(String(200), default="")
+    deadline: Mapped[str] = mapped_column(String(10), default="")  # YYYY-MM-DD, or empty when not known
+    status: Mapped[str] = mapped_column(String(12), default="working")  # queued | working | needs_info | ready | manual | submitted | skipped | error
+    form: Mapped[dict] = mapped_column(JSONType, default=dict)  # {source, title, about, fields: [...]}
+    answers: Mapped[dict] = mapped_column(JSONType, default=dict)  # field id -> {value, source, flags}
+    questions: Mapped[list] = mapped_column(JSONType, default=list)  # what only the person can answer: [{q, fields, why}]
+    note: Mapped[str] = mapped_column(Text, default="")
+    replies: Mapped[list] = mapped_column(JSONType, default=list)  # emails that answered it: [{id, kind, summary, from, subject, date, due}]
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class ApplyFact(Base):
+    """Something the person told the app once, kept so no later form has to ask again."""
+
+    __tablename__ = "apply_facts"
+    __table_args__ = (UniqueConstraint("workspace_id", "user_id", "scope", "key", name="uq_apply_facts_owner_key"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("af"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    scope: Mapped[str] = mapped_column(String(4), default="me")  # me | org | both
+    key: Mapped[str] = mapped_column(String(200))  # the question, simplified, for matching the same question again
+    question: Mapped[str] = mapped_column(Text, default="")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class ApplyPref(Base):
+    __tablename__ = "apply_prefs"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    data: Mapped[dict] = mapped_column(JSONType, default=dict)  # orgName, emails, daily, lastRun, findingSince, lastFind

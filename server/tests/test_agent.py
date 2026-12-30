@@ -75,7 +75,7 @@ def test_plain_reply_and_request_shape(me, claude):
     req = claude.requests[0]
     assert req["headers"]["x-api-key"] == "sk-ant-platform-key-000000" and req["headers"]["anthropic-version"] == "2023-06-01"
     b = req["body"]
-    assert b["model"] == "claude-sonnet-5-5" and "Amina Bello" in b["system"] and "Africa/Lagos" in b["system"]
+    assert b["model"] == "claude-sonnet-5-6" and b["output_config"] == {"effort": "xhigh"} and "Amina Bello" in b["system"] and "Africa/Lagos" in b["system"]
     assert b["messages"] == [{"role": "user", "content": "hi there"}]
     assert {t["name"] for t in b["tools"]} >= {"create_todo", "create_routine", "request_email_approval", "read_file"}
     assert not any(t["name"] == "web_search" for t in b["tools"])

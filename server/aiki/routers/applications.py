@@ -1,0 +1,340 @@
+"""Applications: one person's list of calls to apply for, their saved answers, and the daily search."""
+from __future__ import annotations
+
+import re
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from .. import ratelimit
+from ..db import get_db
+from ..deps import Ctx, err, workspace_ctx
+from ..models import ApplyFact, ApplyItem, utcnow
+from ..services import applications as svc
+from ..services import applyforms, applymail, google, plans
+
+router = APIRouter(prefix="/api/w/{wid}/applications", tags=["applications"])
+
+
+class NewIn(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+    scope: str = "me"
+
+
+class ItemIn(BaseModel):
+    scope: str | None = None
+    title: str | None = Field(None, max_length=200)
+    url: str | None = Field(None, max_length=2000)
+    pasted: str | None = Field(None, max_length=20000)
+    answers: dict[str, str | list[str]] | None = None
+    status: str | None = None
+
+
+class Reply(BaseModel):
+    q: str = Field(min_length=1, max_length=600)
+    answer: str = Field(max_length=8000)
+    both: bool = False
+
+
+class RepliesIn(BaseModel):
+    replies: list[Reply] = Field(max_length=60)
+
+
+class FactIn(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    answer: str = Field(min_length=1, max_length=8000)
+    scope: str = "me"
+
+
+class SettingsIn(BaseModel):
+    orgName: str | None = Field(None, max_length=80)
+    daily: bool | None = None
+    emails: dict[str, str] | None = None
+    mail: dict[str, str] | None = None  # which connected Gmail is watched for each side ("" = none)
+
+
+class FindIn(BaseModel):
+    scope: str = "me"
+
+
+def _scope(s: str) -> str:
+    if s not in svc.SCOPES:
+        raise err(422, "bad_scope", "Choose who the application is for.")
+    return s
+
+
+def _settings(db: Session, c: Ctx) -> dict:
+    return svc.public_settings(svc.prefs_row(db, c.ws.id, c.user.id).data)
+
+
+def _item(db: Session, c: Ctx, item_id: str) -> ApplyItem:
+    item = db.get(ApplyItem, item_id, with_for_update=True)
+    if not item or item.workspace_id != c.ws.id or item.user_id != c.user.id:
+        raise err(404, "not_found", "That application is not on your list.")
+    return item
+
+
+def _fact(f: ApplyFact) -> dict:
+    return {"id": f.id, "scope": f.scope, "question": f.question, "answer": f.answer}
+
+
+def _mine(c: Ctx):
+    return select(ApplyItem).where(ApplyItem.workspace_id == c.ws.id, ApplyItem.user_id == c.user.id)
+
+
+@router.get("")
+def listing(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    settings = _settings(db, c)
+    choices = applymail.choices(db, c.user.id)
+    items = db.scalars(_mine(c).order_by(ApplyItem.created_at.desc(), ApplyItem.id).limit(svc.MAX_ITEMS)).all()
+    by_id = {x["id"]: x["email"] for x in choices}
+    # the form opens in the account chosen for that side, or failing that in the Gmail watched for it
+    fill_as = {s: settings["emails"][s] or by_id.get(settings["mail"][s], "") for s in svc.SCOPES}
+    out = {"items": [svc.view(i, {**settings, "emails": fill_as}) for i in items],
+           "facts": [_fact(f) for f in svc.facts_for(db, c.ws.id, c.user.id)], "settings": settings, "ai": plans.ai_available(c.ws),
+           "gmail": {"canRead": google.reading_enabled(), "accounts": choices}}
+    db.commit()
+    return out
+
+
+@router.post("")
+def add(body: NewIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    ratelimit.limit(request, "apply_add", 40, 3600, c.user.id)
+    scope = _scope(body.scope)
+    links = applyforms.links_in(body.text)
+    existing = db.scalars(_mine(c).where(ApplyItem.scope == scope)).all()
+    keys = {applyforms.same_call(i.url): i for i in existing if i.url}
+    total = db.scalar(select(func.count()).select_from(ApplyItem).where(ApplyItem.workspace_id == c.ws.id, ApplyItem.user_id == c.user.id)) or 0
+    made: list[ApplyItem] = []
+    already: list[str] = []
+    # A long message with questions in it is one form pasted as text, even when it mentions links.
+    looks_pasted = len(body.text) > 400 and body.text.count("?") >= 3 and not any(applyforms.is_google_form(u) for u in links)
+    if looks_pasted or (not links and len(body.text.strip()) > 80):
+        first = next((ln.strip() for ln in body.text.splitlines() if ln.strip()), "Application")
+        made.append(ApplyItem(workspace_id=c.ws.id, user_id=c.user.id, scope=scope, url=links[0] if links else "", title=first[:120], status="working",
+                              form={"source": "pasted", "about": body.text.strip(), "fields": []}))
+    else:
+        for url in links:
+            key = applyforms.same_call(url)
+            if key in keys:
+                already.append(keys[key].title or url)
+                continue
+            item = ApplyItem(workspace_id=c.ws.id, user_id=c.user.id, scope=scope, url=url, title="", status="working")
+            keys[key] = item
+            made.append(item)
+    if not made and not already:
+        raise err(422, "no_link", "Paste a link to a form or call, or paste the questions themselves.")
+    if total + len(made) > svc.MAX_ITEMS:
+        raise err(409, "full", "Your list is full. Delete some old applications first.")
+    for n, item in enumerate(made):   # one is drafted now, the rest wait their turn so each has time to finish
+        item.status = "working" if n == 0 else "queued"
+    db.add_all(made)
+    db.flush()
+    ids = [i.id for i in made]
+    db.commit()
+    if ids:
+        svc.start_draft(ids[0])
+    return {"added": ids, "already": already}
+
+
+@router.patch("/{item_id}")
+def change(item_id: str, body: ItemIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    item = _item(db, c, item_id)
+    redraft = False
+    if body.scope is not None and body.scope != item.scope:
+        item.scope = _scope(body.scope)
+        item.answers, item.questions = {}, []   # answers drafted for one side must not be sent for the other
+        redraft = True
+    if body.title is not None:
+        item.title = body.title.strip()
+    if body.url is not None and body.url.strip() != item.url:
+        links = applyforms.links_in(body.url)
+        if not links:
+            raise err(422, "no_link", "That is not a link.")
+        item.url, item.form, item.answers, item.questions = links[0], {}, {}, []
+        redraft = True
+    if body.pasted is not None and body.pasted.strip():
+        item.form, item.answers, item.questions = {"source": "pasted", "about": body.pasted.strip(), "fields": []}, {}, []
+        redraft = True
+    if body.answers and not redraft:
+        fields = {f["id"]: f for f in (item.form or {}).get("fields") or []}
+        answers = dict(item.answers or {})
+        for fid, value in body.answers.items():
+            f = fields.get(fid)
+            if not f or f.get("type") == "file":
+                continue
+            if value in ("", []):
+                answers.pop(fid, None)
+                continue
+            fitted = applyforms.fit_value(f, value)
+            if fitted is None:
+                raise err(422, "bad_answer", f"The form will not accept that for “{f['title'][:80]}”.")
+            answers[fid] = {"value": fitted, "source": "you", "flags": []}
+            if not applyforms.is_declaration(f):   # remembered for the next form; a promise made to one programme is not
+                svc.save_fact(db, c.ws.id, c.user.id, item.scope, f["title"], ", ".join(fitted) if isinstance(fitted, list) else fitted)
+        item.answers = answers
+        item.questions, status = svc.settle(list(fields.values()), answers, item.questions or [])
+        if item.status in ("ready", "needs_info", "error"):
+            item.status = status
+    if body.status is not None:
+        if body.status == "submitted":
+            item.status, item.submitted_at = "submitted", utcnow()
+        elif body.status == "skipped":
+            item.status = "skipped"
+        elif body.status == "open" and item.status in ("submitted", "skipped"):
+            item.submitted_at = None
+            fields = (item.form or {}).get("fields") or []
+            item.questions, item.status = svc.settle(fields, item.answers or {}, item.questions or []) if fields else ([], "manual")
+        else:
+            raise err(422, "bad_status", "That is not something you can set.")
+    if redraft:
+        ratelimit.limit(request, "apply_draft", 60, 3600, c.user.id)
+        item.status, item.note, item.submitted_at = "working", "", None
+    item.updated_at = utcnow()
+    db.commit()
+    if redraft:
+        svc.start_draft(item_id)
+    return {"ok": True}
+
+
+@router.post("/{item_id}/replies")
+def replies(item_id: str, body: RepliesIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """The person answers what was asked. Everything is remembered; the draft is redone only if something needs writing."""
+    item = _item(db, c, item_id)
+    fields = {f["id"]: f for f in (item.form or {}).get("fields") or []}
+    open_q = {svc.norm(q["q"]): q for q in item.questions or []}
+    answers = dict(item.answers or {})
+    ai = plans.ai_available(c.ws)
+    needs_writing, done = False, set()
+    for r in body.replies:
+        q = open_q.get(svc.norm(r.q))
+        text = r.answer.strip()
+        if not q or not text:
+            continue
+        done.add(svc.norm(r.q))
+        scope = "both" if r.both else item.scope
+        svc.save_fact(db, c.ws.id, c.user.id, scope, q["q"], text)
+        placed = 0
+        for fid in q["fields"]:
+            f = fields.get(fid)
+            if not f:
+                continue
+            # their words go straight in when the question is the form's own, or when nothing can rewrite them
+            if ai and svc.norm(f["title"]) != svc.norm(q["q"]) and f["type"] not in applyforms.PICK and f["type"] != "date":
+                continue
+            fitted = applyforms.fit_value(f, [x.strip() for x in re.split(r"[;\n]", text)] if f["type"] == "checkbox" else text)
+            if fitted is not None:
+                answers[fid] = {"value": fitted, "source": "you", "flags": []}
+                svc.save_fact(db, c.ws.id, c.user.id, scope, f["title"], text)
+                placed += 1
+        needs_writing = needs_writing or placed < len(q["fields"]) or not q["fields"]
+    if not done:
+        raise err(422, "no_answer", "Type at least one answer.")
+    item.answers = answers
+    item.questions, status = svc.settle(list(fields.values()), answers, [q for q in item.questions or [] if svc.norm(q["q"]) not in done])
+    redraft = ai and needs_writing
+    if redraft:
+        ratelimit.limit(request, "apply_draft", 60, 3600, c.user.id)
+    item.status = "working" if redraft else status
+    item.updated_at = utcnow()
+    db.commit()
+    if redraft:
+        svc.start_draft(item_id)
+    return {"ok": True, "redrafting": redraft}
+
+
+@router.post("/{item_id}/redo")
+def redo(item_id: str, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    ratelimit.limit(request, "apply_draft", 60, 3600, c.user.id)
+    item = _item(db, c, item_id)
+    if item.status in ("submitted", "skipped"):
+        raise err(409, "done", "This one is already finished.")
+    if item.status == "working" and not svc.stale(item):
+        raise err(409, "working", "This one is still being drafted.")
+    if (item.form or {}).get("source") != "pasted":
+        item.form = {}   # read the form again: it may have changed
+    else:
+        item.form = {**item.form, "fields": []}
+    item.status, item.note, item.updated_at = "working", "", utcnow()
+    db.commit()
+    svc.start_draft(item_id)
+    return {"ok": True}
+
+
+@router.delete("/{item_id}")
+def remove(item_id: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    db.delete(_item(db, c, item_id))
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/find/run")
+def find(body: FindIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    ratelimit.limit(request, "apply_find", 6, 3600, c.user.id)
+    scope = _scope(body.scope)
+    if not plans.ai_available(c.ws):
+        raise err(409, "no_ai", "Searching needs the AI helper, which is not turned on.")
+    if _settings(db, c)["finding"]:
+        raise err(409, "working", "I am already searching.")
+    if not svc.facts_for(db, c.ws.id, c.user.id, scope):
+        raise err(409, "no_facts", "Save a few facts first, so I know what to look for.")
+    plans.check_actions(db, c.ws)
+    svc.set_pref(db, c.ws.id, c.user.id, findingSince=utcnow().isoformat())
+    db.commit()
+    svc.start_find(c.ws.id, c.user.id, [scope])
+    return {"ok": True}
+
+
+@router.post("/facts/save")
+def fact_save(body: FactIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    if body.scope not in (*svc.SCOPES, "both"):
+        raise err(422, "bad_scope", "Choose who this fact is about.")
+    svc.save_fact(db, c.ws.id, c.user.id, body.scope, body.question, body.answer)
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/facts/{fact_id}")
+def fact_delete(fact_id: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    db.execute(delete(ApplyFact).where(ApplyFact.id == fact_id, ApplyFact.workspace_id == c.ws.id, ApplyFact.user_id == c.user.id))
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/mail/check")
+def mail_check(request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    ratelimit.limit(request, "apply_mail", 12, 3600, c.user.id)
+    if not google.reading_enabled():
+        raise err(409, "no_read", "Reading replies is not switched on for this server.")
+    if not plans.ai_available(c.ws):
+        raise err(409, "no_ai", "Matching replies needs the AI helper, which is not turned on.")
+    if not any(_settings(db, c)["mail"].values()):
+        raise err(409, "no_mail", "Choose which Gmail to watch first.")
+    db.commit()
+    applymail.start_check(c.ws.id, c.user.id)
+    return {"ok": True}
+
+
+@router.put("/settings/save")
+def settings_save(body: SettingsIn, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    change: dict = {}
+    if body.orgName is not None:
+        change["orgName"] = body.orgName.strip()
+    if body.daily is not None:
+        change["daily"] = body.daily
+    if body.emails is not None:
+        emails = {s: (body.emails.get(s) or "").strip()[:254] for s in svc.SCOPES}
+        if any(e and not re.fullmatch(r"[^@\s&#?]+@[^@\s&#?]+\.[^@\s&#?]+", e) for e in emails.values()):
+            raise err(422, "bad_email", "Check the email address.")
+        change["emails"] = emails
+    if body.mail is not None:
+        mine = {x["id"] for x in applymail.choices(db, c.user.id)}
+        mail = {s: body.mail.get(s) or "" for s in svc.SCOPES}
+        if any(v and v not in mine for v in mail.values()):
+            raise err(422, "bad_mail", "Choose one of your own connected Gmail accounts.")
+        change["mail"], change["mailProblem"] = mail, ""
+    svc.set_pref(db, c.ws.id, c.user.id, **change)
+    db.commit()
+    return {"ok": True}

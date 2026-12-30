@@ -146,7 +146,8 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `ENV` | `prod` for real use. Turns on strict checks and hides the API docs |
 | `SECRET_KEY`, `DATABASE_URL`, `BASE_URL` | Required in production. `BASE_URL` is the public https address |
 | `ANTHROPIC_API_KEY` | The platform's Claude key. Optional: without it, each workspace can add its own key in Settings |
-| `DEFAULT_MODEL` | Model used when a workspace does not choose one |
+| `DEFAULT_MODEL` | Model used when a workspace does not choose one. Default `claude-sonnet-5-6` |
+| `AI_EFFORT` | How hard Claude Opus, Sonnet and Fable 5 models think before answering: `low`, `medium`, `high`, `xhigh` (default) or `max`. Higher gives better answers, takes longer and costs more |
 | `ADMIN_EMAILS` | Who may open `/admin` (comma-separated emails). Default `aikiworkflow@gmail.com`; set it to an empty value to switch `/admin` off (it then answers 404). The person must be signed in with that address and have confirmed it: Google sign-in, the email code, or the password reset link sent to it. See "Admin dashboard and speed" below |
 | `LEGAL_NAME`, `LEGAL_CONTACT_EMAIL` | Who runs the service, and the contact address, shown on the `/about`, `/privacy` and `/terms` pages. Defaults `AIKI WORKSPACE` and `aikiworkflow@gmail.com`: set your own if you run your own copy |
 | `LANDING_PAGE` | `true` (default) = people who are not signed in see a welcome page at `/`; `/?app=1` always opens the app. `false` = `/` opens the app, as before |
@@ -341,6 +342,25 @@ Anyone who is not a guest can start a poll: a question, an optional description,
   anonymous setting are locked, so a result cannot be changed under people's feet. Deleting a poll deletes its votes.
 - A poll closes itself after its closing date (the server checks the date on every read).
 
+### Applications
+
+For grants, programmes and jobs. Paste a form link (or the questions themselves) under **Applications**, for yourself or for your
+organisation. A helper fills what your saved answers support, asks you for the rest, and keeps what you tell it for the next form.
+You open the filled form, check it and press Submit: **Aiki never submits a form itself**, and it never ticks a declaration or
+terms box for you.
+
+- Only Google Forms can be read from a link. For any other site, paste its questions and copy the answers across.
+- A filled-form link contains your answers, so keep it private.
+- **Copy for Claude to check** (optional) puts every question and answer on the clipboard for a second reading elsewhere;
+  **Paste corrections** brings the changes back.
+- **Set up** holds the organisation's name, the email address for each side, and the daily search for new calls (web search on your
+  Claude key, so it costs money). The daily search, queued drafts and reply checks run on the scheduled tick
+  (`deploy/supabase/cron.sql` on Vercel).
+- **Reply tracking** reads Gmail, so it works only with `GOOGLE_READ_ACCESS=true` (see "Connect the services": it is a restricted
+  Google scope), and each person reconnects Gmail afterwards. A workspace holds one Gmail per person: for a second address, connect
+  it in a second workspace and pick it in **Set up**.
+- Applications and saved answers are private to the person who made them.
+
 ### Documents library
 
 A shared shelf for product and project documentation, in **Documents**. Any non-guest member can add a document: a title, an optional
@@ -471,8 +491,8 @@ cd web && python build.py                                        # offline-app t
 
 pip install playwright && playwright install chromium            # browser tests of the whole product
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
-for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home t20_talk t21_calls t22_big_call t23_screenshare t31_meeting_guest_push; do python $t.py; done
-# t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
+for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home t20_talk t21_calls t22_big_call t23_screenshare t31_meeting_guest_push t41_applications; do python $t.py; done
+# t41_applications.py needs a server started with GOOGLE_READ_ACCESS=true; t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
 # t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library; t18_drive_picker.py needs a server started with `GOOGLE_READ_ACCESS=false GOOGLE_PICKER_KEY=AIzaSyE2eKey GOOGLE_PROJECT_NUMBER=123456789012` and walks Drive through choosing, using and removing files with a fake picker; t19_back_home.py covers going Back after Google sign-up and the way home; t20_talk.py covers team chat; t21_calls.py runs three real browsers (one a phone) through a call with fake camera and microphone, checking real sound and picture, hands, reactions, chat, notes, recording and the call record; t22_big_call.py puts ten people on one call; t23_screenshare.py has three real browsers share a screen (a moving picture drawn on a canvas stands in for the browser's own screen picker);
 # fit_audit.py opens every screen at ten device sizes and reports anything cut off or too small to tap (add `quick` for four sizes). (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)
 # Point a test at another server with AIKI_URL=http://localhost:8766

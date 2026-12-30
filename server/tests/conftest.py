@@ -51,11 +51,13 @@ def _clean(monkeypatch):
     # A helper started by the previous test may still be finishing its last database write. Let it end before the tables
     # are wiped, otherwise TRUNCATE can deadlock with it (that was a rare test-only flake).
     from concurrent.futures import ThreadPoolExecutor
-    from aiki.services import agent, scheduler
+    from aiki.services import agent, applications, scheduler
     agent.POOL.shutdown(wait=True)
     agent.POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="aiki-agent")
     scheduler.POOL.shutdown(wait=True)
     scheduler.POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="aiki-routine")
+    applications.POOL.shutdown(wait=True)
+    applications.POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="aiki-apply")
     with engine().begin() as c:
         names = [r[0] for r in c.execute(text("select tablename from pg_tables where schemaname='public' and tablename<>'alembic_version'"))]
         c.execute(text("truncate " + ", ".join(names) + " restart identity cascade"))

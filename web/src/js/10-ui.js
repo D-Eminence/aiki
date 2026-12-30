@@ -1,8 +1,8 @@
 /* ================= Aiki: UI primitives, router, shell, palette ================= */
 const A={}, IN={}, CH={}, V={}, DR={}, ui={drawer:null,todoView:'board',todoFilter:{q:'',pri:'',who:''},fileFilter:'all',appTab:'personal',appCat:'All',appQ:'',inboxFilter:'all',settingsTab:'profile',draft:'',attach:[]};
-const NAV=[['today','Today','home'],['chat','Chat','chat'],['talk','Team chat','chats'],['calls','Calls','phone'],['todos','To-dos','todo'],['files','Files','files'],['inbox','Inbox','inbox'],['routines','Routines','bolt'],['helpers','Helpers','helper'],['abilities','Abilities','book'],['apps','Apps','plug'],['spaces','Spaces','users'],['polls','Polls','poll'],['docs','Documents','library'],['members','Members','team'],['policies','Policies','shield']];
+const NAV=[['today','Today','home'],['chat','Chat','chat'],['talk','Team chat','chats'],['calls','Calls','phone'],['todos','To-dos','todo'],['files','Files','files'],['inbox','Inbox','inbox'],['routines','Routines','bolt'],['applications','Applications','send'],['helpers','Helpers','helper'],['abilities','Abilities','book'],['apps','Apps','plug'],['spaces','Spaces','users'],['polls','Polls','poll'],['docs','Documents','library'],['members','Members','team'],['policies','Policies','shield']];
 /* Scores and Policies are for teams on the server: the single-person offline app has no use for them */
-const navItems=()=>NAV.filter(n=>SRV.on||!['members','policies','polls','docs','talk','calls'].includes(n[0]));
+const navItems=()=>NAV.filter(n=>SRV.on||!['members','policies','polls','docs','talk','calls','applications'].includes(n[0]));
 const go=p=>{if(location.hash==='#'+p)renderCurrent();else location.hash='#'+p};
 
 /* ---------- toast ---------- */
