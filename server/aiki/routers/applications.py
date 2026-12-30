@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
@@ -255,16 +255,19 @@ class InboxIn(BaseModel):
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s<>]+@[^@\s<>]+$")
 
 
-class MailIn(BaseModel):
-    id: str = Field(min_length=4, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    sender: str = Field("", max_length=300)
-    subject: str = Field("", max_length=500)
-    date: str = Field("", max_length=100)
-    text: str = Field("", max_length=4000)
+def _words(value: object, limit: int) -> str:
+    """Text from a real inbox, made safe to keep: cut to size, with no NUL and no half of an emoji left by the cut."""
+    return str(value or "")[:limit].replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
 
 
-class MailBatch(BaseModel):
-    emails: list[MailIn] = Field(max_length=30)
+def _emails(raw: object) -> list[dict]:
+    """The emails a script handed in. One odd message is trimmed or left out; it never stops the others."""
+    out = []
+    for m in raw[:30] if isinstance(raw, list) else []:
+        if isinstance(m, dict) and re.fullmatch(r"[A-Za-z0-9_-]{4,64}", str(m.get("id") or "")):
+            out.append({"id": str(m["id"]), "from": _words(m.get("sender"), 300), "subject": _words(m.get("subject"), 500),
+                        "date": _words(m.get("date"), 100), "text": _words(m.get("text"), 2500)})
+    return out
 
 
 @router.post("/inbox-script")
@@ -295,13 +298,13 @@ def inbox_connect(body: InboxIn, request: Request, db: Session = Depends(get_db)
 
 
 @phone.post("/api/mail-in")
-def mail_in(body: MailBatch, request: Request, db: Session = Depends(get_db)):
+def mail_in(request: Request, body: dict = Body(), db: Session = Depends(get_db)):
     ratelimit.limit(request, "apply_mail_in", 120, 3600)
     key, wid, uid = _key_parts(request, "akm")
     if not key or not _still_in(db, wid, uid) or not mailbridge.seen(db, wid, uid, key):
         raise err(401, "bad_key", "Aiki did not accept this inbox. Connect it again from Applications, Reply tracking.")
     db.commit()
-    mail = [{"id": m.id, "from": m.sender, "subject": m.subject, "date": m.date, "text": m.text[:2500]} for m in body.emails]
+    mail = _emails(body.get("emails"))
     if mail:
         runtime.background(svc.POOL, applymail.take, wid, uid, mail)
     return {"ok": True}

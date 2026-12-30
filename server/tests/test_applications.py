@@ -544,3 +544,20 @@ def test_one_inbox_covers_every_workspace_and_several_inboxes_stay_connected(me,
     assert me.c.post("/api/mail-in", json={"emails": []}, headers=work).status_code == 200, "the first inbox's key still works"
     (i,) = me.c.get(f"/api/w/{other}/applications").json()["items"]
     assert i["replies"][0]["kind"] == "interview"
+
+
+def test_one_odd_email_never_stops_the_others(me, claude, web):
+    send(me, f"Apply now {LINK}".encode())
+    (i,) = wait(me)["items"]
+    assert me.c.patch(me.url(f"/applications/{i['id']}"), json={"status": "submitted"}).status_code == 200
+    head = {**connect_inbox(me), "content-type": "application/json"}
+    batch = [{**mail(), "subject": "Shortlisted \ud83c", "text": "You are in \ud83c", "sender": "a\x00b" * 500}, {**mail(), "id": "!"}, "junk",
+             {**mail("18c0aaaa02"), "text": "x" * 9000, "date": None}]
+    claude.matches = [{"email_id": "18c0aaaa01", "application_id": i["id"], "kind": "shortlisted", "summary": "Shortlisted."}]
+    r = me.c.post("/api/mail-in", content=json.dumps({"emails": batch}), headers=head)   # the cut emoji as a real script sends it
+    assert r.status_code == 200, r.text
+    settle()
+    (i,) = listing(me)["items"]
+    assert i["replies"][0]["subject"] == "Shortlisted ?"
+    assert "18c0aaaa02" in claude.requests[-1]["messages"][0]["content"]
+    assert me.c.post("/api/mail-in", json={"emails": "no"}, headers=head).status_code == 200
