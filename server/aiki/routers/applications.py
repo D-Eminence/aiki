@@ -32,6 +32,23 @@ class ItemIn(BaseModel):
     status: str | None = None
 
 
+class PageField(BaseModel):
+    key: str = Field(pattern=r"^k\d{1,4}$")
+    type: str = Field(max_length=20)
+    title: str = Field(max_length=2000)
+    help: str = Field("", max_length=4000)
+    required: bool = False
+    options: list[str] = Field(default_factory=list, max_length=300)
+
+
+class PageIn(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    title: str = Field("", max_length=300)
+    about: str = Field("", max_length=4000)
+    scope: str = "me"
+    fields: list[PageField] = Field(min_length=1, max_length=200)
+
+
 class Reply(BaseModel):
     q: str = Field(min_length=1, max_length=600)
     answer: str = Field(max_length=8000)
@@ -137,6 +154,42 @@ def add(body: NewIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Sess
     if ids:
         svc.start_draft(ids[0])
     return {"added": ids, "already": already}
+
+
+@router.post("/page")
+def from_page(body: PageIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """A website's own form, sent by the person's "Aiki Fill" bookmark."""
+    ratelimit.limit(request, "apply_page", 60, 3600, c.user.id)
+    scope = _scope(body.scope)
+    form = applyforms.page_form(body.url, body.title, body.about, [f.model_dump() for f in body.fields])
+    if not form:
+        raise err(422, "no_form", "I found no questions I can use on that page.")
+    key = applyforms.same_call(form["url"])
+    listed = [i for i in db.scalars(_mine(c).with_for_update()).all()
+              if i.url and i.status not in ("submitted", "skipped") and applyforms.same_call(i.url) == key]
+    item = next((i for i in listed if i.scope == scope), listed[0] if listed else None)
+    if item and item.status == "working" and not svc.stale(item):
+        if item.scope == scope and applyforms.shape(item.form) == applyforms.shape(form):
+            return {"id": item.id}
+        raise err(409, "working", "This one is still being drafted. Try again in a minute.")
+    if item and item.scope == scope and item.status in ("ready", "needs_info") and applyforms.shape(item.form) == applyforms.shape(form):
+        item.form = form   # the same questions: keep the drafted answers, note where they are on the page now
+        item.updated_at = utcnow()
+        db.commit()
+        return {"id": item.id}
+    if not item:
+        total = db.scalar(select(func.count()).select_from(ApplyItem).where(ApplyItem.workspace_id == c.ws.id, ApplyItem.user_id == c.user.id)) or 0
+        if total >= svc.MAX_ITEMS:
+            raise err(409, "full", "Your list is full. Delete some old applications first.")
+        item = ApplyItem(workspace_id=c.ws.id, user_id=c.user.id, title="")
+        db.add(item)
+    item.scope, item.url, item.form, item.answers, item.questions = scope, form["url"], form, {}, []
+    item.status, item.note, item.updated_at = "working", "", utcnow()
+    db.flush()
+    item_id = item.id
+    db.commit()
+    svc.start_draft(item_id)
+    return {"id": item_id}
 
 
 @router.patch("/{item_id}")
@@ -253,10 +306,11 @@ def redo(item_id: str, request: Request, c: Ctx = Depends(workspace_ctx), db: Se
         raise err(409, "done", "This one is already finished.")
     if item.status == "working" and not svc.stale(item):
         raise err(409, "working", "This one is still being drafted.")
-    if (item.form or {}).get("source") != "pasted":
-        item.form = {}   # read the form again: it may have changed
-    else:
+    source = (item.form or {}).get("source")
+    if source == "pasted":
         item.form = {**item.form, "fields": []}
+    elif source != "page":   # a website's form was read in the person's browser, so there is nothing to read again here
+        item.form = {}   # read the form again: it may have changed
     item.status, item.note, item.updated_at = "working", "", utcnow()
     db.commit()
     svc.start_draft(item_id)

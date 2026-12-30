@@ -259,6 +259,49 @@ def test_a_removed_members_applications_go_with_them(me, signup, claude, web):
             assert db.scalar(select(func.count()).select_from(table).where(table.user_id == other.user["id"])) == 0
 
 
+PAGE = {"url": "https://grants.example.org/apply?cohort=5", "title": "Seed Fund 2027", "about": "Apply by 30 January.", "scope": "me", "fields": [
+    {"key": "k1", "type": "short", "title": "Full name", "required": True},
+    {"key": "k2", "type": "long", "title": "Describe your solution"},
+    {"key": "k3", "type": "dropdown", "title": "Stage", "options": ["Idea", "Pilot", "Revenue"]},
+    {"key": "k4", "type": "short", "title": "How many paying customers do you have?", "required": True},
+    {"key": "k5", "type": "checkbox", "title": "Sectors", "options": ["Health", "Education", "Finance"]},
+    {"key": "k6", "type": "checkbox", "title": "Send me the newsletter", "options": ["Yes"]},
+    {"key": "k7", "type": "file", "title": "Upload your pitch deck"}]}
+
+
+def send_page(a, **changes):
+    return a.c.post(a.url("/applications/page"), json={**PAGE, **changes})
+
+
+def test_a_websites_own_form_is_drafted_and_kept_in_step(me, claude, web):
+    r = send_page(me)
+    assert r.status_code == 200, r.text
+    (i,) = wait(me)["items"]
+    assert i["id"] == r.json()["id"] and i["byPage"] and not i["prefilled"] and i["openLink"] == PAGE["url"]
+    assert [f["key"] for f in i["fields"]][:3] == ["k1", "k2", "k3"]
+    assert "f6" not in i["answers"], "signing up for mail is the person's own tick"
+    assert {y["why"] for y in i["yours"]} == {"declaration", "file"}
+    asked = len(claude.requests)
+    again = send_page(me, fields=[{**f, "key": "k" + str(n + 11)} for n, f in enumerate(PAGE["fields"])])
+    assert again.json()["id"] == i["id"] and len(claude.requests) == asked, "the same questions are not drafted twice"
+    (j,) = wait(me)["items"]
+    assert j["fields"][0]["key"] == "k11" and j["answers"] == i["answers"]
+    send_page(me, fields=PAGE["fields"][:2])   # the next page of a long form
+    (k,) = wait(me)["items"]
+    assert k["id"] == i["id"] and [f["title"] for f in k["fields"]] == ["Full name", "Describe your solution"]
+    assert me.c.post(me.url(f"/applications/{k['id']}/redo")).status_code == 200
+    (m,) = wait(me)["items"]
+    assert len(m["fields"]) == 2, "drafting again keeps the questions read from the page"
+
+
+def test_a_page_form_must_be_a_web_address_with_questions(me, claude, web):
+    assert send_page(me, url="javascript:alert(1)").status_code == 422
+    assert send_page(me, url="file:///etc/passwd").status_code == 422
+    assert send_page(me, fields=[{"key": "k1", "type": "short", "title": "   "}]).status_code == 422
+    assert send_page(me, fields=[{"key": "__proto__", "type": "short", "title": "x"}]).status_code == 422
+    assert listing(me)["items"] == []
+
+
 def test_find_new_calls_keeps_only_real_links(me, claude, web):
     r = me.c.post(me.url("/applications/find/run"), json={"scope": "me"})
     assert r.status_code == 409, "it needs to know who is applying first"

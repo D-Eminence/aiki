@@ -80,6 +80,14 @@ def apply_claude(names, content):
     """The Applications page: a drafted form, a search result and a matched reply."""
     def use(name, data):
         return httpx.Response(200, json={"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "tu_a", "name": name, "input": data}]})
+    if "fill_application" in names and "Website Grant" in content:
+        fields = json.loads(content[content.index("THE FORM:") + 9:].strip())["fields"]
+        want = {"Full name": "Ada Obi", "Describe your solution": "Records that follow the patient.", "Country": "Nigeria", "Which stage are you at?": "Pilot",
+                "Email": "ada@example.com", "Team size": "4", "Your story": "We started in 2026.", "Website": "https://example.org"}
+        out = [{"field_id": f["id"], "value": want[f["title"]]} for f in fields if f["title"] in want]
+        out += [{"field_id": f["id"], "values": ["Health", "Finance"]} for f in fields if f["title"] == "Sectors"]
+        out += [{"field_id": f["id"], "values": [f["options"][0]]} for f in fields if f["title"].startswith("I agree")]   # must be ignored
+        return use("fill_application", {"title": "Website Grant", "deadline": "", "answers": out, "questions": []})
     if "fill_application" in names:
         answered = "PAYING-CUSTOMERS" in content or "None yet" in content
         return use("fill_application", {"title": "Seed Fund 2027", "deadline": "2027-01-30", "answers": [

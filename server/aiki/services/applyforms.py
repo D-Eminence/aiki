@@ -18,7 +18,7 @@ MAX_PAGE = 3 * 1024 * 1024
 MAX_FIELDS = 120
 MAX_LINK = 7500  # longer pre-filled links are refused by browsers and by Google
 _URL = re.compile(r"https?://[^\s<>\"'`)\]}]+", re.I)
-_DECLARE = re.compile(r"\b(declar\w*|consent\w*|agree\w*|i confirm|certify|terms and conditions|terms of|hereby|i accept|by submitting)\b", re.I)
+_DECLARE = re.compile(r"\b(declar\w*|consent\w*|agree\w*|i confirm|certify|terms and conditions|terms of|hereby|i accept|by submitting|subscribe\w*|newsletter)\b", re.I)
 _KINDS = {0: "short", 1: "long", 2: "choice", 3: "dropdown", 4: "checkbox", 5: "scale", 7: "grid", 9: "date", 10: "time", 13: "file"}
 PICK = {"choice", "dropdown", "checkbox", "scale"}
 
@@ -229,3 +229,32 @@ def prefill(form: dict, answers: dict, email: str = "") -> tuple[str, list[str]]
         else:
             link += add
     return link, left
+
+
+PAGE_TYPES = ("short", "long", "choice", "dropdown", "checkbox", "date", "time", "file")
+
+
+def page_form(url: str, title: str, about: str, fields: list[dict]) -> dict | None:
+    """A form on any website, as the person's own "Aiki Fill" bookmark read it in their browser. Nothing is fetched here."""
+    try:
+        p = urlsplit(url.strip())
+        if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password:
+            return None
+    except ValueError:
+        return None
+    out: list[dict] = []
+    for f in fields[:MAX_FIELDS]:
+        name = str(f.get("title") or "").strip()[:500]
+        if not name:
+            continue
+        out.append({"id": f"f{len(out) + 1}", "key": f["key"], "entry": "", "title": name, "help": str(f.get("help") or "")[:1000],
+                    "type": f.get("type") if f.get("type") in PAGE_TYPES else "short", "required": bool(f.get("required")),
+                    "options": [str(o)[:300] for o in (f.get("options") or [])[:100]], "other": False, "page": 1})
+    if not out:
+        return None
+    return {"source": "page", "url": url.strip(), "title": title.strip()[:200], "about": about.strip()[:3000], "fields": out}
+
+
+def shape(form: dict) -> list:
+    """What makes two readings of a page the same form."""
+    return [(f.get("type"), f.get("title"), list(f.get("options") or [])) for f in (form or {}).get("fields") or []]

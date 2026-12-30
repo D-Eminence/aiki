@@ -127,10 +127,10 @@ def view(item: ApplyItem, settings: dict) -> dict:
         elif f.get("type") == "file":
             yours.append({"field": f["id"], "title": f["title"], "why": "file"})
     return {"id": item.id, "scope": item.scope, "url": item.url, "title": item.title, "deadline": item.deadline, "status": status, "note": note,
-            "fields": [{k: f.get(k) for k in ("id", "title", "help", "type", "required", "options", "other")} | {"declaration": applyforms.is_declaration(f)}
+            "fields": [{k: f.get(k) for k in ("id", "key", "title", "help", "type", "required", "options", "other")} | {"declaration": applyforms.is_declaration(f)}
                        for f in fields],
             "answers": item.answers or {}, "questions": item.questions or [], "yours": yours,
-            "openLink": link or item.url, "prefilled": bool(link), "leftOut": left, "replies": item.replies or [],
+            "openLink": link or item.url, "prefilled": bool(link), "byPage": form.get("source") == "page", "leftOut": left, "replies": item.replies or [],
             "createdAt": item.created_at.isoformat(), "submittedAt": item.submitted_at.isoformat() if item.submitted_at else None}
 
 
@@ -309,8 +309,8 @@ def _draft(item_id: str, started: tuple[str, str]) -> None:
         asked_before = list(item.questions or [])
     if form.get("source") != "pasted" and not form.get("fields"):
         if not applyforms.is_google_form(url):
-            _finish(item_id, started, status="manual", note="I can only read Google Forms from a link. Open this page: if it has a Google Form, add that link here. "
-                                                   "If not, copy its questions and paste them here, and I will draft the answers.")
+            _finish(item_id, started, status="manual", note="This is not a Google Form, so open it and click your Aiki Fill bookmark on the form "
+                                                   "(see Website forms). Or paste its questions here.")
             return
         try:
             form = applyforms.fetch_form(url)

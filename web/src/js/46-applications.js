@@ -1,5 +1,5 @@
 /* ---------- Applications: grant, programme and job forms drafted from saved answers. The person checks and submits each one. ---------- */
-const AP={data:null,ws:null,err:'',busy:null,again:false,timer:0,seen:'',at:0,watch:0};
+const AP={data:null,ws:null,err:'',busy:null,again:false,timer:0,seen:'',at:0,watch:0,fill:null};
 const APD={};        /* what is being typed, by field, so a refresh never wipes it */
 const AP_KIND={received:['Received',''],shortlisted:['Shortlisted','done'],interview:['Interview','review'],accepted:['Accepted','done'],rejected:['Not selected','cancelled'],action_needed:['Needs you','blocked'],other:['Reply','']};
 const apScope=()=>ui.apScope==='org'?'org':'me';
@@ -41,7 +41,7 @@ function apPack(i){
     'For each answer you change, give it back exactly like this, so I can paste it into Aiki:','[f1]','the new answer','[end]','',
     `Application: ${apTitle(i)}`,`Applying as: ${apName(i.scope)}`];
   if(i.deadline)lines.push(`Deadline: ${i.deadline}`);
-  if(i.openLink)lines.push(`Filled form (private, do not share): ${i.openLink}`);
+  if(i.openLink)lines.push(i.prefilled?`Filled form (private, do not share): ${i.openLink}`:`Form page: ${i.openLink}`);
   lines.push('','QUESTIONS AND DRAFTED ANSWERS');
   for(const f of i.fields){const a=i.answers[f.id];
     lines.push('',`[${f.id}] ${f.title}${f.required?' (required)':''}`);
@@ -91,7 +91,9 @@ function apCard(i){
   const btn=(act,label,kind='secondary',icon='')=>`<button type="button" class="ak-btn ak-btn--${kind} ak-btn--sm" data-act="${act}" data-id="${i.id}">${icon?ic(icon,'ak-ic--sm')+' ':''}${label}</button>`;
   const link=(label,primary)=>i.openLink?`<a class="ak-btn ak-btn--sm${primary?'':' ak-btn--secondary'}" href="${esc(i.openLink)}" target="_blank" rel="noopener noreferrer">${ic('ext','ak-ic--sm')} ${label}</a>`:'';
   let actions='';
-  if(i.status==='ready'||i.status==='needs_info')actions=link(i.prefilled?'Open filled form':'Open the form',i.status==='ready')+btn('apDone','I submitted it','secondary','check')+btn('apOpen',open?'Hide answers':'Review answers','ghost','edit')+btn('apCheck','Copy for Claude to check','ghost','copy')+btn('apFix','Paste corrections','ghost');
+  const popup=!!(AP.fill&&AP.fill.id===i.id);   /* shown in the small window the Aiki Fill button opened */
+  if(popup&&(i.status==='ready'||i.status==='needs_info'))actions=btn('apPut','Fill the page','primary','check')+btn('apDone','I submitted it','secondary','check')+btn('apOpen',open?'Hide answers':'Review answers','ghost','edit')+btn('apCheck','Copy for Claude to check','ghost','copy')+btn('apFix','Paste corrections','ghost');
+  else if(i.status==='ready'||i.status==='needs_info')actions=link(i.prefilled?'Open filled form':'Open the form',i.status==='ready')+btn('apDone','I submitted it','secondary','check')+btn('apOpen',open?'Hide answers':'Review answers','ghost','edit')+btn('apCheck','Copy for Claude to check','ghost','copy')+btn('apFix','Paste corrections','ghost');
   else if(i.status==='manual')actions=link('Open page',false)+btn('apLink','Add form link')+btn('apPasteQ','Paste questions')+btn('apDone','I submitted it','ghost','check');
   else if(i.status==='error')actions=btn('apRedo','Try again','secondary','play')+link('Open page',false)+btn('apPasteQ','Paste questions','ghost');
   else if(done)actions=link('Open',false)+btn('apReopen','Move back to my list','ghost');
@@ -101,7 +103,7 @@ function apCard(i){
   <div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)">${apChip(i)}</div>
   ${i.note?`<div class="ak-help">${esc(i.note)}</div>`:''}${replies}${yours}
   ${i.status==='needs_info'&&i.questions.length?apQuestions(i):''}
-  <div class="ak-row" style="flex-wrap:wrap">${actions}</div>${i.leftOut.length&&i.status==='ready'?`<div class="ak-help">${plural(i.leftOut.length,'long answer')} did not fit in the link. Copy ${i.leftOut.length===1?'it':'them'} from Review answers.</div>`:''}
+  <div class="ak-row" style="flex-wrap:wrap">${actions}</div>${i.byPage&&!popup&&i.status==='ready'?'<div class="ak-help">To put these on the form, open it and click your Aiki Fill bookmark.</div>':''}${i.leftOut.length&&i.status==='ready'?`<div class="ak-help">${plural(i.leftOut.length,'long answer')} did not fit in the link. Copy ${i.leftOut.length===1?'it':'them'} from Review answers.</div>`:''}
   ${open&&i.fields.length?apReview(i):''}</article>`}
 function apBody(){
   const d=AP.data,scope=apScope(),all=d.items,mine=all.filter(i=>i.scope===scope);
@@ -124,7 +126,8 @@ V.applications={title:()=>'Applications',render(el,r){
   if(shared){APD.add=shared.slice(0,4000);route.q.delete('add');history.replaceState(null,'','#/applications')}
   if(AP.ws!==db.cur){AP.data=null;AP.seen='';Object.keys(APD).forEach(k=>{if(k!=='add')delete APD[k]})}
   if(Date.now()-AP.at>3000||AP.ws!==db.cur)setTimeout(apLoad,0);
-  const acts=AP.data?`<button type="button" class="ak-btn" data-act="apFind">${ic('search','ak-ic--sm')} Find new</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apFacts">${ic('book','ak-ic--sm')} Saved answers</button>${AP.data.gmail.canRead&&(AP.data.settings.mail.me||AP.data.settings.mail.org)?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apMail">${ic('mail','ak-ic--sm')} Check replies</button>`:''}<button type="button" class="ak-btn ak-btn--ghost" data-act="apSetup">${ic('gear','ak-ic--sm')} Set up</button>`:'';
+  if(r&&r.q&&r.q.get('fill')){el.innerHTML=`<div class="page">${pageHead('Fill this form','Check the answers, then put them on the page.')}${AP.data?apFillBody():'<p class="ak-muted">Loading…</p>'}</div>`;return}
+  const acts=AP.data?`<button type="button" class="ak-btn" data-act="apFind">${ic('search','ak-ic--sm')} Find new</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apFacts">${ic('book','ak-ic--sm')} Saved answers</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apWebsites">${ic('ext','ak-ic--sm')} Website forms</button>${AP.data.gmail.canRead&&(AP.data.settings.mail.me||AP.data.settings.mail.org)?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apMail">${ic('mail','ak-ic--sm')} Check replies</button>`:''}<button type="button" class="ak-btn ak-btn--ghost" data-act="apSetup">${ic('gear','ak-ic--sm')} Set up</button>`:'';
   el.innerHTML=`<div class="page">${pageHead('Applications','Aiki fills each form from what you have told it. You check it and submit.',acts)}${AP.data?apBody():AP.err?`<div class="ak-banner ak-banner--error">${ic('alert','ak-ic--sm')}${esc(AP.err)}</div>`:'<p class="ak-muted">Loading…</p>'}</div>`}};
 
 /* ---------- actions ---------- */
