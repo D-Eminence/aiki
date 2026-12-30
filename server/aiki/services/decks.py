@@ -6,127 +6,32 @@ same widths as Arial and carries the Naira sign, so text that does not fit is re
 from __future__ import annotations
 
 import io
+import json
 import re
-from pathlib import Path
 
 from ..db import session_scope
 from ..models import User, Workspace
+from . import decklayouts as L
 from . import files as F
 from . import store
+from .deckdraw import GREY, H, INK, MIST, NAVY, PALE, W, WHITE, DeckError, Slide, _fonts, _lead, clean, listed
 
-W, H = 960, 540   # points: 13.33 x 7.5 inches
-FONTS = Path(__file__).resolve().parent.parent / "assets" / "fonts"
-NAVY, INK, GREY, PALE, WHITE, MIST = "0B1F3A", "111827", "4B5563", "F3F6FA", "FFFFFF", "C7D2E3"
 ACCENT = "1C7ED6"
-LAYOUTS = ("cover", "points", "stats", "steps", "columns", "closing")
+LAYOUTS = ("cover", "points", "stats", "steps", "columns", "closing", *L.NAMES)
 PICTURES = ("cover", "points", "closing")
 MAX_SLIDES = 20
 
 
-class DeckError(Exception):
-    pass
-
-
-def _s(v, n: int = 600) -> str:
-    return re.sub(r"\s+", " ", str(v or "")).strip()[:n]
-
-
-def _fonts():
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
-    if "Deck" not in pdfmetrics.getRegisteredFontNames():
-        pdfmetrics.registerFont(TTFont("Deck", str(FONTS / "LiberationSans-Regular.ttf")))
-        pdfmetrics.registerFont(TTFont("Deck-Bold", str(FONTS / "LiberationSans-Bold.ttf")))
-    return pdfmetrics
-
-
-def _wrap(text: str, width: float, size: float, bold: bool) -> list[str] | None:
-    """The lines this text takes, or None when a single word is wider than the box."""
-    m, font = _fonts(), "Deck-Bold" if bold else "Deck"
-    lines, line = [], ""
-    for word in text.split():
-        trial = f"{line} {word}".strip()
-        if m.stringWidth(trial, font, size) <= width:
-            line = trial
-            continue
-        if not line or m.stringWidth(word, font, size) > width:
-            return None
-        lines.append(line)
-        line = word
-    return lines + [line] if line else lines
-
-
-def _lead(size: float) -> float:
-    return size * 1.22
-
-
-class Slide:
-    def __init__(self, n: int, bg: str):
-        self.n, self.bg, self.ops = n, bg, []
-
-    def rect(self, x, y, w, h, fill, radius=0):
-        self.ops.append(("rect", x, y, w, h, fill, radius))
-
-    def picture(self, x, y, w, h, data: bytes):
-        """Fitted inside the box, never stretched."""
-        from PIL import Image
-        try:
-            im = Image.open(io.BytesIO(data))
-            im.load()
-        except Exception:  # noqa: BLE001
-            raise DeckError(f"Slide {self.n}: the picture could not be read") from None
-        im.thumbnail((1600, 1600))
-        out = io.BytesIO()
-        im.convert("RGBA").save(out, "PNG")
-        k = min(w / im.width, h / im.height)
-        pw, ph = im.width * k, im.height * k
-        self.ops.append(("image", x + (w - pw) / 2, y + (h - ph) / 2, pw, ph, out.getvalue()))
-
-    def text(self, x, y, w, h, text: str, size: float, color: str, *, bold=False, least: float | None = None,
-             align="left", what="text") -> float:
-        """Draws one paragraph, smaller if it has to be, and returns the height it used."""
-        if not text:
-            return 0
-        s, least = size, least or size * 0.72
-        while s >= least - 0.01:
-            lines = _wrap(text, w, s, bold)
-            if lines is not None and len(lines) * _lead(s) <= h + 0.5:
-                self.ops.append(("text", x, y, w, lines, text, s, color, bold, align))
-                return len(lines) * _lead(s)
-            s -= 1
-        raise DeckError(f"Slide {self.n}: the {what} is too long to fit. Cut words or split the slide.")
-
-    def points(self, x, y, w, h, items: list[str], size: float, color: str, dot: str, least=13.0, gap=12.0):
-        s = size
-        while s >= least:
-            wrapped = [_wrap(t, w - 22, s, False) for t in items]
-            if all(wrapped) and sum(len(a) * _lead(s) for a in wrapped) + gap * (len(items) - 1) <= h:
-                for t, lines in zip(items, wrapped):
-                    self.rect(x, y + _lead(s) / 2 - 4, 8, 8, dot, 4)
-                    self.ops.append(("text", x + 22, y, w - 22, lines, t, s, color, False, "left"))
-                    y += len(lines) * _lead(s) + gap
-                return
-            s -= 1
-        raise DeckError(f"Slide {self.n}: too many words in the points. Cut words or split the slide.")
-
-
-def _list(v, n: int, what: str, slide: int) -> list:
-    v = [x for x in (v if isinstance(v, list) else []) if x]
-    if len(v) > n:
-        raise DeckError(f"Slide {slide}: at most {n} {what}")
-    return v
-
-
 def _layout(n: int, total: int, spec: dict, deck: dict, pictures: dict) -> Slide:
     kind = spec.get("layout") if spec.get("layout") in LAYOUTS else "points"
-    dark = kind in ("cover", "closing")
+    dark = kind in ("cover", "closing") or kind in L.DARK
     s = Slide(n, NAVY if dark else WHITE)
     accent, ink, soft = deck["accent"], WHITE if dark else INK, MIST if dark else GREY
-    title, lead, kicker = _s(spec.get("title"), 160), _s(spec.get("text")), _s(spec.get("kicker"), 70)
+    title, lead, kicker = clean(spec.get("title"), 160), clean(spec.get("text")), clean(spec.get("kicker"), 70)
     if not title:
         raise DeckError(f"Slide {n} needs a title")
-    points = [_s(p, 260) for p in _list(spec.get("points"), 6, "points", n)]
-    image = _s(spec.get("image"), 200)
+    points = [clean(p, 260) for p in listed(spec.get("points"), 6, "points", n)]
+    image = clean(spec.get("image"), 200) if kind not in L.NAMES else ""
     if image:
         if kind not in PICTURES:
             raise DeckError(f"Slide {n}: pictures go on cover, points and closing slides")
@@ -136,17 +41,7 @@ def _layout(n: int, total: int, spec: dict, deck: dict, pictures: dict) -> Slide
     wide = 470 if image else 864
 
     if kind == "cover":
-        if deck["organisation"]:
-            s.text(48, 44, 600, 26, deck["organisation"], 18, WHITE, bold=True, what="organisation name")
-        y = 130
-        y += s.text(48, y, wide, 210, title, 46, WHITE, bold=True, least=28, what="title") + 20
-        if lead:
-            s.text(48, y, wide, 440 - y, lead, 20, MIST, least=14, what="text")
-        if kicker:
-            s.rect(48, 462, 48, 4, accent)
-            s.text(48, 478, 700, 22, kicker, 15, MIST, what="line under the cover")
-        if image:
-            s.picture(548, 90, 364, 360, pictures[image.lower()])
+        _cover(s, spec, deck, pictures, title, lead, kicker, image)
         return s
 
     if kicker:
@@ -158,26 +53,41 @@ def _layout(n: int, total: int, spec: dict, deck: dict, pictures: dict) -> Slide
     y = max(y + 16, 180)
     bottom = 482
 
+    if kind in L.NAMES:
+        g = L.Grid(s, pictures)
+        fn = getattr(L, kind)
+        fn(g, spec, y, accent) if kind in ("screens", "flow", "market", "compare", "team", "ask") else fn(g, spec, y)
+        _footer(s, deck, n, soft, dark, logo_only=bool(spec.get("footnote") or spec.get("banner") or kind == "market"))
+        return s
+
     if kind in ("points", "closing"):
         if points:
             s.points(48, y, wide, bottom - y, points, 20, ink, accent)
         if image:
             s.picture(548, y, 364, bottom - y, pictures[image.lower()])
     elif kind == "stats":
-        stats = _list(spec.get("stats"), 4, "figures", n)
+        stats = listed(spec.get("stats"), 4, "figures", n)
         if not stats:
             raise DeckError(f"Slide {n}: a stats slide needs figures")
         cw = (864 - 16 * (len(stats) - 1)) / len(stats)
-        ch = 190 if points else min(bottom - y, 220)
+        rich = bool(spec.get("timeline"))
+        if rich:
+            y = min(y, 132)
+        ch = 168 if rich else 190 if points else min(bottom - y, 220)
         for i, st in enumerate(stats):
             x = 48 + i * (cw + 16)
             s.rect(x, y, cw, ch, PALE, 10)
-            s.text(x + 18, y + 22, cw - 36, 60, _s((st or {}).get("value"), 24), 44, accent, bold=True, least=22, what="figure")
-            s.text(x + 18, y + 92, cw - 36, ch - 104, _s((st or {}).get("label"), 180), 15, GREY, least=11, what="figure's label")
-        if points:
+            tone = (accent, "0F9D8A", INK, "D97706")[i] if rich else accent
+            s.text(x + 18, y + 22, cw - 36, 60, clean((st or {}).get("value"), 24), 44, tone, bold=True, least=22, what="figure")
+            s.text(x + 18, y + 92, cw - 36, ch - 104, clean((st or {}).get("label"), 180), 15, GREY, least=11, what="figure's label")
+        if rich:
+            g = L.Grid(s, pictures)
+            L.milestones(g, spec)
+            L.footnote(g, spec)
+        elif points:
             s.points(48, y + ch + 22, 864, bottom - y - ch - 22, points, 17, ink, accent, least=12, gap=8)
     elif kind == "steps":
-        steps = _list(spec.get("steps"), 5, "steps", n)
+        steps = listed(spec.get("steps"), 5, "steps", n)
         if not steps:
             raise DeckError(f"Slide {n}: a steps slide needs steps")
         cw = (864 - 14 * (len(steps) - 1)) / len(steps)
@@ -187,32 +97,76 @@ def _layout(n: int, total: int, spec: dict, deck: dict, pictures: dict) -> Slide
             s.rect(x, y, cw, bottom - y, PALE, 10)
             s.rect(x + 16, y + 18, 34, 34, accent, 17)
             s.text(x + 16, y + 26, 34, 20, str(i + 1), 16, WHITE, bold=True, align="center")
-            used = s.text(x + 16, y + 70, cw - 32, 66, _s((st or {}).get("title"), 70), 18, INK, bold=True, least=12, what="step title")
-            s.text(x + 16, y + 82 + used, cw - 32, bottom - y - 96 - used, _s((st or {}).get("text"), 240), 14, GREY, least=11, what="step")
+            used = s.text(x + 16, y + 70, cw - 32, 66, clean((st or {}).get("title"), 70), 18, INK, bold=True, least=12, what="step title")
+            s.text(x + 16, y + 82 + used, cw - 32, bottom - y - 96 - used, clean((st or {}).get("text"), 240), 14, GREY, least=11, what="step")
     else:
-        cols = _list(spec.get("columns"), 3, "columns", n)
+        cols = listed(spec.get("columns"), 3, "columns", n)
         if len(cols) < 2:
             raise DeckError(f"Slide {n}: a columns slide needs two or three columns")
         cw = (864 - 16 * (len(cols) - 1)) / len(cols)
         for i, c in enumerate(cols):
             x = 48 + i * (cw + 16)
             s.rect(x, y, cw, bottom - y, PALE, 10)
-            used = s.text(x + 18, y + 18, cw - 36, 46, _s((c or {}).get("title"), 80), 18, INK, bold=True, least=13, what="column title")
-            items = [_s(p, 200) for p in _list((c or {}).get("points"), 5, "points in a column", n)]
+            used = s.text(x + 18, y + 18, cw - 36, 46, clean((c or {}).get("title"), 80), 18, INK, bold=True, least=13, what="column title")
+            items = [clean(p, 200) for p in listed((c or {}).get("points"), 5, "points in a column", n)]
             if items:
                 s.points(x + 18, y + 34 + used, cw - 36, bottom - y - 48 - used, items, 15, GREY, accent, least=11, gap=9)
 
-    foot = deck["contact"] if kind == "closing" and deck["contact"] else deck["organisation"]
-    if foot:
-        s.text(48, 504, 760, 18, foot, 12, soft, least=10, what="footer")
-    s.text(852, 504, 60, 18, str(n), 12, soft, align="right")
+    foot = deck["contact"] if kind == "closing" and deck["contact"] else None
+    _footer(s, deck, n, soft, dark, text=foot, logo_only=bool(spec.get("timeline")))
     return s
+
+
+def _footer(s: Slide, deck: dict, n: int, soft: str, dark: bool, *, text: str | None = None, logo_only=False):
+    """The logo when there is one, else the organisation's name, and the slide number."""
+    if deck["logo"] and not text:
+        s.picture(48, 515, 56, 16, deck["logo"], tint=None if dark else "94A3B8")
+    elif not logo_only and (text or deck["organisation"]):
+        s.text(48, 504, 760, 18, text or deck["organisation"], 12, soft, least=10, what="footer")
+    s.text(852, 510, 60, 18, str(n), 11, soft, align="right")
+
+
+def _cover(s: Slide, spec: dict, deck: dict, pictures: dict, title: str, lead: str, kicker: str, image: str):
+    g, accent = L.Grid(s, pictures), deck["accent"]
+    panel = spec.get("panel") if isinstance(spec.get("panel"), dict) else {}
+    wide = 690 if image or panel else 1150
+    if deck["logo"]:
+        s.picture(54, 46, 141, 42, deck["logo"])
+    elif deck["organisation"]:
+        g.text(64, 58, 800, 34, deck["organisation"], 18, WHITE, bold=True, what="organisation name")
+    g.text(72, 146, wide, 270, title, 38 if image or panel else 46, WHITE, bold=True, least=24, what="title")
+    g.text(72, 428, min(wide, 660), 84, lead, 18, WHITE if image or panel else MIST, least=12, what="text")
+    g.text(72, 516, wide, 34, spec.get("tagline"), 19, L.SKY, bold=True, least=13, what="tagline")
+    foot = [x for x in (clean(spec.get("site"), 90), kicker) if x]
+    if deck["logo"] and deck["organisation"]:
+        g.text(72, 646, 690, 24, deck["organisation"], 13, WHITE, bold=True)
+    g.text(72, 672, 690, 24, "  |  ".join(foot), 12, MIST, least=9, what="line under the cover")
+    if image:
+        if panel:
+            g.picture(800, 54, 416, 290, image)
+        else:
+            s.picture(548, 90, 364, 360, pictures[image.lower()])
+    if not panel:
+        return
+    y0 = 374 if image else 120
+    if spec.get("paper"):
+        g.picture(766, y0 + 26, 160, 200, spec["paper"])
+        g.line(925, y0 + 130, 950, y0 + 130, accent, 3)
+    g.box(950, y0, 266, 316, WHITE, 16)
+    g.text(970, y0 + 18, 228, 28, panel.get("title"), 16, INK, bold=True)
+    g.text(970, y0 + 46, 228, 22, panel.get("note"), 11, L.FAINT, least=9)
+    for i, it in enumerate(listed(panel.get("items"), 3, "panel items", s.n)):
+        it, y = it if isinstance(it, dict) else {}, y0 + 78 + i * 76
+        g.box(962, y, 242, 66, PALE, 10)
+        g.tick(972, y + 19, 28)
+        g.text(1010, y + 13, 188, 24, it.get("title"), 13.5, INK, bold=True, least=10)
+        g.text(1010, y + 39, 188, 22, it.get("text"), 11, GREY, least=9)
 
 
 def _pptx(slides: list[Slide], title: str) -> bytes:
     from pptx import Presentation
     from pptx.dml.color import RGBColor
-    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
     from pptx.enum.text import PP_ALIGN
     from pptx.util import Pt
 
@@ -238,6 +192,11 @@ def _pptx(slides: list[Slide], title: str) -> bytes:
             elif op[0] == "image":
                 _, x, y, w, h, data = op
                 sl.shapes.add_picture(io.BytesIO(data), Pt(x), Pt(y), Pt(w), Pt(h))
+            elif op[0] == "line":
+                _, x1, y1, x2, y2, color, width = op
+                ln = sl.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Pt(x1), Pt(y1), Pt(x2), Pt(y2))
+                ln.line.color.rgb = RGBColor.from_string(color)
+                ln.line.width = Pt(width)
             else:
                 _, x, y, w, lines, text, size, color, bold, align = op
                 box = (Pt(x), Pt(y), Pt(w + 4), Pt(len(lines) * _lead(size) + 4))
@@ -279,6 +238,12 @@ def _pdf(slides: list[Slide], title: str) -> bytes:
                 _, x, y, w, h, fill, radius = op
                 c.setFillColor(HexColor("#" + fill))
                 c.roundRect(x, H - y - h, w, h, radius, stroke=0, fill=1)
+            elif op[0] == "line":
+                _, x1, y1, x2, y2, color, width = op
+                c.setStrokeColor(HexColor("#" + color))
+                c.setLineWidth(width)
+                c.setLineCap(1)
+                c.line(x1, H - y1, x2, H - y2)
             elif op[0] == "image":
                 _, x, y, w, h, data = op
                 c.drawImage(ImageReader(io.BytesIO(data)), x, H - y - h, w, h, mask="auto")
@@ -312,10 +277,46 @@ def render(spec: dict, pictures: dict[str, bytes] | None = None) -> tuple[bytes,
         raise DeckError(f"That is {len(slides)} slides and the limit is {limit}. Merge some.")
     accent = str(spec.get("accent") or "").lstrip("#").upper()
     deck = {"accent": accent if re.fullmatch(r"[0-9A-F]{6}", accent) else ACCENT,
-            "organisation": _s(spec.get("organisation"), 90), "contact": _s(spec.get("contact"), 120)}
+            "organisation": clean(spec.get("organisation"), 90), "contact": clean(spec.get("contact"), 120), "logo": None}
+    if spec.get("logo"):
+        deck["logo"] = (pictures or {}).get(clean(spec["logo"], 200).lower())
+        if deck["logo"] is None:
+            raise DeckError(f"There is no picture called “{clean(spec['logo'], 200)}” in Files")
     made = [_layout(i + 1, len(slides), sl, deck, pictures or {}) for i, sl in enumerate(slides)]
-    title = _s(spec.get("name"), 120) or "Pitch deck"
+    title = clean(spec.get("name"), 120) or "Pitch deck"
     return _pptx(made, title), _pdf(made, title), len(made)
+
+
+def merge(base: dict, inp: dict) -> dict:
+    """A saved design with the changes for one call. Only the named fields of a slide are replaced."""
+    if not isinstance(base, dict) or not isinstance(base.get("slides"), list):
+        raise DeckError("That saved design has no slides")
+    out = {**base, **{k: v for k, v in inp.items() if k not in ("base", "changes", "slides") and v}}
+    slides = [dict(s) for s in base["slides"] if isinstance(s, dict)]
+    for change in inp.get("changes") or []:
+        try:
+            n = int(change["slide"])
+            assert 1 <= n <= len(slides)
+        except (KeyError, TypeError, ValueError, AssertionError):
+            raise DeckError(f"Each change needs a slide number from 1 to {len(slides)}") from None
+        slides[n - 1].update({k: v for k, v in change.items() if k != "slide"})
+    out["slides"] = slides
+    return out
+
+
+def wanted(spec) -> set[str]:
+    """Every picture a design names, wherever it sits."""
+    found = set()
+    if isinstance(spec, dict):
+        for k, v in spec.items():
+            if k in ("image", "logo", "paper") and isinstance(v, str) and v:
+                found.add(clean(v, 200).lower())
+            else:
+                found |= wanted(v)
+    elif isinstance(spec, list):
+        for v in spec:
+            found |= wanted(v)
+    return found
 
 
 # --------------------------------------------------------------------------- the chat tool
@@ -331,19 +332,40 @@ SLIDE = _schema({
     "stats": {"type": "array", "items": _schema({"value": T, "label": T}, ("value", "label")), "description": "stats: up to 4 big figures"},
     "steps": {"type": "array", "items": _schema({"title": T, "text": T}, ("title",)), "description": "steps: up to 5, in order"},
     "columns": {"type": "array", "items": _schema({"title": T, "points": {"type": "array", "items": T}}, ("title",)), "description": "columns: 2 or 3"},
-    "image": {"type": "string", "description": "Exact name of a picture in Files; cover, points and closing only"},
+    "image": {"type": "string", "description": "Exact name of a picture in Files (cover, points, closing, hub, flow)"},
+    "footnote": {"type": "string", "description": "Sources, in small type"},
+    "tagline": T, "site": T, "paper": {"type": "string", "description": "cover: a second picture beside the panel"},
+    "panel": {"type": "object", "description": "cover: a white card {title, note, items:[{title,text}] up to 3}"},
+    "chain": {"type": "array", "items": {"type": "object"}, "description": "problem: 2-3 places the history is stuck {title,text}"},
+    "callout": {"type": "object", "description": "problem: {title,text} dark box after the chain"}, "heading": T,
+    "groups": {"type": "array", "items": {"type": "object"}, "description": "problem: up to 2 boxes {title, stats:[{value,label}] up to 3, note}"},
+    "chips": {"type": "array", "items": T, "description": "problem: up to 3 short consequences"},
+    "before": {"type": "object", "description": "hub: {title, items:[{title,text}] up to 3, note}"},
+    "left": {"type": "array", "items": T}, "right": {"type": "array", "items": T}, "center": T, "note": T,
+    "timeline": {"type": "array", "items": {"type": "object"}, "description": "hub and stats: dated points {when,text}"},
+    "timeline_title": T, "timeline_text": T, "caption_title": T, "caption": T,
+    "banner": {"description": "flow and compare: a line of text. ask: {text, contact, site}"},
+    "rings": {"type": "array", "items": {"type": "object"}, "description": "market: 3 {tag, name, label, value, text}, largest first"},
+    "items": {"type": "array", "items": {"type": "object"}, "description": "market: up to 3 ways of earning {title,text}"},
+    "table": {"type": "object", "description": "compare: {head:[up to 4], rows:[[cells]]}; the last column is yours"},
+    "members": {"type": "array", "items": {"type": "object"}, "description": "team: up to 5 {name, role, about, image}; the lead first"},
+    "needs": {"type": "array", "items": {"type": "object"}, "description": "ask: up to 4 {title,text}"},
+    "plan": {"type": "object", "description": "ask: {title, items:[up to 4 goals], note}"},
 }, ("layout", "title"))
 TOOLS = [{
     "name": "make_deck",
     "description": "Design a slide deck and save it to Files as an editable PowerPoint and a PDF. Use it whenever a deck or pitch deck is asked for. "
                    "Every figure and claim must come from saved answers, files or what the person said.",
     "input_schema": _schema({
+        "base": {"type": "string", "description": "A saved deck design in Files (a .json file). Its slides are used as they are, except for what you put in 'changes'"},
+        "changes": {"type": "array", "items": {"type": "object"}, "description": "With base: [{slide: number, ...only the fields that differ}]"},
+        "logo": {"type": "string", "description": "Name of the logo picture in Files, white on see-through"},
         "name": {"type": "string", "description": "File name without an ending, e.g. 'Acme deck for NVIDIA'"},
         "organisation": T, "contact": {"type": "string", "description": "Email and website for the last slide"},
         "accent": {"type": "string", "description": "Brand colour as 6 hex digits"},
         "max_slides": {"type": "integer", "description": "The call's limit; 10 if it sets none"},
         "slides": {"type": "array", "items": SLIDE},
-    }, ("name", "slides")),
+    }, ("name",)),
 }]
 NAMES = {t["name"] for t in TOOLS}
 LABELS = {"make_deck": "Made a slide deck"}
@@ -356,20 +378,28 @@ def run(name: str, inp: dict, ctx) -> dict:
         rank = store.ROLE_RANK.get(role or "", -1)
         if rank < store.ROLE_RANK["member"]:
             return {"error": "You need to be a member of this workspace to do that"}
-        wanted = {_s(s.get("image"), 200).lower() for s in (inp.get("slides") or []) if isinstance(s, dict) and s.get("image")}
+        files = {str(e.data.get("name", "")).lower(): e for e in store.entities_for(db, ws.id, "file", user.id, rank)}
+        if inp.get("base"):
+            row = files.get(clean(inp["base"], 200).lower())
+            got = F.read_bytes(db, ws.id, row.id) if row else None
+            if not got:
+                return {"error": f"There is no saved deck design called “{clean(inp['base'], 200)}” in Files"}
+            try:
+                inp = merge(json.loads(got[0].decode("utf-8")), inp)
+            except (ValueError, DeckError) as e:
+                return {"error": str(e) if isinstance(e, DeckError) else "That saved design is not readable"}
         pictures = {}
-        if wanted:
-            for e in store.entities_for(db, ws.id, "file", user.id, rank):
-                nm = str(e.data.get("name", "")).lower()
-                if nm in wanted and e.data.get("kind") == "image":
-                    got = F.read_bytes(db, ws.id, e.id)
-                    if got:
-                        pictures[nm] = got[0]
+        for nm in wanted(inp):
+            row = files.get(nm)
+            if row and row.data.get("kind") == "image":
+                got = F.read_bytes(db, ws.id, row.id)
+                if got:
+                    pictures[nm] = got[0]
         try:
             pptx, pdf, count = render(inp, pictures)
         except DeckError as e:
             return {"error": str(e)}
-        base = re.sub(r"[^\w .-]+", " ", _s(inp.get("name"), 90)).strip(" .") or "Pitch deck"
+        base = re.sub(r"[^\w .-]+", " ", clean(inp.get("name"), 90)).strip(" .") or "Pitch deck"
         made = [F.create_file(db, ws, user, f"{base}.{ext}", data, by=ctx.helper_id) for ext, data in (("pptx", pptx), ("pdf", pdf))]
         store.log_activity(db, ws, f"Made the deck “{base}” and saved it to Files", ctx.helper_id, user.id)
         ctx.refs["fileId"] = made[1].id

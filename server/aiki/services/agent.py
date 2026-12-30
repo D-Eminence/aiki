@@ -420,7 +420,8 @@ DECK_RULES = ("\n- Decks: build them yourself with make_deck; never just describ
               "the cover names the programme, and the fit, the ask and the milestones answer what that funder wants. Check the call's rules for slide limit and required "
               "topics. Use confirmed facts only, from saved answers, files and the person; leave out what you do not have and ask for it, never a placeholder or a guess. "
               "A good pitch deck goes cover, problem, solution, how it works, market, business model, traction, team, what is next, the ask. Few words a slide. "
-              "Look in Files for pictures worth using. After making it, say in two lines what is in it and what you still need.")
+              "Call list_files first: use the logo, product pictures and team photos found there, and if there is a saved deck design (a .json file with \'deck\' in its name) "
+              "read_file it, pass it as base and change only what this funder needs (cover line, fit, the ask), plus any figure that saved answers show has changed. After making it, say in two lines what is in it and what you still need.")
 
 
 def _applications_rules(web: bool) -> str:
