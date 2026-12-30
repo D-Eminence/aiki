@@ -21,12 +21,13 @@ A.apInbox=()=>{if(!AP.data)return;AP_SCRIPT=null;const boxes=AP.data.settings.in
 const AP_ZOHO_SCOPES='ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ';
 const AP_ZOHO_SITES=[['com','zoho.com'],['eu','zoho.eu'],['in','zoho.in'],['com.au','zoho.com.au'],['jp','zoho.jp'],['sa','zoho.sa'],['ca','zohocloud.ca']];
 A.apZoho=()=>{if(!AP.data)return;const zb=AP.data.settings.zoho;
-  const field=(id,label,type,hint)=>`<div class="ak-field"><label for="ap_z_${id}">${label}</label><input id="ap_z_${id}" name="${id}" type="${type}" class="ak-input" autocomplete="off" spellcheck="false" placeholder="${hint}"></div>`;
+  /* never type=password: the browser would drop the person's saved sign-in into these boxes. The secret is masked by style instead */
+  const field=(id,label,hint,hide)=>`<div class="ak-field"><label for="ap_z_${id}">${label}</label><input id="ap_z_${id}" name="${id}" type="text" class="ak-input" autocomplete="off" data-1p-ignore data-lpignore="true" spellcheck="false" placeholder="${hint}"${hide?' style="-webkit-text-security:disc"':''}></div>`;
   dialog({title:'Zoho Mail replies',wide:true,body:`${zb?`<p style="margin:0">Watching <strong>${esc(zb.email)}</strong>, ${esc(apWhen(zb.seen))}. To connect again, make a new code below.</p>`:''}
   <p style="margin:0">Make your own <strong>read-only</strong> key in Zoho, signed in to the mailbox you want watched. It works on the free plan. Aiki looks every hour, with your computer off.</p>
   <ol style="margin:0;padding-left:1.2em;line-height:28px"><li>Open <a href="https://api-console.zoho.com/" target="_blank" rel="noopener">api-console.zoho.com</a>, choose <b>Self Client</b> and press <b>Create</b>. Its <b>Client Secret</b> tab shows the ID and the secret.</li><li>In <b>Generate Code</b>, press <b>Copy permissions</b> here and paste into <b>Scope</b>. Choose <b>10 minutes</b>, type any description, press <b>Create</b>.</li><li>Paste the three values below and press <b>Connect</b> before the 10 minutes end.</li></ol>
   <div class="ak-field"><label for="ap_z_region">Zoho website you sign in at</label><select id="ap_z_region" name="region" class="ak-select">${AP_ZOHO_SITES.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div>
-  ${field('id','Client ID','text','1000.…')}${field('secret','Client Secret','password','')}${field('code','Code','text','1000.…')}
+  ${field('id','Client ID','1000.…')}${field('secret','Client Secret','',true)}${field('code','Code','1000.…')}
   <p class="ak-help" style="margin:0">The key can only read. Aiki stores it encrypted, sends the text of likely replies to the AI to match them, and keeps a short note of each match.</p>`,
     actions:[{label:'Copy permissions',kind:'secondary',fn:async()=>{await apCopy(AP_ZOHO_SCOPES,'Permissions copied.');return false}},
       ...(zb?[{label:'Turn off',kind:'ghost',fn:async()=>{try{await DEL(WU('/applications/zoho'));AP.data.settings.zoho=null;toast('Zoho is no longer watched.')}catch(e){toast(e.message,'err')}}}]:[]),

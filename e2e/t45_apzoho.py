@@ -23,7 +23,8 @@ t.ok(page.is_visible('#ap_z_code') and 'Paste all three' in page.inner_text('bod
 page.fill('#ap_z_id', '1000.ABCDEFGHIJKLMNOP'); page.fill('#ap_z_secret', 'a1' * 20); page.fill('#ap_z_code', '1000.expired' + 'b' * 30)
 page.press('#ap_z_code', 'Enter'); page.wait_for_timeout(900)
 t.ok(page.is_visible('#ap_z_code') and 'make a new one' in page.inner_text('body'), 'an expired code is explained and the box stays open')
-t.ok(page.get_attribute('#ap_z_secret', 'type') == 'password', 'the secret is hidden')
+t.ok(page.eval_on_selector('#ap_z_secret', 'e=>getComputedStyle(e).webkitTextSecurity') == 'disc', 'the secret is hidden')
+t.ok(page.evaluate("document.querySelectorAll('.ak-dialog input[type=password]').length") == 0, 'no password box for the browser to fill with a saved sign-in')
 page.fill('#ap_z_code', '1000.' + 'b' * 30); page.press('#ap_z_code', 'Enter')
 t.wait("document.body.innerText.includes('Connected ada@company.example')", 20)
 for _ in range(30):
