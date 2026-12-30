@@ -367,6 +367,10 @@ terms box for you.
 - **Reply tracking** without server access to Gmail: the button of that name gives a Google Apps Script the person pastes into
   their own account (`gmail.readonly` only). It runs hourly, hands likely replies to `/api/mail-in` with that inbox's own key
   (only the fingerprint is stored), and works for up to five inboxes. No Google verification and no server setting is needed.
+- **Zoho Mail replies:** **Connect Zoho** in the same box takes a "Self Client" key the person makes at api-console.zoho.com with
+  three read permissions, so it needs neither a paid plan's IMAP nor forwarding. The secret and token are stored encrypted, the
+  Inbox and Spam are checked every hour on the scheduled tick, and only likely replies are sent to the AI. Nothing is changed in
+  the mailbox.
 - **Reply tracking** can also be done by the server itself, which reads Gmail, so it works only with `GOOGLE_READ_ACCESS=true` (see "Connect the services": it is a restricted
   Google scope), and each person reconnects Gmail afterwards. A workspace holds one Gmail per person: for a second address, connect
   it in a second workspace and pick it in **Set up**.
@@ -502,7 +506,7 @@ cd web && python build.py                                        # offline-app t
 
 pip install playwright && playwright install chromium            # browser tests of the whole product
 cd e2e && python serve.py &                                      # real server, fake Claude/Google/Paystack, port 8765
-for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home t20_talk t21_calls t22_big_call t23_screenshare t31_meeting_guest_push t41_applications t42_apfill t43_apshare t44_apinbox; do python $t.py; done
+for t in t1_core t2_apps t3_files t4_people t5_billing t6_routines t7_account t8_mobile t16_team t17_polls_docs t18_drive_picker t19_back_home t20_talk t21_calls t22_big_call t23_screenshare t31_meeting_guest_push t41_applications t42_apfill t43_apshare t44_apinbox t45_apzoho; do python $t.py; done
 # t41_applications.py, t42_apfill.py and t43_apshare.py need a server started with GOOGLE_READ_ACCESS=true; t9_bare.py needs a server with no keys at all and ALLOW_OWN_API_KEY=true; t10_noread.py needs one started with GOOGLE_READ_ACCESS=false;
 # t12_email_code.py needs one started with REQUIRE_EMAIL_VERIFICATION=true. t15_pwa.py checks install and offline; t16_team.py runs two people through assigning, files, review, streaks, penalties and policies; t17_polls_docs.py covers your own streak, polls and the documents library; t18_drive_picker.py needs a server started with `GOOGLE_READ_ACCESS=false GOOGLE_PICKER_KEY=AIzaSyE2eKey GOOGLE_PROJECT_NUMBER=123456789012` and walks Drive through choosing, using and removing files with a fake picker; t19_back_home.py covers going Back after Google sign-up and the way home; t20_talk.py covers team chat; t21_calls.py runs three real browsers (one a phone) through a call with fake camera and microphone, checking real sound and picture, hands, reactions, chat, notes, recording and the call record; t22_big_call.py puts ten people on one call; t23_screenshare.py has three real browsers share a screen (a moving picture drawn on a canvas stands in for the browser's own screen picker);
 # fit_audit.py opens every screen at ten device sizes and reports anything cut off or too small to tap (add `quick` for four sizes). (The launcher runs with FREE_FOR_ALL=false so the plan-limit tests apply.)

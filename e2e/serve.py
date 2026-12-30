@@ -42,7 +42,7 @@ if os.environ.get("STORAGE_BACKEND") == "s3":  # a fresh bucket for every run
     except Exception:  # noqa: BLE001
         _s3.create_bucket(Bucket=os.environ["S3_BUCKET"])
 
-from aiki.services import agent, applications, applyforms, google, paystack, mailer  # noqa: E402
+from aiki.services import agent, applications, applyforms, google, paystack, mailer, zoho  # noqa: E402
 
 CLAUDE_LOG: list[dict] = []
 DELAY = float(os.environ.get("CLAUDE_DELAY", "0.4"))
@@ -105,7 +105,8 @@ def apply_claude(names, content):
             {"type": "tool_use", "id": "tu_b", "name": "add_calls", "input": {"calls": [
                 {"title": "Health Innovation Challenge", "link": "https://grants.example.org/health", "deadline": "2027-02-15", "why": "Grant for health startups in Africa. No equity."}]}}]})
     ids = re.findall(r'"id": "(ap_[a-f0-9]+)"', content)
-    return use("match_replies", {"matches": [{"email_id": "mail00000001", "application_id": ids[0], "kind": "shortlisted",
+    first = re.search(r'"id": "([A-Za-z0-9_-]+)"', content.split("EMAILS:")[-1])
+    return use("match_replies", {"matches": [{"email_id": first.group(1) if first else "", "application_id": ids[0], "kind": "shortlisted",
                                               "summary": "You are shortlisted. Send your pitch video by 5 January.", "due": "2027-01-05"}] if ids else []})
 
 
@@ -121,6 +122,25 @@ def fform(req: httpx.Request):
     return httpx.Response(200, text=f"<script>var FB_PUBLIC_LOAD_DATA_ = {json.dumps(data)};</script>")
 
 
+def fzoho(req: httpx.Request):
+    path = req.url.path
+    if path.endswith("/revoke"):
+        return httpx.Response(200, json={})
+    if path == "/oauth/v2/token":
+        if b"code=1000.expired" in req.content:
+            return httpx.Response(200, json={"error": "invalid_code"})
+        return httpx.Response(200, json={"access_token": "a", "refresh_token": "r"})
+    if path == "/api/accounts":
+        return httpx.Response(200, json={"data": [{"accountId": "55", "primaryEmailAddress": "ada@company.example"}]})
+    if path.endswith("/folders"):
+        return httpx.Response(200, json={"data": [{"folderId": "11", "folderType": "Inbox"}]})
+    if path.endswith("/view"):
+        return httpx.Response(200, json={"data": [{"messageId": "7000001", "subject": "You are shortlisted", "sender": "Team", "fromAddress": "team@example.org",
+                                                   "receivedTime": str(int(time.time() * 1000) - 60000), "summary": "s"}]})
+    return httpx.Response(200, json={"data": {"content": "<p>Congratulations, you are shortlisted.</p>"}})
+
+
+zoho.http = lambda: httpx.Client(transport=httpx.MockTransport(fzoho))
 applyforms.web_client = lambda: httpx.Client(transport=httpx.MockTransport(fform), follow_redirects=False)
 agent.http_client = lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(claude), timeout=30)
 

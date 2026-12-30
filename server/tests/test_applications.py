@@ -13,7 +13,7 @@ from helpers import set_plan
 from aiki.config import get_settings
 from aiki.db import session_scope
 from aiki.models import ApplyFact, ApplyItem, ApplyPref, Connection, utcnow
-from aiki.services import agent, applications, applyforms, applymail, google
+from aiki.services import agent, applications, applyforms, applymail, google, zoho
 
 FORM_ID = "1FAIpQLSd_test"
 LINK = f"https://docs.google.com/forms/d/e/{FORM_ID}/viewform"
@@ -561,3 +561,131 @@ def test_one_odd_email_never_stops_the_others(me, claude, web):
     assert i["replies"][0]["subject"] == "Shortlisted ?"
     assert "18c0aaaa02" in claude.requests[-1]["messages"][0]["content"]
     assert me.c.post("/api/mail-in", json={"emails": "no"}, headers=head).status_code == 200
+
+
+# --------------------------------------------------------------------------- Zoho mailbox
+class FakeZoho:
+    """Answers the few Zoho calls Aiki makes, and remembers them."""
+    def __init__(self):
+        self.calls, self.token_error, self.read_error, self.mail = [], "", 0, []
+
+    def add(self, mid, subject, body, folder="11", sender="team@seedfund.example.org", age_hours=1):
+        import time
+        self.mail.append({"messageId": mid, "folderId": folder, "subject": subject, "summary": "preview", "sender": "Seed Fund",
+                          "fromAddress": sender, "receivedTime": str(int((time.time() - age_hours * 3600) * 1000)), "body": body})
+
+    def __call__(self, request):
+        path = request.url.path
+        self.calls.append((request.method, str(request.url), request.content.decode()))
+        if path == "/oauth/v2/token/revoke":
+            return httpx.Response(200, json={"status": "success"})
+        if path == "/oauth/v2/token":
+            if self.token_error:
+                return httpx.Response(200, json={"error": self.token_error})
+            return httpx.Response(200, json={"access_token": "acc-123", "refresh_token": "ref-SECRET"})
+        assert request.headers["authorization"] == "Zoho-oauthtoken acc-123" and request.method == "GET"
+        if self.read_error:
+            return httpx.Response(self.read_error, json={"status": {"description": "not allowed"}})
+        if path == "/api/accounts":
+            return httpx.Response(200, json={"data": [{"accountId": "55", "primaryEmailAddress": "ada@company.example"}]})
+        if path == "/api/accounts/55/folders":
+            return httpx.Response(200, json={"data": [{"folderId": "11", "folderType": "Inbox"}, {"folderId": "12", "folderType": "Spam"},
+                                                      {"folderId": "13", "folderType": "Sent"}]})
+        if path == "/api/accounts/55/messages/view":
+            return httpx.Response(200, json={"data": [m for m in self.mail if m["folderId"] == request.url.params["folderId"]]})
+        m = next(m for m in self.mail if path == f"/api/accounts/55/folders/{m['folderId']}/messages/{m['messageId']}/content")
+        return httpx.Response(200, json={"data": {"messageId": m["messageId"], "content": m["body"]}})
+
+
+@pytest.fixture()
+def fz(monkeypatch):
+    fake = FakeZoho()
+    monkeypatch.setattr(zoho, "http", lambda: httpx.Client(transport=httpx.MockTransport(fake)))
+    return fake
+
+
+def ids(a):
+    wid = a.url("").split("/api/w/")[1].split("/")[0]
+    with session_scope() as db:
+        p = db.query(ApplyPref).filter(ApplyPref.workspace_id == wid).one()
+        return wid, p.user_id
+
+
+def prefs_data(a):
+    with session_scope() as db:
+        return dict(db.get(ApplyPref, ids(a)).data)
+
+
+def age_zoho(a, hours):
+    with session_scope() as db:
+        row = db.get(ApplyPref, ids(a))
+        row.data = {**row.data, "zoho": {**row.data["zoho"], "checked": (utcnow() - timedelta(hours=hours)).isoformat()}}
+
+
+KEY = {"region": "com", "clientId": " 1000.ABCDEFGHIJKLMNOP ", "clientSecret": "a1" * 20, "code": "1000." + "b2" * 20}
+
+
+def test_zoho_inbox_is_watched_read_only(me, claude, web, fz):
+    send(me, f"Apply now {LINK}".encode())
+    (i,) = wait(me)["items"]
+    assert me.c.patch(me.url(f"/applications/{i['id']}"), json={"status": "submitted"}).status_code == 200
+    fz.add("701", "Your application to Seed Fund 2027", "<style>.x{}</style><p>Congratulations &amp; welcome, you are <b>shortlisted</b>.</p>")
+    fz.add("702", "Sale this week", "<p>Cheap shoes</p>")
+    fz.add("703", "Update", "<p>About your application: an interview.</p>", folder="12")
+    fz.add("704", "Your application", "<p>old</p>", age_hours=24 * 40)
+    claude.matches = [{"email_id": "701", "application_id": i["id"], "kind": "shortlisted", "summary": "Shortlisted."}]
+    r = me.c.post(me.url("/applications/zoho"), json=KEY)
+    assert r.status_code == 200 and r.json() == {"email": "ada@company.example"}, r.text
+    settle()
+    got = listing(me)
+    assert got["items"][0]["replies"][0]["kind"] == "shortlisted"
+    asked = claude.requests[-1]["messages"][0]["content"]
+    assert "Congratulations & welcome, you are shortlisted" in asked and "interview" in asked
+    assert "Cheap shoes" not in asked and ".x{}" not in asked and '"704"' not in asked
+    z = got["settings"]["zoho"]
+    assert z["email"] == "ada@company.example" and z["seen"].endswith("+00:00") and not z["problem"]
+    stored = prefs_data(me)["zoho"]
+    assert "ref-SECRET" not in json.dumps(stored) and KEY["clientSecret"] not in json.dumps(stored)
+    assert "ref-SECRET" not in json.dumps(got) and KEY["clientSecret"] not in json.dumps(got)
+    assert all(m in ("GET",) or "/oauth/" in u for m, u, _ in fz.calls), "nothing but reading and tokens"
+    assert all("secret" not in u.lower() and "ref-SECRET" not in u for _, u, _ in fz.calls), "secrets never travel in an address"
+
+    # the next check opens nothing it has already seen, and does not ask the AI again
+    before, asked_before = len(fz.calls), len(claude.requests)
+    zoho.check(*ids(me))
+    assert not [u for _, u, _ in fz.calls[before:] if "/content" in u]
+    assert len(claude.requests) == asked_before
+
+    assert me.c.delete(me.url("/applications/zoho")).status_code == 200
+    assert listing(me)["settings"]["zoho"] is None
+    assert fz.calls[-1][1].endswith("/oauth/v2/token/revoke")
+
+
+def test_zoho_problems_are_said_plainly(me, claude, fz):
+    for why, words in (("invalid_code", "new one"), ("invalid_client", "Client ID")):
+        fz.token_error = why
+        r = me.c.post(me.url("/applications/zoho"), json=KEY)
+        assert r.status_code == 400 and words in r.json()["error"]["message"], r.text
+    fz.token_error, fz.read_error = "", 403
+    r = me.c.post(me.url("/applications/zoho"), json=KEY)
+    assert r.status_code == 400 and "403" in r.json()["error"]["message"]
+    assert listing(me)["settings"]["zoho"] is None
+    assert me.c.post(me.url("/applications/zoho"), json={**KEY, "region": "evil.example"}).status_code == 422
+    assert me.c.post(me.url("/applications/zoho"), json={**KEY, "code": "nope"}).status_code == 422
+
+    fz.read_error = 0
+    assert me.c.post(me.url("/applications/zoho"), json=KEY).status_code == 200
+    settle()
+    fz.token_error = "invalid_code"   # revoked in Zoho later
+    zoho.check(*ids(me))
+    assert "Connect Zoho again" in listing(me)["settings"]["zoho"]["problem"]
+
+
+def test_zoho_is_checked_every_hour(me, claude, fz):
+    assert me.c.post(me.url("/applications/zoho"), json=KEY).status_code == 200
+    settle()
+    assert zoho.tick() == 0, "just checked"
+    age_zoho(me, hours=2)
+    assert zoho.tick() == 1
+    settle()
+    assert zoho.tick() == 0

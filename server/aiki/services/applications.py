@@ -104,6 +104,7 @@ def public_settings(data: dict) -> dict:
     mail = data.get("mail") or {}
     return {"orgName": data.get("orgName") or "", "daily": bool(data.get("daily")), "finding": finding,
             "shareKey": bool(data.get("shareKey")),
+            "zoho": {"email": z.get("email") or "", "seen": z.get("ok") or "", "problem": z.get("problem") or ""} if (z := data.get("zoho")) else None,
             "inboxes": [{"email": x.get("email") or "", "seen": x.get("seen") or ""} for x in data.get("inboxes") or []],
             "mail": {s: mail.get(s) or "" for s in SCOPES}, "mailCheckedAt": data.get("mailCheckedAt") or None,
             "mailProblem": data.get("mailProblem") or "",

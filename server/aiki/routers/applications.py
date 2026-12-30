@@ -15,7 +15,7 @@ from ..deps import Ctx, err, workspace_ctx
 from ..models import ApplyFact, ApplyItem, ApplyPref, Membership, User, Workspace, utcnow
 from ..security import hash_token, random_token, safe_eq
 from ..services import applications as svc
-from ..services import applyforms, applymail, applyshare, google, mailbridge, plans, store
+from ..services import applyforms, applymail, applyshare, google, mailbridge, plans, store, zoho
 
 router = APIRouter(prefix="/api/w/{wid}/applications", tags=["applications"])
 
@@ -283,6 +283,39 @@ def inbox_script(request: Request, c: Ctx = Depends(workspace_ctx), db: Session 
 def drop_inboxes(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
     svc.set_pref(db, c.ws.id, c.user.id, inboxes=[], mailCode=None)
     db.commit()
+    return {"ok": True}
+
+
+class ZohoIn(BaseModel):
+    region: str = Field("com", max_length=8)
+    clientId: str = Field(pattern=r"^\s*1000\.[A-Za-z0-9]{10,120}\s*$")
+    clientSecret: str = Field(pattern=r"^\s*[A-Za-z0-9]{20,200}\s*$")
+    code: str = Field(pattern=r"^\s*1000\.[A-Za-z0-9.]{20,200}\s*$")
+
+
+@router.post("/zoho")
+def zoho_connect(body: ZohoIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """Connects a Zoho mailbox for reply tracking with the person's own read-only key, then looks at it straight away."""
+    ratelimit.limit(request, "apply_zoho", 10, 3600, c.user.id)
+    if body.region not in zoho.REGIONS:
+        raise err(422, "bad_region", "Choose the Zoho website you sign in at.")
+    try:
+        box = zoho.connect(body.region, body.clientId.strip(), body.clientSecret.strip(), body.code.strip())
+    except zoho.ZohoError as e:
+        raise err(400, "zoho", str(e)) from e
+    svc.set_pref(db, c.ws.id, c.user.id, zoho={**box, "checked": utcnow().isoformat()})
+    db.commit()
+    zoho.start_check(c.ws.id, c.user.id)
+    return {"email": box["email"]}
+
+
+@router.delete("/zoho")
+def zoho_off(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    box = (svc.prefs_row(db, c.ws.id, c.user.id).data or {}).get("zoho")
+    svc.set_pref(db, c.ws.id, c.user.id, zoho=None)
+    db.commit()
+    if box:
+        zoho.revoke(box)
     return {"ok": True}
 
 
