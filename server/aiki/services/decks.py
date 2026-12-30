@@ -50,6 +50,7 @@ def _layout(n: int, total: int, spec: dict, deck: dict, pictures: dict) -> Slide
     y += s.text(48, y, 864, 80, title, 32, ink, bold=True, least=22, what="title") + 10
     if lead:
         y += s.text(48, y, wide, 66, lead, 17, soft, least=13, what="text") + 8
+    under = y + 6   # just below whatever heading and text there is
     y = max(y + 16, 180)
     bottom = 482
 
@@ -71,9 +72,9 @@ def _layout(n: int, total: int, spec: dict, deck: dict, pictures: dict) -> Slide
             raise DeckError(f"Slide {n}: a stats slide needs figures")
         cw = (864 - 16 * (len(stats) - 1)) / len(stats)
         rich = bool(spec.get("timeline"))
-        if rich:
-            y = min(y, 132)
-        ch = 168 if rich else 190 if points else min(bottom - y, 220)
+        if rich:   # the dated points below start at 330, so the cards take the room between
+            y = under if lead else min(y, 132)
+        ch = 306 - y if rich else 190 if points else min(bottom - y, 220)
         for i, st in enumerate(stats):
             x = 48 + i * (cw + 16)
             s.rect(x, y, cw, ch, PALE, 10)
