@@ -55,7 +55,7 @@ def claude(req: httpx.Request):
     msgs = body["messages"]
     last = msgs[-1]
     names = [x.get("name") for x in body.get("tools", [])]
-    if "fill_application" in names or "add_calls" in names or "match_replies" in names:
+    if "fill_application" in names or "add_calls" in names or "match_replies" in names or "found_call" in names:
         return apply_claude(names, msgs[0]["content"])
     if last["role"] == "user" and isinstance(last["content"], list) and last["content"] and last["content"][0].get("type") == "tool_result":
         return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "All done. I took care of that for you."}]})
@@ -94,6 +94,11 @@ def apply_claude(names, content):
             {"field_id": "f1", "value": "Ada Obi"}, {"field_id": "f2", "value": "Records that follow the patient between clinics. Used by 40 clinics."},
             {"field_id": "f3", "value": "Pilot"}, {"field_id": "f5", "values": ["Health"]}] + ([{"field_id": "f4", "value": "None yet"}] if answered else []),
             "questions": [] if answered else [{"question": "How many customers pay you today?", "field_ids": ["f4"], "why": "The form asks for it."}]})
+    if "found_call" in names:
+        return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
+            {"type": "web_search_tool_result", "content": [{"url": "https://grants.example.org/health-prize"}]},
+            {"type": "tool_use", "id": "t9", "name": "found_call", "input": {"found": True, "title": "Health Prize 2027", "link": "https://grants.example.org/health-prize",
+                                                                         "deadline": "2027-03-01", "applicants": "individual", "summary": "A prize for health ideas."}}]})
     if "add_calls" in names:
         return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
             {"type": "web_search_tool_result", "content": [{"url": "https://grants.example.org/list"}]},

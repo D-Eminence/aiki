@@ -235,7 +235,7 @@ def create_app() -> FastAPI:
     from .routers import admin, apps, auth, billing, calls, chat, files, google_signin, internal, legal, meet, members, meta, push, sync, team, talk, workspaces, account, applications
     from . import fontsplit, pwa
     for r in (auth.router, workspaces.router, sync.router, files.router, chat.router, apps.router, billing.router, meta.router, account.router,
-              internal.router, google_signin.router, legal.router, pwa.router, team.router, members.router, talk.router, calls.router, meet.router, push.router, admin.router, applications.router):
+              internal.router, google_signin.router, legal.router, pwa.router, team.router, members.router, talk.router, calls.router, meet.router, push.router, admin.router, applications.router, applications.phone):
         app.include_router(r)
 
     @app.get("/healthz")

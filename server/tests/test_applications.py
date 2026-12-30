@@ -77,6 +77,8 @@ class Claude:
             {"field_id": "f7", "value": "deck.pdf"}], "questions": [{"question": "How many customers pay you today?", "field_ids": ["f4"]}]}
         self.calls = []
         self.matches = []
+        self.shared = {"found": True, "title": "Health Prize 2027", "link": "https://grants.example.org/health-prize", "deadline": "2027-03-01",
+                       "applicants": "organisation", "summary": "$10,000 for health startups."}
 
     def handler(self, request: httpx.Request):
         body = json.loads(request.content)
@@ -88,6 +90,10 @@ class Claude:
             return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
                 {"type": "web_search_tool_result", "content": [{"url": "https://grants.example.org/list"}]},
                 {"type": "tool_use", "id": "t2", "name": "add_calls", "input": {"calls": self.calls}}]})
+        if "found_call" in names:
+            return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
+                {"type": "web_search_tool_result", "content": [{"url": "https://grants.example.org/health-prize"}]},
+                {"type": "tool_use", "id": "t3", "name": "found_call", "input": self.shared}]})
         if "match_replies" in names:
             return httpx.Response(200, json=use("match_replies", {"matches": self.matches}))
         return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]})
@@ -380,7 +386,78 @@ def test_export_and_account_deletion(me, claude, web):
             assert db.query(table).count() == 0
 
 
+PNG = b"\x89PNG\r\n\x1a\n" + b"pretend-picture" * 20
+JPEG = b"\xff\xd8\xff" + b"pretend-picture" * 20
+
+
+def send(a, data, **headers):
+    return a.c.post(a.url("/applications/share"), content=data, headers={"content-type": "application/octet-stream", **headers})
+
+
+def test_a_shared_screenshot_becomes_a_listed_call_and_the_picture_is_not_kept(me, claude, web):
+    r = send(me, PNG)
+    assert r.status_code == 200, r.text
+    (i,) = wait(me)["items"]
+    assert (i["title"], i["url"], i["deadline"], i["scope"], i["status"]) == ("Health Prize 2027", "https://grants.example.org/health-prize", "2027-03-01", "org", "manual")
+    sent = claude.requests[-1]["messages"][0]["content"]
+    assert sent[0]["type"] == "image" and sent[0]["source"]["media_type"] == "image/png"
+    with session_scope() as db:
+        row = db.get(ApplyItem, i["id"])
+        assert "pretend" not in json.dumps([row.form, row.answers, row.note, row.url, row.title])
+    send(me, JPEG)   # the same call again is noticed
+    again = next(x for x in wait(me)["items"] if x["id"] != i["id"])
+    assert again["status"] == "skipped" and "Already on your list" in again["note"]
+
+
+def test_shared_links_and_what_cannot_be_trusted(me, claude, web):
+    asked = len(claude.requests)
+    send(me, b"https://www.instagram.com/p/abc123/?igsh=x")
+    (i,) = wait(me)["items"]
+    assert i["status"] == "manual" and "screenshot" in i["note"] and len(claude.requests) == asked, "a post nobody can open costs nothing"
+    claude.shared = {**claude.shared, "title": "Made up", "link": "https://evil.example.net/pay", "applicants": "individual"}
+    send(me, PNG)
+    made = next(x for x in wait(me)["items"] if x["title"] == "Made up")
+    assert made["url"] == "" and made["scope"] == "me", "a link the search never returned is not kept"
+    claude.shared = {**claude.shared, "title": "Old", "link": "https://grants.example.org/health-prize", "deadline": "2020-01-01"}
+    send(me, PNG)
+    assert next(x for x in wait(me)["items"] if x["title"] == "Old")["status"] == "skipped"
+    assert send(me, b"").status_code == 422 and send(me, b"\x00\x00\x00\x18ftypheic....").status_code == 422
+    assert send(me, b"x" * (4 * 1024 * 1024 + 10)).status_code == 413
+
+
+def test_a_shared_google_form_is_drafted_at_once(me, claude, web):
+    send(me, f"Apply now {LINK}".encode())
+    (i,) = wait(me)["items"]
+    assert i["title"] == "Seed Fund 2027" and i["fields"] and i["answers"]
+
+
+def test_the_phone_shortcut_key(me, claude, web):
+    assert not listing(me)["settings"]["shareKey"]
+    key = me.c.post(me.url("/applications/share-key")).json()["key"]
+    assert listing(me)["settings"]["shareKey"]
+    with session_scope() as db:
+        assert all(key not in json.dumps(p.data) for p in db.query(ApplyPref).all()), "only a fingerprint of the key is stored"
+    me.c.cookies.clear()   # the phone has no sign-in, only the key
+    head = {"authorization": "Bearer " + key}
+    r = me.c.post("/api/share", files={"item": ("shot.png", PNG, "image/png")}, headers=head)
+    assert r.status_code == 200 and r.text.startswith("Sent to Aiki"), r.text
+    assert me.c.post("/api/share", content=PNG, headers=head).status_code == 200
+    for bad in ("", "Bearer nope", "Bearer " + key[:-2] + "zz", "Bearer aks.other.other.zzz"):
+        assert me.c.post("/api/share", content=PNG, headers={"authorization": bad}).status_code == 401, bad
+    assert me.c.get(me.url("/applications"), headers=head).status_code == 401, "the key opens nothing else"
+    with session_scope() as db:
+        assert db.query(ApplyItem).count() == 2
+        for p in db.query(ApplyPref).all():
+            p.data = {**p.data, "shareKey": ""}
+    assert me.c.post("/api/share", content=PNG, headers=head).status_code == 401
+    applications.POOL.shutdown(wait=True)
+    applications.POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="aiki-apply")
+
+
 def test_share_lands_on_the_page(client):
     r = client.get("/share", params={"text": "Apply here https://forms.gle/abc"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].startswith("/?app=1#/applications?add=Apply%20here")
-    assert client.get("/manifest.webmanifest").json()["share_target"]["action"] == "/share"
+    target = client.get("/manifest.webmanifest").json()["share_target"]
+    assert target["action"] == "/share" and target["method"] == "POST" and target["params"]["files"][0]["name"] == "media"
+    r = client.post("/share", data={"text": "https://forms.gle/xyz"}, follow_redirects=False)   # before the app's worker is running
+    assert r.status_code == 303 and "forms.gle" in r.headers["location"]

@@ -103,6 +103,7 @@ def public_settings(data: dict) -> dict:
     finding = bool(since) and utcnow() - datetime.fromisoformat(since) < STALE
     mail = data.get("mail") or {}
     return {"orgName": data.get("orgName") or "", "daily": bool(data.get("daily")), "finding": finding,
+            "shareKey": bool(data.get("shareKey")),
             "mail": {s: mail.get(s) or "" for s in SCOPES}, "mailCheckedAt": data.get("mailCheckedAt") or None,
             "mailProblem": data.get("mailProblem") or "",
             "lastFind": data.get("lastFind") or None, "emails": {s: emails.get(s) or "" for s in SCOPES}}
@@ -307,6 +308,9 @@ def _draft(item_id: str, started: tuple[str, str]) -> None:
         title, deadline = item.title, item.deadline
         mine = {k: v for k, v in (item.answers or {}).items() if v.get("source") == "you"}
         asked_before = list(item.questions or [])
+    if form.get("source") == "shared" and not url:
+        _finish(item_id, started, status="manual", note="Aiki does not keep shared pictures. Share it again, or paste the call's link.")
+        return
     if form.get("source") != "pasted" and not form.get("fields"):
         if not applyforms.is_google_form(url):
             _finish(item_id, started, status="manual", note="This is not a Google Form, so open it and click your Aiki Fill bookmark on the form "

@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -11,9 +12,10 @@ from sqlalchemy.orm import Session
 from .. import ratelimit
 from ..db import get_db
 from ..deps import Ctx, err, workspace_ctx
-from ..models import ApplyFact, ApplyItem, utcnow
+from ..models import ApplyFact, ApplyItem, ApplyPref, Membership, User, Workspace, utcnow
+from ..security import hash_token, random_token, safe_eq
 from ..services import applications as svc
-from ..services import applyforms, applymail, google, plans
+from ..services import applyforms, applymail, applyshare, google, plans, store
 
 router = APIRouter(prefix="/api/w/{wid}/applications", tags=["applications"])
 
@@ -154,6 +156,90 @@ def add(body: NewIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Sess
     if ids:
         svc.start_draft(ids[0])
     return {"added": ids, "already": already}
+
+
+async def raw_body(request: Request) -> bytes:
+    """What was shared, whether the phone sent the thing itself or wrapped it in a form."""
+    too_big = err(413, "too_big", "That picture is too large. Share a screenshot instead.")
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > applyshare.MAX_BYTES:
+        raise too_big
+    data = b""
+    if request.headers.get("content-type", "").startswith("multipart/form-data"):
+        form = await request.form(max_files=2, max_fields=6)
+        for _, v in form.multi_items():
+            data = v.encode() if isinstance(v, str) else await v.read(applyshare.MAX_BYTES + 1)
+            if data:
+                break
+    else:
+        async for piece in request.stream():
+            data += piece
+            if len(data) > applyshare.MAX_BYTES:
+                break
+    if len(data) > applyshare.MAX_BYTES:
+        raise too_big
+    return data
+
+
+@router.post("/share")
+def share(request: Request, data: bytes = Depends(raw_body), c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """A screenshot or link added from the app."""
+    ratelimit.limit(request, "apply_share", 60, 3600, c.user.id)
+    try:
+        return {"id": applyshare.accept(db, c.ws, c.user, data)}
+    except ValueError as e:
+        raise err(422, "cannot_read", str(e)) from e
+
+
+@router.post("/share-key")
+def make_share_key(request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """A key for the person's phone shortcut. It can only add to their own list. Making a new one turns the old one off."""
+    ratelimit.limit(request, "apply_key", 10, 3600, c.user.id)
+    key = f"aks.{c.ws.id}.{c.user.id}.{random_token(24)}"
+    svc.set_pref(db, c.ws.id, c.user.id, shareKey=hash_token(key))
+    db.commit()
+    return {"key": key}
+
+
+@router.delete("/share-key")
+def drop_share_key(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    svc.set_pref(db, c.ws.id, c.user.id, shareKey="")
+    db.commit()
+    return {"ok": True}
+
+
+phone = APIRouter(tags=["applications"])
+
+
+def _key_owner(request: Request, db: Session) -> tuple[Workspace, User] | None:
+    auth = request.headers.get("authorization", "").strip()
+    key = auth[7:].strip() if auth.lower().startswith("bearer ") else auth
+    parts = key.split(".")
+    if len(parts) != 4 or parts[0] != "aks" or len(key) > 200:
+        return None
+    _, wid, uid, _secret = parts
+    row = db.get(ApplyPref, (wid, uid))
+    if not row or not (row.data or {}).get("shareKey") or not safe_eq(row.data["shareKey"], hash_token(key)):
+        return None
+    member = db.scalar(select(Membership).where(Membership.workspace_id == wid, Membership.user_id == uid))
+    ws, user = db.get(Workspace, wid), db.get(User, uid)
+    if not member or member.suspended_at or not ws or not user or user.disabled or store.ROLE_RANK.get(member.role) is None:
+        return None
+    return ws, user
+
+
+@phone.post("/api/share", response_class=PlainTextResponse)
+def from_phone(request: Request, data: bytes = Depends(raw_body), db: Session = Depends(get_db)):
+    """The phone shortcut. Answers in plain words, which the phone shows."""
+    ratelimit.limit(request, "apply_phone", 60, 3600)
+    owner = _key_owner(request, db)
+    if not owner:
+        return PlainTextResponse("Aiki did not accept this key. Make a new one under Applications, Share from phone.", status_code=401)
+    try:
+        applyshare.accept(db, *owner, data)
+    except ValueError as e:
+        return PlainTextResponse(str(e), status_code=422)
+    return PlainTextResponse("Sent to Aiki. It is being read now.")
 
 
 @router.post("/page")

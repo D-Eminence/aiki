@@ -1,5 +1,5 @@
 /* ---------- Applications: grant, programme and job forms drafted from saved answers. The person checks and submits each one. ---------- */
-const AP={data:null,ws:null,err:'',busy:null,again:false,timer:0,seen:'',at:0,watch:0,fill:null};
+const AP={data:null,ws:null,err:'',busy:null,again:false,timer:0,seen:'',at:0,watch:0,fill:null,sent:new Set()};
 const APD={};        /* what is being typed, by field, so a refresh never wipes it */
 const AP_KIND={received:['Received',''],shortlisted:['Shortlisted','done'],interview:['Interview','review'],accepted:['Accepted','done'],rejected:['Not selected','cancelled'],action_needed:['Needs you','blocked'],other:['Reply','']};
 const apScope=()=>ui.apScope==='org'?'org':'me';
@@ -26,12 +26,20 @@ async function apFetch(){
     if(ws!==db.cur)return;
     const sig=JSON.stringify(d),changed=sig!==AP.seen||AP.ws!==ws;
     AP.data=d;AP.ws=ws;AP.seen=sig;AP.err='';AP.at=Date.now();
-    if(changed&&apHere()&&!apTyping())rerender();
+    const moved=apFollow(d);
+    if((changed||moved)&&apHere()&&!apTyping())rerender();
     const working=d.items.some(i=>i.status==='working'),next=!working&&d.items.filter(i=>i.status==='queued').pop();
     if(next)POST(WU(`/applications/${next.id}/redo`)).catch(()=>{});   /* one draft at a time, each in its own request */
     /* quickly while something is being drafted or searched for, slowly otherwise so new replies show up */
     if(apHere())AP.timer=setTimeout(()=>{if(apHere())apLoad()},working||next||d.settings.finding||Date.now()<AP.watch?4000:45000);
   }catch(e){AP.err=e.message||'Could not load your applications.';AP.at=Date.now();AP.ws=ws;if(apHere()&&!apTyping())rerender()}}
+/* something just shared may be for the other tab: once it has been read, go to where it was filed */
+function apFollow(d){let moved=false;
+  for(const id of [...AP.sent]){const i=d.items.find(x=>x.id===id);
+    if(i&&i.status==='working')continue;
+    AP.sent.delete(id);
+    if(i&&i.scope!==apScope()){ui.apScope=i.scope;moved=true;toast(`“${apTitle(i)}” is listed under ${apName(i.scope)}.`)}}
+  return moved}
 async function apDo(fn,ok){try{const r=await fn();if(ok)toast(ok);AP.seen='';await apLoad();rerender();return r}catch(e){toast(e.message||'That did not work.','err');return false}}
 async function apCopy(text,ok){try{await navigator.clipboard.writeText(text);toast(ok)}catch(e){dialog({title:'Copy this',wide:true,body:`<textarea class="ak-textarea" rows="14" readonly data-autofocus>${esc(text)}</textarea><span class="ak-help">Select it all and copy it.</span>`,actions:[{label:'Close',kind:'secondary'}]})}}
 
@@ -106,17 +114,17 @@ function apCard(i){
   <div class="ak-row" style="flex-wrap:wrap">${actions}</div>${i.byPage&&!popup&&i.status==='ready'?'<div class="ak-help">To put these on the form, open it and click your Aiki Fill bookmark.</div>':''}${i.leftOut.length&&i.status==='ready'?`<div class="ak-help">${plural(i.leftOut.length,'long answer')} did not fit in the link. Copy ${i.leftOut.length===1?'it':'them'} from Review answers.</div>`:''}
   ${open&&i.fields.length?apReview(i):''}</article>`}
 function apBody(){
-  const d=AP.data,scope=apScope(),all=d.items,mine=all.filter(i=>i.scope===scope);
+  const d=AP.data,scope=apScope(),all=d.items,mine=all.filter(i=>i.scope===scope).sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999'));   /* soonest deadline first */
   const sentToday=s=>all.filter(i=>i.scope===s&&i.status==='submitted'&&apToday(i.submittedAt)).length;
   const count=(s,st)=>all.filter(i=>i.scope===s&&st.includes(i.status)).length;
   const facts=d.facts.filter(f=>f.scope===scope||f.scope==='both');
   const groups=[['Needs your answers',['needs_info']],['Ready to check and submit',['ready']],['Being drafted',['working','queued']],['Open these yourself',['manual','error']],['Submitted',['submitted']],['Skipped',['skipped']]];
   return `<div class="ak-card ak-row" style="flex-wrap:wrap;gap:var(--space-4);margin-bottom:var(--space-4)"><div class="ak-grow" style="min-width:200px"><strong>Submitted today: ${sentToday('me')+sentToday('org')}</strong><div class="ak-help">${sentToday('me')} for you · ${sentToday('org')} for ${esc(apOrg())}</div></div><div class="ak-help">${count(scope,['ready'])} ready · ${count(scope,['needs_info'])} need answers · ${count(scope,['submitted'])} submitted in all</div></div>
-  <div class="ak-tabs" role="tablist" aria-label="Who the application is for" style="margin-bottom:var(--space-4)">${['me','org'].map(s=>{const n=count(s,['ready','needs_info']);return `<button type="button" role="tab" aria-selected="${scope===s}" data-act="apTab" data-v="${s}">${esc(apName(s))}${n?` <span class="ak-chip ak-chip--count">${n}</span>`:''}</button>`}).join('')}</div>
+  <div class="ak-tabs" role="tablist" aria-label="Who the application is for" style="margin-bottom:var(--space-4)">${['me','org'].map(s=>{const n=count(s,['ready','needs_info','manual']);return `<button type="button" role="tab" aria-selected="${scope===s}" data-act="apTab" data-v="${s}">${esc(apName(s))}${n?` <span class="ak-chip ak-chip--count">${n}</span>`:''}</button>`}).join('')}</div>
   ${!d.ai?`<div class="ak-banner ak-banner--warn" style="margin-bottom:var(--space-4)">${ic('info','ak-ic--sm')}<span>The AI helper is off, so only answers you have already saved are filled in. Finding new calls and matching replies are off too.</span></div>`:''}
   ${facts.length?'':`<div class="ak-banner ak-banner--info" style="margin-bottom:var(--space-4)">${ic('info','ak-ic--sm')}<span><strong>Start here.</strong> Tell Aiki about ${scope==='org'?esc(apOrg()):'yourself'} once, and it is used on every form. <button type="button" class="linkbtn" data-act="apFacts">Add your background</button></span></div>`}
   ${d.settings.mailProblem?`<div class="ak-banner ak-banner--warn" style="margin-bottom:var(--space-4)">${ic('alert','ak-ic--sm')}<span>Reply tracking: ${esc(d.settings.mailProblem)}</span></div>`:''}
-  <div class="ak-card ak-stack" style="margin-bottom:var(--space-5)"><label for="ap_add" style="font-weight:600">Add applications for ${scope==='org'?esc(apOrg()):'yourself'}</label><textarea id="ap_add" class="ak-textarea" rows="3" data-in="apType" data-k="add" placeholder="Paste one or more form links. Or paste the questions themselves.">${esc(APD.add||'')}</textarea><div class="ak-row" style="flex-wrap:wrap"><button type="button" class="ak-btn" data-act="apAdd">${ic('plus','ak-ic--sm')} Add and draft</button><span class="ak-help ak-grow">${d.settings.finding?'Searching for new calls…':d.settings.lastFind?`Last search: ${d.settings.lastFind.added} found${d.settings.lastFind.problem?'. '+esc(d.settings.lastFind.problem):''}`:'Aiki fills the form. You check it and press Submit.'}</span></div></div>
+  <div class="ak-card ak-stack" style="margin-bottom:var(--space-5)"><label for="ap_add" style="font-weight:600">Add applications for ${scope==='org'?esc(apOrg()):'yourself'}</label><textarea id="ap_add" class="ak-textarea" rows="3" data-in="apType" data-k="add" placeholder="Paste one or more form links. Or paste the questions themselves.">${esc(APD.add||'')}</textarea><div class="ak-row" style="flex-wrap:wrap"><button type="button" class="ak-btn" data-act="apAdd">${ic('plus','ak-ic--sm')} Add and draft</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apShot">${ic('plus','ak-ic--sm')} Add screenshot</button><span class="ak-help ak-grow">${d.settings.finding?'Searching for new calls…':d.settings.lastFind?`Last search: ${d.settings.lastFind.added} found${d.settings.lastFind.problem?'. '+esc(d.settings.lastFind.problem):''}`:'Aiki fills the form. You check it and press Submit.'}</span></div></div>
   ${mine.length?groups.map(([label,st])=>{const list=mine.filter(i=>st.includes(i.status));if(!list.length)return '';
       return `<section style="margin-bottom:var(--space-5)" aria-label="${label}"><h2 class="ak-h3" style="margin-bottom:var(--space-3)">${label} · ${list.length}</h2><div class="ak-stack" style="gap:var(--space-3)">${list.map(apCard).join('')}</div></section>`}).join('')
     :empty('send','Nothing here yet','Paste a form link above, or press Find new to search for open calls.')}`}
@@ -124,10 +132,12 @@ V.applications={title:()=>'Applications',render(el,r){
   if(!SRV.on){el.innerHTML=`<div class="page">${pageHead('Applications','Forms drafted for you')}<div class="ak-banner ak-banner--info">${ic('info','ak-ic--sm')}<span>Applications needs the full Aiki service. Sign in to use it.</span></div></div>`;return}
   const shared=r&&r.q&&r.q.get('add');
   if(shared){APD.add=shared.slice(0,4000);route.q.delete('add');history.replaceState(null,'','#/applications')}
+  if(r&&r.q&&r.q.get('shared')){route.q.delete('shared');history.replaceState(null,'','#/applications')}
+  setTimeout(apTakeShared,0);
   if(AP.ws!==db.cur){AP.data=null;AP.seen='';Object.keys(APD).forEach(k=>{if(k!=='add')delete APD[k]})}
   if(Date.now()-AP.at>3000||AP.ws!==db.cur)setTimeout(apLoad,0);
   if(r&&r.q&&r.q.get('fill')){el.innerHTML=`<div class="page">${pageHead('Fill this form','Check the answers, then put them on the page.')}${AP.data?apFillBody():'<p class="ak-muted">Loading…</p>'}</div>`;return}
-  const acts=AP.data?`<button type="button" class="ak-btn" data-act="apFind">${ic('search','ak-ic--sm')} Find new</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apFacts">${ic('book','ak-ic--sm')} Saved answers</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apWebsites">${ic('ext','ak-ic--sm')} Website forms</button>${AP.data.gmail.canRead&&(AP.data.settings.mail.me||AP.data.settings.mail.org)?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apMail">${ic('mail','ak-ic--sm')} Check replies</button>`:''}<button type="button" class="ak-btn ak-btn--ghost" data-act="apSetup">${ic('gear','ak-ic--sm')} Set up</button>`:'';
+  const acts=AP.data?`<button type="button" class="ak-btn" data-act="apFind">${ic('search','ak-ic--sm')} Find new</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apFacts">${ic('book','ak-ic--sm')} Saved answers</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apWebsites">${ic('ext','ak-ic--sm')} Website forms</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apPhone">${ic('send','ak-ic--sm')} Share from phone</button>${AP.data.gmail.canRead&&(AP.data.settings.mail.me||AP.data.settings.mail.org)?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apMail">${ic('mail','ak-ic--sm')} Check replies</button>`:''}<button type="button" class="ak-btn ak-btn--ghost" data-act="apSetup">${ic('gear','ak-ic--sm')} Set up</button>`:'';
   el.innerHTML=`<div class="page">${pageHead('Applications','Aiki fills each form from what you have told it. You check it and submit.',acts)}${AP.data?apBody():AP.err?`<div class="ak-banner ak-banner--error">${ic('alert','ak-ic--sm')}${esc(AP.err)}</div>`:'<p class="ak-muted">Loading…</p>'}</div>`}};
 
 /* ---------- actions ---------- */
