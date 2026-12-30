@@ -99,3 +99,13 @@ def test_a_helper_made_for_one_job_keeps_to_it(me, claude):
         from aiki.models import Workspace
         names = {t["name"] for t in agent.tool_defs(ws_helper, db.get(Workspace, me.wid), set())}
     assert not names & overview.NAMES
+
+
+def test_a_deadline_can_be_set_and_cleared(me):
+    item = _app(me, status="manual")
+    url = me.url(f"/applications/{item}")
+    assert me.c.patch(url, json={"deadline": "2099-01-31"}).status_code == 200
+    assert me.c.get(me.url("/applications")).json()["items"][0]["deadline"] == "2099-01-31"
+    assert me.c.patch(url, json={"deadline": "31/01/2099"}).status_code == 422
+    assert me.c.patch(url, json={"deadline": ""}).status_code == 200
+    assert me.c.get(me.url("/applications")).json()["items"][0]["deadline"] == ""

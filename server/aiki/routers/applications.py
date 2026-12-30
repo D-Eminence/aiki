@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import PlainTextResponse
@@ -28,6 +29,7 @@ class NewIn(BaseModel):
 class ItemIn(BaseModel):
     scope: str | None = None
     title: str | None = Field(None, max_length=200)
+    deadline: str | None = Field(None, max_length=10)  # YYYY-MM-DD, or "" to clear it
     url: str | None = Field(None, max_length=2000)
     pasted: str | None = Field(None, max_length=20000)
     answers: dict[str, str | list[str]] | None = None
@@ -389,6 +391,14 @@ def change(item_id: str, body: ItemIn, request: Request, c: Ctx = Depends(worksp
         redraft = True
     if body.title is not None:
         item.title = body.title.strip()
+    if body.deadline is not None:
+        day = body.deadline.strip()
+        if day:
+            try:
+                day = date.fromisoformat(day).isoformat()
+            except ValueError as e:
+                raise err(422, "bad_date", "Write the date as year-month-day, like 2027-01-31.") from e
+        item.deadline = day
     if body.url is not None and body.url.strip() != item.url:
         links = applyforms.links_in(body.url)
         if not links:
