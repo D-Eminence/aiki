@@ -461,3 +461,86 @@ def test_share_lands_on_the_page(client):
     assert target["action"] == "/share" and target["method"] == "POST" and target["params"]["files"][0]["name"] == "media"
     r = client.post("/share", data={"text": "https://forms.gle/xyz"}, follow_redirects=False)   # before the app's worker is running
     assert r.status_code == 303 and "forms.gle" in r.headers["location"]
+
+
+def connect_inbox(a, email="ada@example.com"):
+    r = a.c.post(a.url("/applications/inbox-script"))
+    assert r.status_code == 200, r.text
+    assert "gmail.readonly" in json.loads(r.json()["manifest"])["oauthScopes"][0] and "__AIKI__" in r.json()["script"]
+    code = r.json()["script"].split("const CODE = '")[1].split("'")[0]
+    head = {"authorization": "Bearer " + code}
+    made = a.c.post("/api/mail-in/connect", json={"email": email}, headers=head)
+    assert made.status_code == 200, made.text
+    assert a.c.post("/api/mail-in/connect", json={"email": email}, headers=head).status_code == 401, "a code works once"
+    return {"authorization": "Bearer " + made.json()["key"]}
+
+
+def mail(i="18c0aaaa01", subject="Your application to Seed Fund 2027"):
+    return {"id": i, "sender": "team@seedfund.example.org", "subject": subject, "date": "Mon, 4 Jan 2027", "text": "Congratulations, you are shortlisted."}
+
+
+def settle():
+    applications.POOL.shutdown(wait=True)
+    applications.POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="aiki-apply")
+
+
+def test_the_persons_own_script_hands_in_replies(me, claude, web):
+    send(me, f"Apply now {LINK}".encode())
+    (i,) = wait(me)["items"]
+    head = connect_inbox(me)
+    assert listing(me)["settings"]["inboxes"] == [{"email": "ada@example.com", "seen": ""}]
+    asked = len(claude.requests)
+    assert me.c.post("/api/mail-in", json={"emails": [mail()]}, headers=head).status_code == 200
+    settle()
+    assert len(claude.requests) == asked, "with nothing sent yet there is nothing to match, and nothing is spent"
+    assert me.c.patch(me.url(f"/applications/{i['id']}"), json={"status": "submitted"}).status_code == 200
+    claude.matches = [{"email_id": "18c0aaaa01", "application_id": i["id"], "kind": "shortlisted", "summary": "You are shortlisted."},
+                      {"email_id": "18c0aaaa01", "application_id": "ap_someoneelse", "kind": "rejected", "summary": "no"}]
+    for _ in range(2):
+        assert me.c.post("/api/mail-in", json={"emails": [mail()]}, headers=head).status_code == 200
+        settle()
+    assert len(claude.requests) == asked + 1, "an email already looked at is not paid for twice"
+    (i,) = listing(me)["items"]
+    assert [(r["kind"], r["subject"]) for r in i["replies"]] == [("shortlisted", "Your application to Seed Fund 2027")]
+    assert listing(me)["settings"]["inboxes"][0]["seen"]
+    with session_scope() as db:
+        assert all(head["authorization"][7:] not in json.dumps(p.data) for p in db.query(ApplyPref).all())
+
+
+def test_an_inbox_key_can_only_hand_in_email(me, claude, web):
+    head = connect_inbox(me)
+    assert me.c.post(me.url("/applications/inbox-script")).status_code == 200
+    with session_scope() as db:
+        for p in db.query(ApplyPref).all():
+            p.data = {**p.data, "mailCode": {**p.data["mailCode"], "until": "2020-01-01T00:00:00"}}
+            old = p.data["mailCode"]
+    assert old
+    me.c.cookies.clear()
+    assert me.c.post("/api/share", content=PNG, headers=head).status_code == 401
+    assert me.c.get(me.url("/applications"), headers=head).status_code == 401
+    assert me.c.post("/api/mail-in/connect", json={"email": "x@example.com"}, headers=head).status_code == 401
+    for bad in ("", "Bearer nope", "Bearer akm.a.b.c", head["authorization"] + "x"):
+        assert me.c.post("/api/mail-in", json={"emails": []}, headers={"authorization": bad}).status_code == 401, bad
+    assert me.c.post("/api/mail-in", json={"emails": []}, headers=head).status_code == 200
+    with session_scope() as db:
+        for p in db.query(ApplyPref).all():
+            p.data = {**p.data, "inboxes": []}
+    assert me.c.post("/api/mail-in", json={"emails": []}, headers=head).status_code == 401
+
+
+def test_one_inbox_covers_every_workspace_and_several_inboxes_stay_connected(me, claude, web):
+    other = me.c.post("/api/w", json={"name": "Second space"}).json()["id"]
+    r = me.c.post(f"/api/w/{other}/applications/share", content=f"Apply {LINK}".encode(), headers={"content-type": "application/octet-stream"})
+    assert r.status_code == 200, r.text
+    settle()
+    item = r.json()["id"]
+    assert me.c.patch(f"/api/w/{other}/applications/{item}", json={"status": "submitted"}).status_code == 200
+    head = connect_inbox(me, "personal@example.com")
+    work = connect_inbox(me, "work@example.com")
+    assert [b["email"] for b in listing(me)["settings"]["inboxes"]] == ["personal@example.com", "work@example.com"]
+    claude.matches = [{"email_id": "18c0aaaa01", "application_id": item, "kind": "interview", "summary": "Come for an interview."}]
+    assert me.c.post("/api/mail-in", json={"emails": [mail()]}, headers=head).status_code == 200
+    settle()
+    assert me.c.post("/api/mail-in", json={"emails": []}, headers=work).status_code == 200, "the first inbox's key still works"
+    (i,) = me.c.get(f"/api/w/{other}/applications").json()["items"]
+    assert i["replies"][0]["kind"] == "interview"

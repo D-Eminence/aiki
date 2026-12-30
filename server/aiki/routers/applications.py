@@ -9,13 +9,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from .. import ratelimit
+from .. import ratelimit, runtime
 from ..db import get_db
 from ..deps import Ctx, err, workspace_ctx
 from ..models import ApplyFact, ApplyItem, ApplyPref, Membership, User, Workspace, utcnow
 from ..security import hash_token, random_token, safe_eq
 from ..services import applications as svc
-from ..services import applyforms, applymail, applyshare, google, plans, store
+from ..services import applyforms, applymail, applyshare, google, mailbridge, plans, store
 
 router = APIRouter(prefix="/api/w/{wid}/applications", tags=["applications"])
 
@@ -211,21 +211,30 @@ def drop_share_key(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db
 phone = APIRouter(tags=["applications"])
 
 
-def _key_owner(request: Request, db: Session) -> tuple[Workspace, User] | None:
+def _key_parts(request: Request, kind: str) -> tuple[str, str, str]:
+    """(key, workspace id, user id) from a key of this kind, or three empty strings."""
     auth = request.headers.get("authorization", "").strip()
     key = auth[7:].strip() if auth.lower().startswith("bearer ") else auth
     parts = key.split(".")
-    if len(parts) != 4 or parts[0] != "aks" or len(key) > 200:
-        return None
-    _, wid, uid, _secret = parts
-    row = db.get(ApplyPref, (wid, uid))
-    if not row or not (row.data or {}).get("shareKey") or not safe_eq(row.data["shareKey"], hash_token(key)):
-        return None
+    if len(parts) != 4 or parts[0] != kind or len(key) > 200:
+        return "", "", ""
+    return key, parts[1], parts[2]
+
+
+def _still_in(db: Session, wid: str, uid: str) -> tuple[Workspace, User] | None:
     member = db.scalar(select(Membership).where(Membership.workspace_id == wid, Membership.user_id == uid))
     ws, user = db.get(Workspace, wid), db.get(User, uid)
     if not member or member.suspended_at or not ws or not user or user.disabled or store.ROLE_RANK.get(member.role) is None:
         return None
     return ws, user
+
+
+def _key_owner(request: Request, db: Session) -> tuple[Workspace, User] | None:
+    key, wid, uid = _key_parts(request, "aks")
+    row = db.get(ApplyPref, (wid, uid)) if key else None
+    if not row or not (row.data or {}).get("shareKey") or not safe_eq(row.data["shareKey"], hash_token(key)):
+        return None
+    return _still_in(db, wid, uid)
 
 
 @phone.post("/api/share", response_class=PlainTextResponse)
@@ -240,6 +249,62 @@ def from_phone(request: Request, data: bytes = Depends(raw_body), db: Session = 
     except ValueError as e:
         return PlainTextResponse(str(e), status_code=422)
     return PlainTextResponse("Sent to Aiki. It is being read now.")
+
+
+class InboxIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s<>]+@[^@\s<>]+$")
+
+
+class MailIn(BaseModel):
+    id: str = Field(min_length=4, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    sender: str = Field("", max_length=300)
+    subject: str = Field("", max_length=500)
+    date: str = Field("", max_length=100)
+    text: str = Field("", max_length=4000)
+
+
+class MailBatch(BaseModel):
+    emails: list[MailIn] = Field(max_length=30)
+
+
+@router.post("/inbox-script")
+def inbox_script(request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """The reply-check script, with a one-time code, and the settings file that keeps it read-only."""
+    ratelimit.limit(request, "apply_inbox", 20, 3600, c.user.id)
+    script = mailbridge.new_code(db, c.ws.id, c.user.id)
+    db.commit()
+    return {"script": script, "manifest": mailbridge.MANIFEST}
+
+
+@router.delete("/inboxes")
+def drop_inboxes(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    svc.set_pref(db, c.ws.id, c.user.id, inboxes=[], mailCode=None)
+    db.commit()
+    return {"ok": True}
+
+
+@phone.post("/api/mail-in/connect")
+def inbox_connect(body: InboxIn, request: Request, db: Session = Depends(get_db)):
+    ratelimit.limit(request, "apply_connect", 20, 3600)
+    code, wid, uid = _key_parts(request, "akc")
+    key = mailbridge.connect(db, wid, uid, code, body.email.lower()) if code and _still_in(db, wid, uid) else None
+    if not key:
+        raise err(401, "bad_code", "That code has been used or is too old. Copy the script from Aiki again.")
+    db.commit()
+    return {"key": key}
+
+
+@phone.post("/api/mail-in")
+def mail_in(body: MailBatch, request: Request, db: Session = Depends(get_db)):
+    ratelimit.limit(request, "apply_mail_in", 120, 3600)
+    key, wid, uid = _key_parts(request, "akm")
+    if not key or not _still_in(db, wid, uid) or not mailbridge.seen(db, wid, uid, key):
+        raise err(401, "bad_key", "Aiki did not accept this inbox. Connect it again from Applications, Reply tracking.")
+    db.commit()
+    mail = [{"id": m.id, "from": m.sender, "subject": m.subject, "date": m.date, "text": m.text[:2500]} for m in body.emails]
+    if mail:
+        runtime.background(svc.POOL, applymail.take, wid, uid, mail)
+    return {"ok": True}
 
 
 @router.post("/page")

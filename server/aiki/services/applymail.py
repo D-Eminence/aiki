@@ -1,6 +1,6 @@
 """Replies to applications that were sent: looks in the Gmail chosen for each side and notes what came back.
 
-Reading needs GOOGLE_READ_ACCESS=true. Email is only read and classified: nothing is sent, opened or acted on, and the
+Gmail is read either by this server (needs GOOGLE_READ_ACCESS=true) or by the person's own script (see mailbridge). Email is only read and classified: nothing is sent, opened or acted on, and the
 text of a message can never change anything except the note shown against an application.
 """
 from __future__ import annotations
@@ -125,36 +125,91 @@ def check(ws_id: str, user_id: str) -> int:
                 problem = str((e.detail or {}).get("message", "You have reached today's limit."))
                 break
             emails = {m["id"]: m for m in mail}
-            ids = {a["id"] for a in apps}
-            with session_scope() as db:
-                for x in found:
-                    m = emails.get(x.get("email_id"))
-                    if not m or x.get("application_id") not in ids:
-                        continue
-                    item = db.get(ApplyItem, x["application_id"], with_for_update=True)
-                    if not item or any(r.get("id") == m["id"] for r in item.replies or []):
-                        continue
-                    kind = x.get("kind") if x.get("kind") in KINDS else "other"
-                    due = str(x.get("due") or "")
-                    reply = {"id": m["id"], "kind": kind, "summary": str(x.get("summary") or "")[:400], "from": m.get("from", "")[:200],
-                             "subject": m.get("subject", "")[:300], "date": m.get("date", "")[:60],
-                             "due": due if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due) else ""}
-                    item.replies = [reply, *(item.replies or [])][:20]
-                    item.updated_at = utcnow()
-                    news.append((item.title, kind, reply["summary"]))
+            news += _record(emails, {a["id"] for a in apps}, found)
             done += list(emails)
-        with session_scope() as db:
-            row = svc.prefs_row(db, ws_id, user_id)
-            data = row.data or {}
-            row.data = {**data, "seenMail": [*(data.get("seenMail") or []), *done][-600:], "mailCheckedAt": utcnow().isoformat(), "mailProblem": problem}
+        _remember(ws_id, user_id, done, problem)
     except Exception:  # noqa: BLE001
         log.exception("checking replies failed")
         return 0
-    if news:
-        title, kind, summary = news[0]
-        more = f" (+{len(news) - 1} more)" if len(news) > 1 else ""
-        push.notify([user_id], f"{LABEL[kind]}: {title}{more}"[:110], summary, "/?app=1#/applications", tag="applications-reply")
+    _tell(user_id, news)
     return len(news)
+
+
+def _record(emails: dict[str, dict], ids: set[str], found: list[dict]) -> list[tuple[str, str, str]]:
+    """Notes each matched email against its application. Returns what is new."""
+    news: list[tuple[str, str, str]] = []
+    with session_scope() as db:
+        for x in found:
+            m = emails.get(x.get("email_id"))
+            if not m or x.get("application_id") not in ids:
+                continue
+            item = db.get(ApplyItem, x["application_id"], with_for_update=True)
+            if not item or any(r.get("id") == m["id"] for r in item.replies or []):
+                continue
+            kind = x.get("kind") if x.get("kind") in KINDS else "other"
+            due = str(x.get("due") or "")
+            reply = {"id": m["id"], "kind": kind, "summary": str(x.get("summary") or "")[:400], "from": m.get("from", "")[:200],
+                     "subject": m.get("subject", "")[:300], "date": m.get("date", "")[:60],
+                     "due": due if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due) else ""}
+            item.replies = [reply, *(item.replies or [])][:20]
+            item.updated_at = utcnow()
+            news.append((item.title, kind, reply["summary"]))
+    return news
+
+
+def _remember(ws_id: str, user_id: str, done: list[str], problem: str) -> None:
+    with session_scope() as db:
+        row = svc.prefs_row(db, ws_id, user_id)
+        data = row.data or {}
+        row.data = {**data, "seenMail": [*(data.get("seenMail") or []), *done][-600:], "mailCheckedAt": utcnow().isoformat(), "mailProblem": problem}
+
+
+def _tell(user_id: str, news: list[tuple[str, str, str]]) -> None:
+    if not news:
+        return
+    title, kind, summary = news[0]
+    more = f" (+{len(news) - 1} more)" if len(news) > 1 else ""
+    push.notify([user_id], f"{LABEL[kind]}: {title}{more}"[:110], summary, "/?app=1#/applications", tag="applications-reply")
+
+
+def take(ws_id: str, user_id: str, mail: list[dict]) -> int:
+    """Email handed in by the person's own script: matched against everything they have sent and are still waiting on."""
+    try:
+        with session_scope() as db:
+            ws, user = db.get(Workspace, ws_id), db.get(User, user_id)
+            if not ws or not user or user.disabled:
+                return 0
+            data = svc.prefs_row(db, ws_id, user_id).data or {}
+            seen = set(data.get("seenMail") or [])
+            key, own, model = agent.key_for(ws), plans.has_own_key(ws), agent.model_for(ws)
+            # one inbox gets replies about anything the person sent, so look in every workspace they can still open
+            sent = db.scalars(select(ApplyItem)
+                              .join(Membership, (Membership.workspace_id == ApplyItem.workspace_id) & (Membership.user_id == ApplyItem.user_id))
+                              .where(ApplyItem.user_id == user_id, Membership.suspended_at.is_(None), ApplyItem.status == "submitted",
+                                     ApplyItem.submitted_at >= utcnow() - FOLLOW_FOR)).all()
+            apps = [{"id": i.id, "title": i.title, "link": i.url[:200], "sent": i.submitted_at.strftime("%Y-%m-%d")} for i in sent]
+        mail = [m for m in mail if m["id"] not in seen]
+        if not key or not apps or not mail:
+            return 0
+        try:
+            with session_scope() as db:
+                ws = db.get(Workspace, ws_id)
+                plans.check_actions(db, ws)
+                plans.bump_usage(db, ws, 1)
+            found = match(key, own, model, apps, mail)
+        except agent.AgentError as e:
+            _remember(ws_id, user_id, [], e.friendly)
+            return 0
+        except HTTPException as e:
+            _remember(ws_id, user_id, [], str((e.detail or {}).get("message", "You have reached today's limit.")))
+            return 0
+        news = _record({m["id"]: m for m in mail}, {a["id"] for a in apps}, found)
+        _remember(ws_id, user_id, [m["id"] for m in mail], "")
+        _tell(user_id, news)
+        return len(news)
+    except Exception:  # noqa: BLE001
+        log.exception("taking in replies failed")
+        return 0
 
 
 def start_check(ws_id: str, user_id: str) -> None:
