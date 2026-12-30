@@ -36,6 +36,10 @@ script = page.evaluate('navigator.clipboard.readText()')
 t.ok("const AIKI = '" + BASE + "'" in script and "const CODE = 'akc." in script, 'the script carries this address and a one-time code')
 page.click('button:has-text("Copy the settings file")'); page.wait_for_timeout(600)
 t.ok('gmail.readonly' in page.evaluate('navigator.clipboard.readText()'), 'the settings file asks for read-only')
+page.click('button:has-text("Copy the script")'); page.wait_for_timeout(900)
+again = page.evaluate('navigator.clipboard.readText()')
+t.ok(again.split("const CODE = '")[1][:60] != script.split("const CODE = '")[1][:60], 'the next inbox gets its own code without reopening the box')
+script = again
 page.click('button:has-text("Done")')
 with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
     f.write(GOOGLE + script + "\nconnect(); checkReplies(); console.log(JSON.stringify(triggers));")
