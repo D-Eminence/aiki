@@ -165,6 +165,7 @@ Rules:
 - Use only the saved facts and what the form itself says. Never invent a name, number, date, amount of money, user count, partner, award, registration or link. If an answer needs something the facts do not hold, leave that field out and add a question for the applicant.
 - For open questions (motivation, problem, solution, traction and so on), write plain, specific first-person English built from the facts. Answer exactly what is asked and stay inside any stated word or character limit. If the facts are too thin for a strong answer, ask for what is missing.
 - Copy choices exactly as the options are written.
+- Make every open answer unmistakably this applicant's: "we" and "our" for an organisation, "I" for a person, never "the applicant". No stock grant phrases, and no words such as innovative, robust or world-class without the proof beside them: name the number, place, date or result instead. If another organisation could put its name to a sentence, rewrite it from the facts or leave it out. Write each answer for this call and its question rather than pasting a saved paragraph whole. If a saved fact describes how they write, write that way.
 - Never answer declarations, consents or agreements. Leave file uploads alone.
 - Ask as few questions as you can. Make each one short, plain and useful for later forms too, and list the field ids it would fill.
 - Give a fact only to a field that really asks for it.
