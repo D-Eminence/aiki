@@ -17,7 +17,7 @@ from ..deps import ACCESS_COOKIE, ACCESS_TTL, REFRESH_COOKIE, current_user, err
 from ..models import AuthSession, EmailToken, Invitation, Membership, User, Workspace, utcnow
 from ..security import (hash_password, hash_token, needs_rehash, new_code, password_problem, random_token, safe_eq, sign,
                         verify_password)
-from ..services import access, mailer, store
+from ..services import access, mailer, store, usage
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s.]{2,}$")
@@ -198,6 +198,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         u.password_hash = hash_password(body.password)
     s, secret = new_session(db, u, request)
     u.last_login_at = utcnow()
+    usage.seen(u.id, "signin")
     out = {"user": user_out(db, u)}
     db.commit()
     set_cookies(response, s, secret, u.id)
@@ -324,15 +325,19 @@ class EmailIn(BaseModel):
     email: str
 
 
+class ForgotIn(EmailIn):
+    admin: bool = False   # asked from the /admin sign-in: the link should lead back there
+
+
 @router.post("/forgot")
-def forgot(body: EmailIn, request: Request, db: Session = Depends(get_db)):
+def forgot(body: ForgotIn, request: Request, db: Session = Depends(get_db)):
     ratelimit.limit(request, "forgot", 8, 3600)
     email = (body.email or "").strip().lower()
     u = db.scalar(select(User).where(User.email == email))
     if u and not u.disabled:
         tok = issue_email_token(db, u, "reset", 1)
         db.commit()
-        mailer.reset_password(u.email, u.name, tok)
+        mailer.reset_password(u.email, u.name, tok, admin=body.admin and email in get_settings().admin_set)
     return {"ok": True}  # same answer whether or not the account exists
 
 

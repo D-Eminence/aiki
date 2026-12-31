@@ -63,6 +63,9 @@ async function bootServer(cfg){
   const gerr=route.q.get('g'),joined=route.q.get('joined'),gnote=route.q.get('gnote');
   if(gerr||joined||gnote){history.replaceState(null,'',location.pathname+(me?'#/today':'#/'));route=parseHash()}
   if(me&&joined){try{localStorage.setItem('aiki.cur.'+me.user.id,joined)}catch(e){}}
+  /* a "choose a new password" link comes first, even on a device that is already signed in: opening the app would lose the link */
+  if(route.name==='reset'&&route.params[0]){ui.auth={mode:'login'};ui.authKey='';SRV.ready=false;renderGate();return}
+  if(me&&route.name==='verify'&&route.params[0]){try{await POST('/api/auth/verify',{token:route.params[0]});me.user.emailVerified=true;toast('Your email is confirmed.')}catch(e){toast(e.message,'err')}}
   if(me){
     let inv=null;
     if(route.name==='invite'&&route.params[0]){try{inv={...(await GET('/api/invites/'+encodeURIComponent(route.params[0]))),token:route.params[0]}}catch(e){toast(e.message,'err')}}

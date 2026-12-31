@@ -92,8 +92,8 @@ def verify_email(to: str, name: str, token: str, code: str | None = None):
                "<p>Or confirm with one click:</p>", ("Confirm email", url)))
 
 
-def reset_password(to: str, name: str, token: str):
-    url = link(f"/#/reset/{token}")
+def reset_password(to: str, name: str, token: str, admin: bool = False):
+    url = link(f"/admin#reset/{token}" if admin else f"/#/reset/{token}")
     send(to, "Reset your Aiki password", f"Hi {name or 'there'},\n\nUse this link to choose a new password:\n{url}\n\nIt works for 1 hour. If you did not ask for this, ignore this email.",
          _wrap("Reset your password", "<p>Use the button to choose a new password. The link works for 1 hour.</p>", ("Choose a new password", url)))
 

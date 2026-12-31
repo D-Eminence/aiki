@@ -169,9 +169,10 @@ def test_start_up_skips_alembic_when_the_database_is_already_current(monkeypatch
             c.execute(text("update alembic_version set version_num=:v"), {"v": ScriptDirectory.from_config(cfg).get_current_head()})
 
 
-def test_the_contact_address_is_an_admin_by_default_once_it_is_confirmed(client, signup):
-    """aikiworkflow@gmail.com is the default admin. Typing the address when signing up is not enough: it must be confirmed."""
-    assert get_settings().admin_set == {"aikiworkflow@gmail.com"}
+def test_nobody_is_an_admin_unless_set_and_the_address_must_be_confirmed(client, signup, monkeypatch):
+    """There is no built-in admin. Once one is set, typing the address when signing up is not enough: it must be confirmed."""
+    assert get_settings().admin_set == set() and client.get("/admin").status_code == 404
+    monkeypatch.setattr(get_settings(), "admin_emails", "aikiworkflow@gmail.com")
     me = signup("AikiWorkflow@gmail.com")
     assert client.get("/admin").status_code == 200
     assert me.c.get("/api/admin/overview").status_code == 404  # signed in with the address, but never proved it is theirs
@@ -180,9 +181,10 @@ def test_the_contact_address_is_an_admin_by_default_once_it_is_confirmed(client,
     assert other.c.get("/api/admin/overview").status_code == 404
 
 
-def test_resetting_the_password_through_the_emailed_link_confirms_the_address_and_opens_admin(client, signup):
+def test_resetting_the_password_through_the_emailed_link_confirms_the_address_and_opens_admin(client, signup, monkeypatch):
     from aiki.services import mailer
     from fastapi.testclient import TestClient
+    monkeypatch.setattr(get_settings(), "admin_emails", "aikiworkflow@gmail.com")
     me = signup("aikiworkflow@gmail.com")
     assert me.c.get("/api/admin/overview").status_code == 404  # not confirmed yet
     c = TestClient(client.app, headers={"X-Requested-With": "aiki-web"})

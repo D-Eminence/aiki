@@ -62,6 +62,8 @@ def _clean(monkeypatch):
         names = [r[0] for r in c.execute(text("select tablename from pg_tables where schemaname='public' and tablename<>'alembic_version'"))]
         c.execute(text("truncate " + ", ".join(names) + " restart identity cascade"))
     ratelimit.reset()
+    from aiki.services import usage
+    usage.reset()   # counts still in memory belong to the previous test
     mailer.OUTBOX.clear()
     reset_storage()
     import shutil

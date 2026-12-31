@@ -137,6 +137,8 @@ def housekeeping() -> dict:
     try:
         out["rateHits"] = ratelimit.cleanup()
         with session_scope() as db:
+            from . import usage
+            usage.cleanup(db)
             out["uploadChunks"] = db.execute(delete(UploadChunk).where(UploadChunk.created_at < utcnow() - timedelta(days=1))).rowcount or 0
     except Exception:  # noqa: BLE001
         log.exception("housekeeping failed")

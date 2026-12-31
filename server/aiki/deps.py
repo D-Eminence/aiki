@@ -11,7 +11,7 @@ from .config import get_settings
 from .db import get_db
 from .models import AuthSession, Membership, User, Workspace, utcnow
 from .security import unsign
-from .services import access, store
+from .services import access, store, usage
 
 ACCESS_COOKIE = "aiki_at"
 REFRESH_COOKIE = "aiki_rt"
@@ -48,6 +48,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
         s.last_used_at = utcnow()
         db.commit()
     request.state.session_id = s.id
+    request.state.user_id = u.id
+    usage.opened(u.id)
     access.remember(u, everyone)
     access.gate(u, request)   # a part switched off for them, or for everybody
     return u

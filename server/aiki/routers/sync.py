@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
@@ -13,7 +14,7 @@ from .. import ratelimit, runtime
 from ..db import get_db, session_scope
 from ..deps import Ctx, current_user, err, workspace_ctx
 from ..models import Membership, Workspace
-from ..services import bus, files, store
+from ..services import access, bus, files, store, usage
 from ..services import push as webpush
 
 router = APIRouter(prefix="/api/w/{wid}", tags=["sync"])
@@ -29,6 +30,9 @@ def push(body: PushIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Se
     if len(body.ops) > 200:
         raise err(413, "too_many", "Too many changes in one request.")
     res = store.apply_ops(db, c.ws, c.user, c.role, body.ops)
+    for part, n in Counter(access.KIND_PARTS.get(o.get("k")) for o in res["applied"]).items():
+        if part in usage.SYNCED:
+            usage.seen(c.user.id, part, n)
     purge = res.pop("purge", [])
     notices = res.pop("notices", [])
     cursor = c.ws.change_seq

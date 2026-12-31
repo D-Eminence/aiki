@@ -4,7 +4,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, false, true
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, false, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -68,6 +68,42 @@ class AppSetting(Base):
     __tablename__ = "app_settings"
     key: Mapped[str] = mapped_column(String(32), primary_key=True)
     value: Mapped[object] = mapped_column(JSONType)
+
+
+class UseDay(Base):
+    """For the /admin numbers: on this day this person used this part of Aiki this many times. Counts only, never content."""
+    __tablename__ = "use_days"
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    feature: Mapped[str] = mapped_column(String(24), primary_key=True)
+    n: Mapped[int] = mapped_column(Integer, default=0)
+    last_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+
+
+class ApiHour(Base):
+    """How many requests a route answered in one hour, and how fast (b0..b8 count them by speed)."""
+    __tablename__ = "api_hours"
+    hour: Mapped[str] = mapped_column(String(13), primary_key=True)
+    route: Mapped[str] = mapped_column(String(120), primary_key=True)
+    n: Mapped[int] = mapped_column(Integer, default=0)
+    errors: Mapped[int] = mapped_column(Integer, default=0)
+    ms_total: Mapped[float] = mapped_column(Float, default=0)
+    ms_max: Mapped[float] = mapped_column(Float, default=0)
+    b0: Mapped[int] = mapped_column(Integer, default=0)
+    b1: Mapped[int] = mapped_column(Integer, default=0)
+    b2: Mapped[int] = mapped_column(Integer, default=0)
+    b3: Mapped[int] = mapped_column(Integer, default=0)
+    b4: Mapped[int] = mapped_column(Integer, default=0)
+    b5: Mapped[int] = mapped_column(Integer, default=0)
+    b6: Mapped[int] = mapped_column(Integer, default=0)
+    b7: Mapped[int] = mapped_column(Integer, default=0)
+    b8: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class UptimeSlot(Base):
+    """A five-minute stretch in which the scheduled check reached the server."""
+    __tablename__ = "uptime_slots"
+    slot: Mapped[str] = mapped_column(String(16), primary_key=True)
 
 
 class AuthSession(Base):

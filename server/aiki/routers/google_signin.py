@@ -18,7 +18,7 @@ from ..db import get_db
 from ..deps import current_user
 from ..models import AuthSession, EmailToken, Invitation, User, utcnow
 from ..security import hash_password, hash_token, random_token, safe_eq, sign, unsign
-from ..services import access, google, store
+from ..services import access, google, store, usage
 from .auth import _accept, _valid_tz, new_session, set_cookies
 
 log = logging.getLogger("aiki.google_signin")
@@ -141,6 +141,7 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "",
 
     sess, secret = new_session(db, u, request)
     u.last_login_at = utcnow()
+    usage.seen(u.id, "signin")
     wid = inv.workspace_id if inv else None
     db.commit()
     if joined:

@@ -232,6 +232,7 @@ function serverManageDialog(a,c){
    actions:[{label:'Disconnect',kind:'danger',fn:async()=>{try{await DEL(WU('/apps/'+a.id));await Sync.pull();toast(a.name+' disconnected');rerender()}catch(e){errToast(e);return false}}},{label:redo?'Reconnect':'Done',kind:redo?'primary':'secondary',fn:()=>{if(redo){setTimeout(()=>serverConnectDialog(a),50)}}}]})}
 async function handleReturnParams(){
   if(!SRV.on||!SRV.ready)return;
+  if(route.name==='reset'&&route.params[0]){location.reload();return}   // a reset link opened in a tab that is already running
   const q=route.q,sp=new URLSearchParams(location.search);
   const pending=()=>{try{return sessionStorage.getItem('aiki.connectWs')}catch(e){return null}};
   if(route.name==='apps'&&(q.get('connected')||q.get('error'))){

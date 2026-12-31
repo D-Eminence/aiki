@@ -15,7 +15,7 @@ from .. import ratelimit
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user, err
-from ..models import ApplyFact, ApplyItem, ApplyPref, AuthSession, Connection, Entity, Membership, StoredFile, User, Workspace
+from ..models import ApplyFact, ApplyItem, ApplyPref, AuthSession, Connection, Entity, Membership, StoredFile, UseDay, User, Workspace
 from ..security import verify_password
 from ..services import google, store
 from ..services.storage import get_storage
@@ -140,6 +140,15 @@ def delete_account(body: DeleteIn, request: Request, response_: None = None, u: 
         if body.confirm != "DELETE":
             raise err(422, "confirm", "Type DELETE to confirm.")
         need_fresh_session(request, db, "delete your account")
+    erase(db, u)
+    from fastapi.responses import JSONResponse
+    r = JSONResponse({"ok": True})
+    clear_cookies(r)
+    return r
+
+
+def erase(db: Session, u: User) -> None:
+    """Delete a person for good: their own workspaces, their private items elsewhere, their connections and sessions. Commits."""
     for ws in db.scalars(select(Workspace).where(Workspace.owner_id == u.id)).all():
         purge_workspace(db, ws)
     db.flush()
@@ -166,9 +175,6 @@ def delete_account(body: DeleteIn, request: Request, response_: None = None, u: 
     for table in (ApplyItem, ApplyFact, ApplyPref):
         db.execute(delete(table).where(table.user_id == u.id))
     db.execute(delete(AuthSession).where(AuthSession.user_id == u.id))
+    db.execute(delete(UseDay).where(UseDay.user_id == u.id))
     db.delete(u)
     db.commit()
-    from fastapi.responses import JSONResponse
-    r = JSONResponse({"ok": True})
-    clear_cookies(r)
-    return r

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Request
 
 from ..config import get_settings
 from ..deps import err
-from ..services import scheduler
+from ..services import scheduler, usage
 
 router = APIRouter(prefix="/api/internal", tags=["internal"])
 
@@ -29,6 +29,7 @@ def _authorised(request: Request) -> bool:
 def tick(request: Request):
     if not _authorised(request):
         raise err(401, "unauthorised", "Not allowed.")
+    usage.beat()   # the server and its database answered: these five minutes were up
     out = scheduler.tick()
     out.update(scheduler.housekeeping())
     return {"ok": True, **out}

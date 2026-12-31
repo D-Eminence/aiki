@@ -148,7 +148,7 @@ All settings are environment variables (see `.env.example` for the full list wit
 | `ANTHROPIC_API_KEY` | The platform's Claude key. Optional: without it, each workspace can add its own key in Settings |
 | `DEFAULT_MODEL` | Model used when a workspace does not choose one. Default `claude-sonnet-5-6` |
 | `AI_EFFORT` | How hard Claude Opus, Sonnet and Fable 5 models think before answering: `low`, `medium`, `high`, `xhigh` (default) or `max`. Higher gives better answers, takes longer and costs more |
-| `ADMIN_EMAILS` | Who may open `/admin` (comma-separated emails). Default `aikiworkflow@gmail.com`; set it to an empty value to switch `/admin` off (it then answers 404). The person must be signed in with that address and have confirmed it: Google sign-in, the email code, or the password reset link sent to it. See "Admin dashboard and speed" below |
+| `ADMIN_EMAILS` | Who may use `/admin` (comma-separated emails). Empty by default, so `/admin` answers 404 until you set it. `/admin` has its own sign-in (no sign-up) with password reset; the account must have confirmed its address: Google sign-in, the email code, or the password reset link sent to it. See "Admin dashboard and speed" below |
 | `LEGAL_NAME`, `LEGAL_CONTACT_EMAIL` | Who runs the service, and the contact address, shown on the `/about`, `/privacy` and `/terms` pages. Defaults `AIKI WORKSPACE` and `aikiworkflow@gmail.com`: set your own if you run your own copy |
 | `LANDING_PAGE` | `true` (default) = people who are not signed in see a welcome page at `/`; `/?app=1` always opens the app. `false` = `/` opens the app, as before |
 | `PWA` | `true` (default) = people can install Aiki on a phone or computer and open it with no connection. `false` = switches it off and clears it from devices that already have it |
@@ -450,12 +450,18 @@ browser test signs a device up against a pretend push service. A reminder is onl
 
 ## Admin dashboard and speed
 
-**`/admin`** shows how Aiki is doing: people, sign-ups per day, active people, workspaces by plan, calls and chat activity, helper actions,
-Google connections (including any still holding an old wider permission), the database round trip, whether the database is up to date,
-which settings are on, and how long requests take. It shows counts, never what people wrote or stored, never a token or key, and
-emails in the recent sign-ups list are masked. Only the addresses in `ADMIN_EMAILS` (default `aikiworkflow@gmail.com`) get in, and only once the address is confirmed; anyone else, signed in or not, gets
-"Not found". To open it: sign in with "Continue with Google", or create the account with that address and use "Forgot password" (the emailed link confirms the address). The page itself is fixed and holds no data; the numbers come from `/api/admin/overview`, which checks who is asking.
-The speed table covers the server instance that answered, and on Vercel every instance has its own numbers.
+**`/admin`** is for the people who run Aiki. It has its own sign-in (no sign-up) with "Forgot password?", and three tabs:
+
+- **Overview**: people, active now / today / this week / this month, sign-ups, active and signed-in people by day, week and month, what people
+  do most, uptime, API response times and error rate.
+- **People**: newest first, search by name or email; switch parts of Aiki off for one person or for everybody, block, or delete an account.
+- **System**: the database round trip and migration, which settings are on, content counts, and the speed table for the answering instance.
+
+It shows counts, names and email addresses, never what people wrote or stored, never a token or key. Only the addresses in `ADMIN_EMAILS`
+get in, and only once the address is confirmed. Active people and usage are counted from the day this was deployed (`use_days`: person, day,
+part of Aiki, how often; `api_hours`: route, hour, speed; `uptime_slots`). Counts are written after a response is sent, and old ones are
+removed by the scheduled tick. Uptime is the share of five-minute periods in which `/api/internal/tick` was answered, so it needs the cron
+job; for an outside view add an external monitor on `/healthz`.
 
 **Speed.** Every API answer has a `Server-Timing` header (browser Network tab, Timing) with the time spent and the number of database
 queries. Each query is one round trip to the database, so when the database is far from the server the number of queries is what

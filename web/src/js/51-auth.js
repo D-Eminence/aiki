@@ -90,7 +90,9 @@ A.authForgot=async f=>{
 A.authReset=async f=>{
   const v=readForm(f),a=ui.auth;if((v.au_p||'').length<8){setAuth({err:'Use at least 8 characters for your password.'});return}
   const done=busyBtn(f,'Saving…');
-  try{await POST('/api/auth/reset',{token:a.token,password:v.au_p});history.replaceState(null,'',location.pathname+'#/');route=parseHash();ui.authKey='';setAuth({mode:'login',err:'',msg:'Your password is changed. Sign in with the new one.'})}
+  try{await POST('/api/auth/reset',{token:a.token,password:v.au_p});
+    try{await POST('/api/auth/logout',{});if(typeof markIn==='function')markIn(false)}catch(_){}   // whoever was signed in here, start again with the new password
+    history.replaceState(null,'',location.pathname+'#/');route=parseHash();ui.authKey='';setAuth({mode:'login',err:'',msg:'Your password is changed. Sign in with the new one.'})}
   catch(e){done();setAuth({err:e.message})}};
 A.authResend=async f=>{const v=readForm(f);const done=busyBtn(f,'Sending…');try{await POST('/api/auth/resend',{email:v.email});setAuth({mode:'verify_pending',email:v.email,err:'',msg:'If that account needs confirming, a new code and link are on their way.'})}catch(e){done();setAuth({err:e.message})}};
 A.authResendNow=async()=>{try{await POST('/api/auth/resend',{email:ui.auth.email});setAuth({msg:'A new code is on its way. Use the newest email.',err:''})}catch(e){setAuth({err:e.message,msg:''})}};

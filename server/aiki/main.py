@@ -210,7 +210,21 @@ def create_app() -> FastAPI:
     async def val_exc(request: Request, exc: RequestValidationError):
         return JSONResponse({"error": {"code": "invalid", "message": "Some of that was not valid. Check what you entered."}}, status_code=422)
 
-    from . import metrics
+    from . import metrics, runtime
+    from .services import usage
+
+    def count_for_admin(request: Request, route: str, ms: float, status: int):
+        """The numbers on the /admin page. Gathered in memory; written after the answer has gone out."""
+        path = request.url.path
+        if not path.startswith("/api/") or path.startswith(("/api/admin", "/api/internal")) or route in ("(no route)", "/api/{rest:path}") or route.endswith("/events"):
+            return
+        key = request.method + " " + route
+        usage.answered(key, ms, status)
+        uid = getattr(request.state, "user_id", None)
+        if uid and status < 400 and key in usage.ACTIONS:
+            usage.seen(uid, usage.ACTIONS[key])
+        if s.env != "test" and usage.due():
+            runtime.background(usage.POOL, usage.flush)
 
     @app.middleware("http")
     async def headers(request: Request, call_next):
@@ -220,6 +234,7 @@ def create_app() -> FastAPI:
         ms = (time.perf_counter() - t0) * 1000
         route = getattr(request.scope.get("route"), "path", None) or ("/" if request.url.path == "/" else "(no route)")
         metrics.record(request.method + " " + route, ms, resp.status_code, stats)
+        count_for_admin(request, route, ms, resp.status_code)
         resp.headers["Server-Timing"] = metrics.header(ms, stats)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
