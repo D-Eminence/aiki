@@ -39,12 +39,13 @@ function attItems(t0=now()){
     if(!mine&&!shared)continue;
     if(t.status==='review')continue;  // handed in: it is waiting on the reviewer, not on you
     const given=mine&&needsReview(t),self=mine&&!given,at=t.due?attEndOfDay(t.due,tz):null,left=at==null?null:at-t0;
-    if(self&&(at==null||left>2*DAY||-left>2*DAY))continue;  // your own to-dos only count when they are close, or just missed
+    if(self&&!t.application&&(at==null||left>2*DAY||-left>2*DAY))continue;  // your own to-dos only count when they are close, or just missed
+    if(t.application&&at==null)continue;  // an application counts down from the day it has a closing date
     const kind=given?'work':self?'self':'shared',by=given?assignerOf(t):null;
     add({key:'w'+t.id,kind:'work',icon:'todo',id:t.id,act:'openTodo',title:t.title,at,left,
-      sub:`${t.key} · ${given?'from '+(by?(by.id==='me'?'you':by.name):'someone'):self?'your own to-do':'for everyone'}`,
-      sev:left==null?'ok':sevOf(left),pen:left==null||kind==='shared'?'':attPenalty(kind==='self'?'self':'work',left<=0,!!t.penLate)+(given&&t.penalty?` ${left<=0?'The penalty set on it':'The person who gave it also set'}: ${penText(t.penalty)}.`:''),
-      penShort:kind==='shared'?'':attPenShort(kind==='self'?'self':'work')+(given&&t.penalty?' · '+penText(t.penalty):''),recorded:!!t.penLate,nodl:left==null})}
+      sub:`${t.key} · ${t.application?'application':given?'from '+(by?(by.id==='me'?'you':by.name):'someone'):self?'your own to-do':'for everyone'}`,
+      sev:left==null?'ok':sevOf(left),pen:left==null||kind==='shared'||t.application?'':attPenalty(kind==='self'?'self':'work',left<=0,!!t.penLate)+(given&&t.penalty?` ${left<=0?'The penalty set on it':'The person who gave it also set'}: ${penText(t.penalty)}.`:''),
+      penShort:kind==='shared'||t.application?'':attPenShort(kind==='self'?'self':'work')+(given&&t.penalty?' · '+penText(t.penalty):''),recorded:!!t.penLate,nodl:left==null})}
   for(const t of reviewQueue())add({key:'r'+t.id,kind:'review',icon:'star',id:t.id,act:'openReviewFor',title:'Review: '+t.title,sev:'soon',
     sub:`${(assigneeOf(t.assignee)||{}).name||'Someone'} handed it in ${ago(t.submittedAt||t.updated)}`,btn:'Review'});
   for(const p of policiesToAgree()){

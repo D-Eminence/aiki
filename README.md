@@ -438,6 +438,10 @@ What arrives, always at once: a new team chat message, work given to you, a meet
 - an **afternoon nudge** (about 3 PM) if work due today, overdue, or waiting for your review is still open;
 - a heads-up **an hour before** and **10 minutes before** a meeting you are invited to;
 - **chat you have not read** after 10 minutes (one reminder an hour at most, however many rooms).
+- **application deadlines**: a week, three days and one day before, and on the day.
+
+An application that is waiting on the person (questions to answer, ready to check, to fill in by hand, or a reply that asks for something by a date) is put on their to-do list by itself
+(`services/apptodos.py`), with a countdown. It follows the application, is ticked off once it is marked submitted, and is private to that person, admins included. Missing one costs no streak.
 
 Each reminder is recorded (`push_sent`) before it is sent, so it goes out once even with several servers or a late tick. People switch reminders off as a whole or one kind at a time
 (`notif.remind`, `remindDigest`, `remindWork`, `remindMeet`, `remindChat`), the main *Notifications* switch turns everything off, and quiet hours (10 PM to 7 AM) still apply.

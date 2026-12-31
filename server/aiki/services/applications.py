@@ -282,11 +282,14 @@ def draft(item_id: str) -> None:
         if not item or item.status in ("submitted", "skipped"):
             return
         started = (item.scope, item.url)
+        owner = (item.workspace_id, item.user_id)
     try:
         _draft(item_id, started)
     except Exception:  # noqa: BLE001
         log.exception("drafting %s failed", item_id)
         _finish(item_id, started, status="error", note="Something went wrong while drafting this. Press Try again.")
+    from . import apptodos
+    apptodos.sync_and_tell(*owner)   # if it now waits on the person, it goes on their to-do list straight away
 
 
 def _finish(item_id: str, started: tuple[str, str], **changes) -> None:

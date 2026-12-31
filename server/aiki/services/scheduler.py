@@ -115,10 +115,11 @@ def tick() -> dict:
     except Exception:  # noqa: BLE001
         log.exception("reminders failed")
     try:
-        from . import applications, applymail, zoho
+        from . import applications, applymail, apptodos, zoho
         out["applications"] = applications.tick()   # daily search for new calls, and drafts still waiting
         out["replies"] = applymail.tick()   # answers to sent applications, from the Gmail chosen for them
         out["zoho"] = zoho.tick()           # and from a connected Zoho mailbox
+        out["todos"] = apptodos.tick()      # what is waiting on the person goes on their to-do list
     except Exception:  # noqa: BLE001
         log.exception("applications tick failed")
     return out

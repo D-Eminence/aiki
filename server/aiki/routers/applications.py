@@ -16,7 +16,7 @@ from ..deps import Ctx, err, workspace_ctx
 from ..models import ApplyFact, ApplyItem, ApplyPref, Membership, User, Workspace, utcnow
 from ..security import hash_token, random_token, safe_eq
 from ..services import applications as svc
-from ..services import applyforms, applymail, applyshare, google, mailbridge, plans, store, zoho
+from ..services import applyforms, applymail, applyshare, apptodos, google, mailbridge, plans, store, zoho
 
 router = APIRouter(prefix="/api/w/{wid}/applications", tags=["applications"])
 
@@ -444,6 +444,7 @@ def change(item_id: str, body: ItemIn, request: Request, c: Ctx = Depends(worksp
         item.status, item.note, item.submitted_at = "working", "", None
     item.updated_at = utcnow()
     db.commit()
+    apptodos.sync_and_tell(c.ws.id, c.user.id, tell=False)
     if redraft:
         svc.start_draft(item_id)
     return {"ok": True}
@@ -490,6 +491,7 @@ def replies(item_id: str, body: RepliesIn, request: Request, c: Ctx = Depends(wo
     item.status = "working" if redraft else status
     item.updated_at = utcnow()
     db.commit()
+    apptodos.sync_and_tell(c.ws.id, c.user.id, tell=False)
     if redraft:
         svc.start_draft(item_id)
     return {"ok": True, "redrafting": redraft}
@@ -518,6 +520,7 @@ def redo(item_id: str, request: Request, c: Ctx = Depends(workspace_ctx), db: Se
 def remove(item_id: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
     db.delete(_item(db, c, item_id))
     db.commit()
+    apptodos.sync_and_tell(c.ws.id, c.user.id, tell=False)
     return {"ok": True}
 
 

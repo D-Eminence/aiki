@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select
@@ -199,6 +199,34 @@ def _daily_pass(db: Session, users: dict[str, User], member: dict[str, list[str]
             out.append((u.id, "Still on your list", " · ".join(parts), "/?app=1#/todos", "nudge", False))
 
 
+DEADLINE_DAYS = {0: "Today", 1: "Tomorrow", 3: "In 3 days", 7: "In a week"}
+
+
+def _deadline_pass(db: Session, users: dict[str, User], member: dict[str, list[str]], now: datetime, out: list) -> None:
+    """Application deadlines: a morning reminder a week, three days and one day before, and on the day."""
+    for uid, u in users.items():
+        loc = now.astimezone(_zone(u.tz))
+        wids = member.get(uid, [])
+        if not (MORNING[0] <= loc.hour < MORNING[1]) or not wids or not _opted(u, "remindWork"):
+            continue
+        rows = db.execute(select(Entity.data).where(Entity.workspace_id.in_(wids), Entity.kind == "todo", Entity.deleted.is_(False),
+                                                     Entity.created_by == uid, Entity.data["application"].as_string().is_not(None),
+                                                     Entity.data["status"].as_string().in_(OPEN))).scalars().all()
+        soon = []
+        for d in rows:
+            try:
+                left = (date.fromisoformat(str(d.get("due") or "")) - loc.date()).days
+            except ValueError:
+                continue
+            if left in DEADLINE_DAYS:
+                soon.append((left, str(d.get("title") or "")[:70]))
+        if not soon or not _claim(db, uid, f"apps:{loc.date().isoformat()}"):
+            continue
+        soon.sort()
+        body = " · ".join(f"{DEADLINE_DAYS[left]}: {title}" for left, title in soon[:3]) + (f" (+{len(soon) - 3} more)" if len(soon) > 3 else "")
+        out.append((uid, "Application deadline" + ("s" if len(soon) > 1 else ""), body, "/?app=1#/todos", "apps-due", soon[0][0] <= 1))
+
+
 def _label(db: Session, room: Room, uid: str) -> str:
     if room.kind == "channel":
         return "#" + room.name
@@ -266,7 +294,7 @@ def run(now: datetime | None = None, *, force: bool = False) -> dict:
             member: dict[str, list[str]] = {}
             for uid, wid in db.execute(select(Membership.user_id, Membership.workspace_id).where(Membership.user_id.in_(list(users)), Membership.suspended_at.is_(None))).all():
                 member.setdefault(uid, []).append(wid)
-            for step in (_meeting_pass, _daily_pass, _chat_pass):
+            for step in (_meeting_pass, _daily_pass, _deadline_pass, _chat_pass):
                 sp = db.begin_nested()
                 try:
                     if step is _meeting_pass:

@@ -46,7 +46,7 @@ PRIVATE_KINDS = {"chat", "msg", "inbox", "approval"}  # visible only to their ow
 SERVER_ONLY: dict[str, set[str]] = {
     "routine": {"runs", "next", "last", "lastError", "running"},
     "file": {"size", "mime", "blob", "text", "sha", "kind_locked", "todo", "policy", "doc", "docOf"},
-    "todo": {"assignedBy", "submittedAt", "firstSubmitted", "review", "doneAt", "penLate", "reworks"},
+    "todo": {"assignedBy", "submittedAt", "firstSubmitted", "review", "doneAt", "penLate", "reworks", "application", "appStage", "appDue"},
     "policy": {"penAt", "ver", "by", "at"},
     "poll": {"by", "at"},
     "doc": {"by", "at", "ver", "history", "upAt", "upBy"},
@@ -217,7 +217,7 @@ def track(e: Entity, ws: Workspace):
     if e.deleted:
         nxt = None
     elif e.kind == "todo":
-        if d.get("status") in ("todo", "progress", "blocked") and not d.get("penLate"):
+        if d.get("status") in ("todo", "progress", "blocked") and not d.get("penLate") and not d.get("application"):
             if needs_review(d):
                 nxt = deadline_ms(ws, d.get("due"))
             elif personal(d):  # only a deadline that was still ahead when it was set: a to-do made after its date is not punished
@@ -363,24 +363,28 @@ def on_todo(d: dict, created_by: str | None, uid: str) -> bool:
 
 
 def todo_visible(d: dict, created_by: str | None, uid: str, rank: int) -> bool:
+    if d.get("application"):   # made from a person's own applications (apptodos.py): theirs alone, admins included
+        return created_by == uid
     return rank >= 2 or on_todo(d, created_by, uid) or bool(d.get("everyone")) or bool(d.get("pinned"))
 
 
 def todo_editable(d: dict, created_by: str | None, uid: str, rank: int) -> bool:
+    if d.get("application"):
+        return created_by == uid
     return rank >= 2 or on_todo(d, created_by, uid) or bool(d.get("everyone"))
 
 
 def withheld(db: Session, ws_id: str, rows: list, uid: str, rank: int) -> set[str]:
     """Ids of the rows this person must not receive: other people's to-dos, the files attached to them, and what the workspace
     log says about them (it names the to-dos). Admins and owners are shown everything."""
-    if rank >= 2:
-        return set()
     todos = {e.id: e for e in rows if e.kind == "todo"}
     asked = {(e.data or {}).get("todo") for e in rows if e.kind == "file" and (e.data or {}).get("todo")} - set(todos)
     if asked:
         for t in db.execute(select(Entity).where(Entity.workspace_id == ws_id, Entity.kind == "todo", Entity.id.in_(asked))).scalars():
             todos[t.id] = t
     hidden = {i for i, t in todos.items() if not todo_visible(t.data or {}, t.created_by, uid, rank)}
+    if rank >= 2:   # admins see all work; only other people's application to-dos (and their files) stay theirs
+        return {e.id for e in rows if e.id in hidden or (e.kind == "file" and (e.data or {}).get("todo") in hidden)}
     out = {e.id for e in rows if e.id in hidden}
     for e in rows:
         if e.kind == "file" and (e.data or {}).get("todo") in hidden:
@@ -627,7 +631,8 @@ def delete_entity(db: Session, ws: Workspace, id: str, change: int | None = None
                                                     Entity.data["docOf"].as_string() == e.id)).scalars())
     for x in ids:
         x.deleted = True
-        x.data = {"id": x.id}
+        link = (x.data or {}).get("application") if x.kind == "todo" else None   # so apptodos.py does not add it again
+        x.data = {"id": x.id, "application": link} if link else {"id": x.id}
         x.next_run_at = None
         x.rev += 1
         x.change_id = change

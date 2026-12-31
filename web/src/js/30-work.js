@@ -5,7 +5,7 @@ const greetWord=()=>{const h=tzParts(now(),db.user.tz).h;return h<12?'Good morni
 const todayLabel=()=>new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
 const todoById=id=>W().todos.find(t=>t.id===id);
 const isOpen=t=>t.status!=='done'&&t.status!=='cancelled';
-const dueChip=t=>{const d=dueInfo(t.due);return d?`<span class="due${d.late&&isOpen(t)?' late':''}">${ic('calendar','ak-ic--sm')}${esc(d.lbl)}</span>`:''};
+const dueChip=t=>{const d=dueInfo(t.due);return d?`<span class="due${d.late&&isOpen(t)?' late':''}">${ic('calendar','ak-ic--sm')}${esc(t.application&&isOpen(t)&&d.diff>=0?(d.diff?plural(d.diff,'day')+' left':'Closes today'):d.lbl)}</span>`:''};
 const sortTodos=(a,b)=>PRANK[a.priority]-PRANK[b.priority]||((a.due||'9')<(b.due||'9')?-1:(a.due||'9')>(b.due||'9')?1:0)||b.updated-a.updated;
 function actorAvatar(id,sz='ak-avatar--sm'){return id==='me'?avatarHtml({type:'person',...personOf('me')},sz):avatarHtml({type:'helper',...helperOf(id)},sz)}
 function barList(items){const mx=Math.max(1,...items.map(i=>i.n));return `<div class="ak-bars">${items.map(i=>`<div class="ak-bar"><span>${esc(i.label)}</span><span>${i.n}</span><div class="track"><div class="fill" style="width:${Math.round(i.n/mx*100)}%;background:var(--bar-${i.k})"></div></div></div>`).join('')}</div>`}
@@ -59,7 +59,7 @@ CH.todoPri=el=>{ui.todoFilter.pri=el.value;paintTodos()};
 CH.todoWho=el=>{ui.todoFilter.who=el.value;paintTodos()};
 A.clearFilters=()=>{ui.todoFilter={q:'',pri:'',who:''};if(route.q.get('f'))go('/todos');else rerender()};
 A.todoView=el=>{ui.todoView=el.dataset.v;rerender()};
-function setStatus(id,status,quiet){const t=todoById(id);if(!t||t.status===status||!editGuard(t))return;const g=reviewGuard(t,status);if(g){if(g!==true)toast(g,'err');return}const old=t.status;streakWatch(t,status);mut(()=>{t.status=status;t.updated=now();t.log.push({who:ME(),at:now(),text:'moved this to '+SN[status]});if(status==='done')logActivity(`You finished “${t.title}”`,'me')});if(!quiet)toast(`Moved to ${SN[status]}`,'',{label:'Undo',fn:()=>mut(()=>{t.status=old;t.updated=now()})})}
+function setStatus(id,status,quiet){const t=todoById(id);if(!t||t.status===status||!editGuard(t))return;const g=reviewGuard(t,status);if(g){if(g!==true)toast(g,'err');return}const old=t.status;streakWatch(t,status);mut(()=>{t.status=status;t.updated=now();t.log.push({who:ME(),at:now(),text:'moved this to '+SN[status]});if(status==='done'&&!t.application)logActivity(`You finished “${t.title}”`,'me')});if(!quiet)toast(`Moved to ${SN[status]}`,'',{label:'Undo',fn:()=>mut(()=>{t.status=old;t.updated=now()})})}
 A.toggleDone=el=>{const t=todoById(el.dataset.id);if(!t||!editGuard(t))return;if(needsReview(t)&&!closedTodo(t)&&t.status!=='done'){if(canReview(t)&&t.status==='review')openReview(t.id);else if(personIdOf(t.assignee)==='me')submitForReview(t);else toast(reviewGuard(t,'done')||'This needs a review first.','err');return}setStatus(t.id,t.status==='done'?'todo':'done')};
 /* drag and drop (mouse); touch uses the card menu and drawer */
 let dragId=null;
@@ -113,7 +113,7 @@ CH.tdField=el=>{const t=todoById(ui.drawer&&ui.drawer.id);if(!t||!editGuard(t))r
   if(f==='status'){const g=reviewGuard(t,v);if(g){if(g!==true)toast(g,'err');renderDrawer(true);return}streakWatch(t,v)}
   if(f==='title'){v=v.trim();if(!v){el.value=t.title;toast('A to-do needs a title.','err');return}}
   mut(()=>{if(f==='who'){t.everyone=v==='everyone';t.assignee=v==='none'||v==='everyone'?null:{type:v.split(':')[0],id:v.split(':')[1]}}else if(f==='due')t.due=v||null;else if(f==='space')t.space=v||null;else t[f]=v;t.updated=now();
-    if(f==='status'){t.log.push({who:ME(),at:now(),text:'changed status to '+SN[v]});if(v==='done')logActivity(`You finished “${t.title}”`,'me')}
+    if(f==='status'){t.log.push({who:ME(),at:now(),text:'changed status to '+SN[v]});if(v==='done'&&!t.application)logActivity(`You finished “${t.title}”`,'me')}
     if(f==='priority')t.log.push({who:ME(),at:now(),text:'changed priority to '+PN[v]});
     if(f==='who'){const a=assigneeOf(t.assignee);t.log.push({who:ME(),at:now(),text:'assigned this to '+(t.everyone?'everyone':a?a.name:'nobody')})}});
   if(f!=='title'&&f!=='desc')renderDrawer(true)};
