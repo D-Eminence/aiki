@@ -89,7 +89,7 @@ A.pollEdit=el=>{const p=W().polls.find(x=>x.id===el.dataset.id);if(!p)return;con
 const docFile=d=>fileById(d.fileId);
 const docGroups=()=>[...new Set((W().docs||[]).map(d=>d.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 ui.docFilter=ui.docFilter||{q:'',group:''};
-const kindIcon=f=>FILE_ICON[(f&&f.kind)||'other']||'files';
+const kindIcon=f=>/\.pptx?$/i.test((f&&f.name)||'')?'doc':FILE_ICON[(f&&f.kind)||'other']||'files';
 function docRow(d){
   const f=docFile(d),manage=canManage(d),by=d.by==='me'?'You':whoName(d.by),up=d.upBy&&d.upBy!==d.by?` · new version by ${esc(d.upBy==='me'?'you':whoName(d.upBy))}`:'';
   return `<section class="ak-card ak-stack" aria-label="${esc(d.title)}"><div class="ak-row" style="align-items:flex-start;flex-wrap:nowrap"><span class="attico">${ic(kindIcon(f))}</span><div class="grow" style="min-width:0"><h3 class="ak-h3" style="margin:0;overflow-wrap:anywhere">${esc(d.title)}</h3>${d.desc?`<p style="margin:4px 0 0;overflow-wrap:anywhere">${esc(d.desc)}</p>`:''}<div class="wrap-row" style="margin-top:6px">${d.group?`<span class="ak-chip ak-chip--progress">${esc(d.group)}</span>`:''}${(d.ver||1)>1?`<span class="ak-chip ak-chip--review">Version ${d.ver}</span>`:''}${f?`<span class="ak-help">${esc(extOf(f.name).toUpperCase())} · ${fmtSize(f.size||0)}</span>`:''}</div><div class="ak-help" style="margin-top:4px">Added by ${esc(by)} · updated ${ago(d.upAt||d.at)}${up}</div></div></div>
