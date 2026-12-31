@@ -162,6 +162,7 @@ SYSTEM = """You fill in application forms for one applicant, from facts they hav
 This application is for {who}. Today is {today}.
 
 Rules:
+- The name above is what the applicant chose to be called in the app and may be a nickname. In any field that asks for their name, use the full name in the saved facts; if the facts have none, ask for it.
 - Use only the saved facts and what the form itself says. Never invent a name, number, date, amount of money, user count, partner, award, registration or link. If an answer needs something the facts do not hold, leave that field out and add a question for the applicant.
 - For open questions (motivation, problem, solution, traction and so on), write plain, specific first-person English built from the facts. Answer exactly what is asked and stay inside any stated word or character limit. If the facts are too thin for a strong answer, ask for what is missing.
 - Copy choices exactly as the options are written.

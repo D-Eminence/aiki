@@ -123,6 +123,9 @@ def test_signing_in_again_finds_the_same_person_and_no_password_guesses_work(app
     assert r.headers["location"] == "/#/today" and c2.get("/api/auth/me").json()["user"]["id"] == uid
     with session_scope() as db:
         assert db.scalar(select(func.count()).select_from(User)) == 1
+    assert c2.patch("/api/auth/me", json={"name": "D Kemi"}).status_code == 200
+    c3, _ = sign_in(app, gs)   # Google still sends "Kemi Ade": the chosen display name stays
+    assert c3.get("/api/auth/me").json()["user"]["name"] == "D Kemi"
     bad = make_client(app).post("/api/auth/login", json={"email": "kemi@gmail.com", "password": "correct-horse-9"})
     assert bad.status_code == 401
 
