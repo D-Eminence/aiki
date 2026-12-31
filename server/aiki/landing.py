@@ -207,8 +207,8 @@ footer nav a:hover{color:var(--primary)}
 footer .legal{flex-basis:100%;font-size:13px;line-height:20px;color:var(--muted)}
 .logo-t{fill:#3340A3}.logo-d{stroke:#fff}.logo-o{fill:#F4A524}
 @media (prefers-color-scheme:dark){.logo-t{fill:#272630}.logo-d{stroke:#8E9AF5}.logo-o{fill:#F4B13E}}
+@media (max-width:1040px){.links{display:none}}
 @media (max-width:900px){
-.links{display:none}
 .hero{grid-template-columns:minmax(0,1fr);padding-bottom:64px}
 .grid3,.grid4,.simple{grid-template-columns:minmax(0,1fr)}
 .grid4{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -245,6 +245,7 @@ ICONS = """<svg width="0" height="0" style="position:absolute" aria-hidden="true
 <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5h6a2 2 0 012 2v12a2 2 0 00-2-2H4zM20 5h-6a2 2 0 00-2 2v12a2 2 0 012-2h6z"/></symbol>
 <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M16 6a3 3 0 010 6M18 14c2 .5 3 2 3 5"/></symbol>
 <symbol id="i-brief" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="2"/><path d="M9 8V6h6v2M4 13h16"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0012 0M12 17v3"/></symbol>
 <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></symbol>
 <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 6h16v10H9l-5 4z"/><path d="M8 10h8"/></symbol>
 <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></symbol>
@@ -266,7 +267,7 @@ def _body() -> str:
 <a class="skip" href="#main">Skip to content</a>
 <header class="wrap nav">
 <a class="brand" href="/" aria-label="Aiki home">{MARK(32)}<b>aiki</b></a>
-<nav class="links" aria-label="Main"><a href="#how">How it works</a><a href="#helpers">What helpers do</a><a href="#ok">Your OK, always</a></nav>
+<nav class="links" aria-label="Main"><a href="#how">How it works</a><a href="#helpers">Helpers</a><a href="#applications">Applications</a><a href="#teams">Teams</a><a href="#ok">Your OK</a></nav>
 <span class="sp"></span>
 <a class="btn s sm" href="{APP}">Sign in</a>
 <a class="btn p sm" href="{APP}">Start free</a>
@@ -277,7 +278,7 @@ def _body() -> str:
 <span class="badge"><i></i>Free for everyone, for now</span>
 <h1><span>Say it once.</span><span class="g">Get it done.</span></h1>
 <svg class="stitch" width="132" height="20" viewBox="0 0 132 20" aria-hidden="true"><path d="M3 16l36-5M52 10l36-5" stroke="var(--primary)" stroke-width="3.4" stroke-linecap="round" fill="none"/><circle cx="110" cy="4.5" r="4.5" fill="var(--accent)"/></svg>
-<p class="lead">Aiki is a workspace where AI helpers do the work. They read the files in your workspace, write, plan and chase for you, and they always ask before anything leaves the app.</p>
+<p class="lead">Aiki is a workspace where AI helpers do the work. They write, plan and chase for you, draft your applications and pitch decks, and sit beside your team's chat and calls. They always ask before anything leaves the app.</p>
 <div class="cta"><a class="btn p lg" href="{APP}">Start free with Google{I("arrow")}</a><a class="btn s lg" href="#how">See how it works</a></div>
 <div class="ticks"><span>{I("check")}No card needed</span><span>{I("check")}Works on your phone</span><span>{I("check")}Sign in with Google</span></div>
 </div>
@@ -300,7 +301,7 @@ def _body() -> str:
 
 <section class="apps" aria-label="Apps Aiki connects to"><div class="wrap">
 <span class="lbl">Connects to</span>
-<span class="app"><i>Gm</i>Gmail</span><span class="app"><i>Gc</i>Google Calendar</span><span class="app"><i>Gd</i>Google Drive</span>
+<span class="app"><i>Gm</i>Gmail</span><span class="app"><i>Gc</i>Google Calendar</span><span class="app"><i>Gd</i>Google Drive</span><span class="app"><i>Zm</i>Zoho Mail (replies)</span>
 <span class="more">WhatsApp, Paystack, Notion and Slack are on the way.</span>
 </div></section>
 
@@ -335,6 +336,32 @@ def _body() -> str:
 <div style="display:flex;flex-direction:column;gap:8px"><div class="mini file">March-sales.csv<small>Sales</small></div><div class="mini file">Staff-meeting.txt<small>Minutes</small></div></div></div>
 <div class="card"><span class="ico">{I("search")}</span><h3>Research with sources</h3><p>Ask a question. A helper searches the web and shows where each answer came from.</p>
 <div class="mini" style="padding:14px"><span class="bar" style="width:92%"></span><span class="bar" style="width:76%"></span><span class="row" style="gap:6px;align-items:center;margin-top:4px"><span style="font:600 11px/16px 'Plus Jakarta Sans',system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">Sources</span><span class="chip" style="background:var(--soft);color:var(--on-soft)">1</span><span class="chip" style="background:var(--soft);color:var(--on-soft)">2</span></span></div></div>
+<div class="card"><span class="ico">{I("chat")}</span><h3>Ask about your own work</h3><p>The chat can look across your workspace: to-dos, files, applications and team messages you can see.</p>
+<div class="row"><span class="pill">What is overdue?</span><span class="pill">What did I apply for this week?</span></div></div>
+<div class="card"><span class="ico">{I("doc")}</span><h3>Pitch decks for each call</h3><p>Ask for a deck written for one programme or investor. You get it as a PDF and a PowerPoint.</p>
+<div style="display:flex;flex-direction:column;gap:8px"><div class="mini file">Pitch deck.pdf<small>PDF</small></div><div class="mini file">Pitch deck.pptx<small>Slides</small></div></div></div>
+<div class="card"><span class="ico">{I("mic")}</span><h3>Talk instead of type</h3><p>Tap the mic and say what you need. Helpers can read your sheets, notes and the Drive files you pick.</p>
+<div class="row"><span class="pill">Dictate</span><span class="pill">Upload a sheet</span><span class="pill">Pick from Drive</span></div></div>
+</div></section>
+
+<section class="wrap sec t72" id="applications">
+<div class="head"><span class="eyebrow">Applications</span><h2>Grants, jobs and programmes, from link to reply.</h2><p>Send Aiki an opportunity and it drafts the form from what you have told it. You check it and press Submit yourself.</p></div>
+<div class="grid4">
+<div class="card kind"><span class="num">1</span><h3>Add it</h3><p>Paste a link or a screenshot, or share it from your phone. Find new searches for open calls that fit you.</p></div>
+<div class="card kind"><span class="num">2</span><h3>Drafted from your facts</h3><p>Answers come from what you saved about you or your organisation. Aiki asks for what it does not know, and remembers it.</p></div>
+<div class="card kind"><span class="num">3</span><h3>Soonest deadline first</h3><p>Every application sits in one list in date order, yours and your organisation's kept apart.</p></div>
+<div class="card kind"><span class="num">4</span><h3>Fill, submit, follow up</h3><p>Put the answers on the form on your computer, submit it yourself, and turn on reply tracking to see who answered.</p></div>
+</div></section>
+
+<section class="wrap sec t72" id="teams">
+<div class="head"><span class="eyebrow">For teams</span><h2>Your team, in the same place.</h2><p>Invite people to a workspace and the talking sits next to the work.</p></div>
+<div class="grid3">
+<div class="card"><span class="ico">{I("chat")}</span><h3>Team chat</h3><p>Channels, groups and direct messages, with unread counts.</p></div>
+<div class="card"><span class="ico">{I("phone")}</span><h3>Calls and meetings</h3><p>Audio and video with screen sharing, shared notes and recording. Guests join by invitation with a PIN.</p></div>
+<div class="card"><span class="ico">{I("check")}</span><h3>To-dos with reviews</h3><p>Assign work, hand it in, rate it with stars, and see streaks and a leaderboard.</p></div>
+<div class="card"><span class="ico">{I("users")}</span><h3>Members and roles</h3><p>Owners, admins and members. Pause someone's access when you need to.</p></div>
+<div class="card"><span class="ico">{I("book")}</span><h3>Polls, documents, policies</h3><p>Ask the team, keep shared documents, and record who has agreed to a policy.</p></div>
+<div class="card"><span class="ico">{I("folder")}</span><h3>More than one workspace</h3><p>Keep your own work and each organisation's work apart, and switch in a tap.</p></div>
 </div></section>
 
 <section class="wrap sec t72" id="ok">
@@ -362,6 +389,9 @@ def _body() -> str:
 <div>{I("phone")}<h3>Phone first</h3><p>Designed for a small screen first, with big buttons and text you can read outside.</p></div>
 <div>{I("chat")}<h3>Plain words</h3><p>No jargon. A helper tells you "I read March-sales.csv", not what the software did behind the scenes.</p></div>
 <div>{I("globe")}<h3>Your language</h3><p>Plain English today. Nigerian Pidgin, Hausa, Yoruba and Igbo are planned.</p></div>
+<div>{I("bolt")}<h3>Install it like an app</h3><p>Add Aiki to your home screen from the browser. It opens straight to your work, with notifications if you turn them on.</p></div>
+<div>{I("folder")}<h3>Works offline</h3><p>Open your to-dos, chats and recent documents with no connection. Changes sync when you are back.</p></div>
+<div>{I("users")}<h3>Your own display name</h3><p>Choose the name people see. It can be different from the one on your Google account.</p></div>
 </div></section>
 
 <section class="wrap" style="padding-top:32px">
@@ -383,7 +413,7 @@ def _page() -> tuple[str, str]:
     """The finished page and its Content-Security-Policy (the one inline script is allowed by its hash)."""
     s = get_settings()
     url = escape(s.base_url.rstrip("/") + "/")
-    desc = "Aiki is a workspace where AI helpers do the work. Say it once, get it done. They read the files in your workspace, write, plan and chase for you, and always ask before anything leaves the app."
+    desc = "Aiki is a workspace where AI helpers do the work. Say it once, get it done. They write, plan and chase, draft applications and pitch decks, work beside your team's chat and calls, and always ask before anything leaves the app."
     h = base64.b64encode(hashlib.sha256(REDIRECT_JS.encode()).digest()).decode()
     html = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
