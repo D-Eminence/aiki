@@ -90,7 +90,7 @@ def test_tool_loop_changes_the_workspace(me, claude):
     send(me, "do three things")
     c = wait_done(me)
     s = me.snap()
-    assert s["todos"][0]["title"] == "Call Kemi" and s["todos"][0]["key"] == "AK-100" and s["todos"][0]["assignee"] == {"type": "person", "id": "me"}
+    assert s["todos"][0]["title"] == "Call Kemi" and s["todos"][0]["key"] == "AK-1" and s["todos"][0]["assignee"] == {"type": "person", "id": "me"}
     assert s["files"][0]["name"] == "Plan.md" and s["files"][0]["by"] == "aiki"
     assert s["routines"][0]["name"] == "Morning plan" and s["routines"][0]["time"] == "07:30" and s["routines"][0]["tz"] == "Africa/Lagos"
     assert any("Call Kemi" in a["text"] for a in s["activity"])
@@ -100,7 +100,7 @@ def test_tool_loop_changes_the_workspace(me, claude):
     assert m["blocks"][0]["type"] == "chips" and m["blocks"][0]["items"][0]["href"].startswith("#/files/open/")
     second = claude.requests[1]["body"]["messages"]
     assert second[-1]["role"] == "user" and [r["type"] for r in second[-1]["content"]] == ["tool_result"] * 3
-    assert json.loads(second[-1]["content"][0]["content"]) == {"created": "AK-100"}
+    assert json.loads(second[-1]["content"][0]["content"]) == {"created": "AK-1"}
 
 
 def test_email_goes_to_approval_never_sent(me, claude):

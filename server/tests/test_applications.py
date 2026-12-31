@@ -363,7 +363,7 @@ def test_replies_from_the_chosen_gmail(me, claude, web, monkeypatch):
     d = listing(me)
     assert [r["kind"] for r in d["items"][0]["replies"]] == ["shortlisted"]
     assert d["gmail"]["accounts"][0]["email"] == "ada@gmail.com" and "authuser=ada%40gmail.com" in d["items"][0]["openLink"]
-    assert pushed == [("Shortlisted: Seed Fund 2027", "You are shortlisted.")]
+    assert [p for p in pushed if p[0] != "An application needs you"] == [("Shortlisted: Seed Fund 2027", "You are shortlisted.")]
     n = len(claude.requests)
     assert applymail.check(me.wid, me.user["id"]) == 0 and len(claude.requests) == n, "the same emails are not read twice"
 

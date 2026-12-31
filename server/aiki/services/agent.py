@@ -25,7 +25,7 @@ from ..db import session_scope
 from ..models import Connection, Entity, Membership, User, Workspace
 from ..security import decrypt
 from . import files as F
-from . import access, apply_tools, decks, overview, plans, store
+from . import access, allowance, apply_tools, decks, overview, plans, store
 
 log = logging.getLogger("aiki.agent")
 POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="aiki-agent")
@@ -87,7 +87,12 @@ def _call_timeout() -> httpx.Timeout | None:
     return httpx.Timeout(max(5.0, min(float(get_settings().ai_timeout), left - 10)), connect=10)
 
 
-def call_claude(key: str, body: dict, own_key: bool) -> dict:
+def call_claude(key: str, body: dict, own_key: bool, *, user_id: str | None, started: bool = False) -> dict:
+    """One request to the AI. `user_id` is who it is for: on the server's own key it comes out of their monthly allowance.
+    `started` marks a later step of a job already under way, which is allowed to finish."""
+    counted = user_id if not own_key else None
+    if counted and not started and allowance.spent(counted):
+        raise AgentError(access.UNAVAILABLE, "monthly AI allowance used up")
     t = _call_timeout()
     try:
         with http_client() as c:
@@ -112,6 +117,8 @@ def call_claude(key: str, body: dict, own_key: bool) -> dict:
         if r.status_code >= 500 or r.status_code == 529:
             raise AgentError("The AI service had a problem. Try again in a moment.", msg)
         raise AgentError("The AI service said: " + msg[:200], msg)
+    if counted:
+        allowance.record(counted, j.get("usage"))
     return j
 
 
@@ -120,7 +127,7 @@ def test_connection(ws: Workspace) -> dict:
     if not key:
         return {"ok": False, "message": "No AI key is set for this workspace."}
     try:
-        call_claude(key, {"model": model_for(ws), "max_tokens": 8, "messages": [{"role": "user", "content": "Reply with: ok"}]}, plans.has_own_key(ws))
+        call_claude(key, {"model": model_for(ws), "max_tokens": 8, "messages": [{"role": "user", "content": "Reply with: ok"}]}, plans.has_own_key(ws), user_id=None)
         return {"ok": True, "message": "Connected. The helper can use this key."}
     except AgentError as e:
         return {"ok": False, "message": e.friendly}
@@ -520,7 +527,7 @@ def converse(ctx: Ctx, messages: list[dict], *, on_step=None, should_stop=None, 
             effort = effort_for(model)   # thinking counts towards max_tokens, so a higher effort needs more room
             body = {"model": model, "max_tokens": 32000 if effort else 4096, "system": system, "messages": messages, **effort}
             try:
-                resp = call_claude(key, {**body, **({"tools": tools} if tools else {})}, own)
+                resp = call_claude(key, {**body, **({"tools": tools} if tools else {})}, own, user_id=ctx.user_id, started=i > 0)
             except AgentError as e:
                 web = [t for t in tools if str(t.get("type", "")).startswith("web_")]
                 if not web or not re.search(r"web.?(search|fetch)", e.detail or "", re.I):
@@ -529,7 +536,7 @@ def converse(ctx: Ctx, messages: list[dict], *, on_step=None, should_stop=None, 
                 tools = [t for t in tools if t not in web]
                 system += "\n- Web access is not available right now."
                 body["system"] = system
-                resp = call_claude(key, {**body, "tools": tools}, own)
+                resp = call_claude(key, {**body, "tools": tools}, own, user_id=ctx.user_id, started=i > 0)
         finally:
             on_step and on_step("pop", run)
         if not counted:

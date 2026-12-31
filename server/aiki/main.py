@@ -16,7 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__
+from . import __version__, edge
 from .config import get_settings
 from .db import engine, init_engine
 
@@ -282,7 +282,7 @@ def create_app() -> FastAPI:
         raw = fontsplit.FILES.get(name)
         if raw is None:
             raise HTTPException(404, detail={"code": "not_found", "message": "Not found."})
-        return Response(raw, media_type="font/woff2", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+        return Response(raw, media_type="font/woff2", headers=edge.headers(edge.YEAR, "public, max-age=31536000, immutable"))
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
@@ -292,6 +292,10 @@ def create_app() -> FastAPI:
             return HTMLResponse("<h1>Aiki server is running</h1><p>The web app has not been built. Run <code>python build.py</code> in the web folder.</p>", status_code=200)
         h = {"Content-Security-Policy": _page["csp"], "Cache-Control": "no-cache", "ETag": _page["etag"], "Vary": "Accept-Encoding", "X-Aiki-Page": "app"}
         # "no-cache" means: ask first. With the ETag the answer to "is my copy still the newest?" is a few bytes, not the whole 800 KB app.
+        # An address with a query (/?app=1, the installed app) shows the app to everybody, so it can be answered from nearby. Plain "/"
+        # depends on the visitor's cookies (app or welcome page) and always goes to the server.
+        if request.url.query:
+            h.update(edge.headers())
         if _page["etag"] in [t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")]:
             return Response(status_code=304, headers=h)
         if "gzip" in request.headers.get("accept-encoding", ""):

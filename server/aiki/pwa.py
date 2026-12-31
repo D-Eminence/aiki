@@ -14,6 +14,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
+from . import edge
 from .config import get_settings
 
 router = APIRouter(tags=["pwa"])
@@ -271,7 +272,7 @@ def manifest():
     if not enabled():
         raise HTTPException(404)
     return Response(json.dumps(MANIFEST, separators=(",", ":")), media_type="application/manifest+json",
-                    headers={"Cache-Control": "public, max-age=3600"})
+                    headers=edge.headers(browser="public, max-age=3600"))
 
 
 @router.get("/share")
@@ -291,11 +292,11 @@ def share_without_worker(title: str = Form(""), text: str = Form(""), url: str =
 def icon(name: str):
     if not enabled() or name not in ICON_FILES:
         raise HTTPException(404)
-    return Response((ICONS / name).read_bytes(), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    return Response((ICONS / name).read_bytes(), media_type="image/png", headers=edge.headers(browser="public, max-age=86400"))
 
 
 @router.get("/sw.js")
 def service_worker():
-    # The browser checks this file for changes. It must come from "/" to cover the whole app, and must never be kept by a cache.
+    # The browser checks this file for changes. It must come from "/" to cover the whole app, and the browser must ask each time.
     body = SW.replace("__VERSION__", version()) if enabled() else SW_OFF
-    return Response(body, media_type="text/javascript", headers={"Cache-Control": "no-cache, max-age=0", "Service-Worker-Allowed": "/"})
+    return Response(body, media_type="text/javascript", headers={**edge.headers(), "Service-Worker-Allowed": "/"})

@@ -275,7 +275,7 @@ function applyMeta(m){
   if(m.name!==undefined&&!(ws._nameDirty))set('name',m.name);
   if(m.rules!==undefined)set('rules',m.rules);if(m.scores!==undefined)set('scores',m.scores);if(m.board!==undefined)set('board',m.board);if(m.ledger!==undefined)set('ledger',m.ledger);if(m.policyAcks!==undefined)set('policyAcks',m.policyAcks);if(m.pollVotes!==undefined)set('pollVotes',m.pollVotes);const oldTalk=ws.talk,oldCalls=ws.calls;if(m.talk!==undefined)set('talk',m.talk);if(m.calls!==undefined)set('calls',m.calls);
   set('members',m.members);set('apps',m.apps);set('usage',m.usage);set('ai',m.ai);set('role',m.role);set('plan',m.plan);set('planStatus',m.planStatus);set('planRenews',m.planRenews);set('template',m.template);
-  if(m.tz)ws.tz=m.tz;if(m.seq>ws.seq)ws.seq=m.seq;if(m.created)ws.created=m.created;
+  if(m.tz)ws.tz=m.tz;if(m.seq)ws.seq=m.seq;if(m.created)ws.created=m.created;
   if(db.settings.plan!==m.plan){db.settings.plan=m.plan;ch=true}
   if(['plan','planStatus','planRenews','members','usage'].some(k=>chg.has(k))){  // the billing screen caches limits and usage: keep it fresh
     if(typeof route!=='undefined'&&route&&route.name==='settings'&&['billing','members'].includes(route.params[0]))loadBilling();else SRV.billing=null}

@@ -15,7 +15,7 @@ from .. import ratelimit
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user, err
-from ..models import ApplyFact, ApplyItem, ApplyPref, AuthSession, Connection, Entity, Membership, StoredFile, UseDay, User, Workspace
+from ..models import AiUse, ApplyFact, ApplyItem, ApplyPref, AuthSession, Connection, Entity, Membership, StoredFile, UseDay, User, Workspace
 from ..security import verify_password
 from ..services import google, store
 from ..services.storage import get_storage
@@ -176,5 +176,6 @@ def erase(db: Session, u: User) -> None:
         db.execute(delete(table).where(table.user_id == u.id))
     db.execute(delete(AuthSession).where(AuthSession.user_id == u.id))
     db.execute(delete(UseDay).where(UseDay.user_id == u.id))
+    db.execute(delete(AiUse).where(AiUse.user_id == u.id))
     db.delete(u)
     db.commit()

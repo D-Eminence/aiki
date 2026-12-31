@@ -27,8 +27,8 @@ from .. import __version__, metrics
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user
-from ..services import access, dashboard, usage
-from ..models import AuthSession, Call, Connection, Entity, Membership, Room, RoomPost, StoredFile, UsageDay, User, Workspace, utcnow
+from ..services import access, allowance, dashboard, usage
+from ..models import AiUse, AuthSession, Call, Connection, Entity, Membership, Room, RoomPost, StoredFile, UsageDay, User, Workspace, utcnow
 
 router = APIRouter(tags=["admin"])
 
@@ -136,6 +136,8 @@ def overview(_: User = Depends(admin_user), db: Session = Depends(get_db)):
                     "posts": _n(db, select(func.count()).select_from(RoomPost)), "posts1d": _n(db, select(func.count()).select_from(RoomPost).where(RoomPost.created_at >= d1)),
                     "calls": calls, "calls7d": _n(db, select(func.count()).select_from(Call).where(Call.created_at >= d7))},
         "helperActions": {"today": used_today, "last7d": used_week},
+        "aiTokens": {"today": _n(db, select(func.sum(AiUse.tokens)).where(AiUse.day == today)),
+                     "month": _n(db, select(func.sum(AiUse.tokens)).where(AiUse.day >= allowance.month_start()))},
         "google": conns,
         "recent": recent,
         "health": {"dbPingMs": ping, "dbPingMedianMs": sorted(ping)[len(ping) // 2], "migration": _migration()},
@@ -151,11 +153,12 @@ def overview(_: User = Depends(admin_user), db: Session = Depends(get_db)):
 PAGE_SIZE = 30
 
 
-def _person(u: User) -> dict:
+def _person(u: User, used: tuple[int, int] = (0, 0)) -> dict:
     ms = lambda t: int(t.timestamp() * 1000) if t else None  # noqa: E731
     return {"id": u.id, "name": u.name or "", "email": u.email, "joined": ms(u.created_at), "lastSignIn": ms(u.last_login_at),
             "confirmed": bool(u.email_verified), "google": bool(u.google_sub), "blocked": bool(u.disabled), "admin": access.is_admin(u),
-            "off": [] if access.is_admin(u) else [f for f in access.FEATURES if f in (u.limits or [])]}
+            "off": [] if access.is_admin(u) else [f for f in access.FEATURES if f in (u.limits or [])],
+            "allowance": None if access.is_admin(u) else u.ai_allowance, "aiTokens": used[0], "aiRequests": used[1]}
 
 
 @router.get("/api/admin/people")
@@ -167,7 +170,10 @@ def people(q: str = Query("", max_length=120), page: int = Query(0, ge=0, le=100
         where.append(or_(func.lower(User.name).like(like, escape="\\"), func.lower(User.email).like(like, escape="\\")))
     total = _n(db, select(func.count(User.id)).where(*where))
     rows = db.scalars(select(User).where(*where).order_by(User.created_at.desc(), User.id).offset(page * PAGE_SIZE).limit(PAGE_SIZE))
-    return {"people": [_person(u) for u in rows], "total": total, "page": page, "pageSize": PAGE_SIZE,
+    rows = list(rows)
+    spent = allowance.used(db, [u.id for u in rows])
+    return {"people": [_person(u, spent.get(u.id, (0, 0))) for u in rows], "total": total, "page": page, "pageSize": PAGE_SIZE,
+            "allowanceForAll": allowance.for_everyone(db),
             "features": [{"id": k, "label": v, "needs": access.NEEDS.get(k)} for k, v in access.FEATURES.items()],
             "offForAll": access.off_for_all(db)}
 
@@ -175,6 +181,13 @@ def people(q: str = Query("", max_length=120), page: int = Query(0, ge=0, le=100
 class PersonIn(BaseModel):
     off: list[str] | None = None
     blocked: bool | None = None
+    allowance: int | None = None  # sent as null: follow everybody's; -1: no limit; otherwise tokens a month
+
+
+def _allowance(value: int | None, *, no_limit_ok: bool) -> int | None:
+    if value is None or (no_limit_ok and value == allowance.NO_LIMIT) or allowance.LOWEST <= value <= allowance.HIGHEST:
+        return value
+    raise HTTPException(422, detail={"code": "bad_allowance", "message": f"Give a number of tokens of at least {allowance.LOWEST:,}."})
 
 
 @router.patch("/api/admin/people/{uid}")
@@ -191,8 +204,10 @@ def change_person(uid: str, body: PersonIn, _: User = Depends(admin_user), db: S
         if body.blocked:  # signed out everywhere at once
             for sess in db.scalars(select(AuthSession).where(AuthSession.user_id == u.id, AuthSession.revoked_at.is_(None))):
                 sess.revoked_at = utcnow()
+    if "allowance" in body.model_fields_set:
+        u.ai_allowance = _allowance(body.allowance, no_limit_ok=True)
     db.commit()
-    return {"person": _person(u)}
+    return {"person": _person(u, allowance.used(db, [u.id]).get(u.id, (0, 0)))}
 
 
 @router.delete("/api/admin/people/{uid}")
@@ -219,6 +234,18 @@ def change_everyone(body: EveryoneIn, _: User = Depends(admin_user), db: Session
     return {"offForAll": value}
 
 
+class AllowanceIn(BaseModel):
+    allowance: int | None
+
+
+@router.put("/api/admin/allowance")
+def change_allowance(body: AllowanceIn, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """The monthly AI allowance for everybody who has no number of their own. Null: no limit."""
+    value = allowance.set_for_everyone(db, _allowance(body.allowance, no_limit_ok=False))
+    db.commit()
+    return {"allowanceForAll": value}
+
+
 CSS = """
 :root{color-scheme:light dark;--page:#FAF8F4;--card:#fff;--hair:#E7E1D7;--ink:#1E1B18;--muted:#615B53;--brand:#3340A3;--ok:#1d7a46;--warn:#b25b00;--bad:#b3261e}
 @media(prefers-color-scheme:dark){:root{--page:#14120f;--card:#1e1b18;--hair:#34302a;--ink:#f1ede6;--muted:#aaa397;--brand:#9aa5ff;--ok:#62c98f;--warn:#e8a24a;--bad:#ff8a80}}
@@ -233,6 +260,8 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 .bars{display:flex;align-items:flex-end;gap:4px;height:90px}.bars i{flex:1;background:var(--brand);border-radius:3px 3px 0 0;min-height:2px;opacity:.85}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}button,a.btn{font:inherit;padding:8px 14px;border-radius:10px;border:1px solid var(--hair);background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;min-height:40px}
 [hidden]{display:none!important}nav{display:flex;gap:8px}nav button[aria-current=true]{background:var(--brand);color:var(--page);border-color:var(--brand)}
+input[type=number],select{font:inherit;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--hair);background:var(--card);color:var(--ink);max-width:100%}
+.allow{display:grid;gap:8px;margin:12px 0 4px}.allow .line{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.allow input[type=number]{width:170px}
 input[type=search]{font:inherit;width:100%;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--hair);background:var(--card);color:var(--ink)}
 .row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}.who{min-width:0;overflow-wrap:anywhere}.who b{font-size:16px}
 .switches{display:grid;gap:0 18px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));margin:12px 0 4px}
@@ -302,7 +331,7 @@ async function api(url,method,body){
   if(!r.ok){note((d.error&&d.error.message)||(d.detail&&d.detail.message)||d.message||'That did not save. Try again.');return null}
   return d}
 var noteT;function note(t){var n=$('note');n.textContent=t;n.hidden=false;clearTimeout(noteT);noteT=setTimeout(function(){n.hidden=true},3500)}
-var S={tab:'overview',q:'',page:0,open:null,all:false,confirm:null,del:null,data:null,num:null,period:'day',win:'7',in:false};
+var S={tab:'overview',q:'',page:0,open:null,all:false,allow:false,limiting:null,confirm:null,del:null,data:null,num:null,period:'day',win:'7',in:false};
 function shown(){S.in=true;chrome(true);$('login').hidden=true;$('login').textContent='';$('msg').hidden=true}
 async function load(){
   if(S.tab!=='people'){var tab=S.tab,d=await api('/api/admin/overview');if(!d||tab!==S.tab)return;shown();S.num=d;if(tab==='system')system(d);else overview(d);return}
@@ -319,17 +348,47 @@ function switches(off,forAll,features,save){
     l.appendChild(t);l.appendChild(i);g.appendChild(l)});
   return g}
 function button(text,fn,cls){var b=el('button',cls||'',text);b.type='button';b.addEventListener('click',fn);return b}
+function short(n){return n>=1e9?+(n/1e9).toFixed(1)+'B':n>=1e6?+(n/1e6).toFixed(1)+'M':n>=1e3?Math.round(n/1e3)+'k':String(n)}
+function limitFor(p,d){return p.allowance===-1?null:p.allowance||d.allowanceForAll}
+function aiLine(p,d){
+  if(p.off.indexOf('ai')>=0||d.offForAll.indexOf('ai')>=0)return 'AI off';
+  var lim=p.admin?null:limitFor(p,d),x='AI this month: '+short(p.aiTokens)+(lim?' of '+short(lim):'')+' tokens';
+  return lim&&p.aiTokens>=lim?x+' (used up)':x}
+/* A number of tokens a month: typed, or topped up with the buttons. */
+function amount(value,save){
+  var w=el('div','line'),i=el('input');i.type='number';i.min=1000;i.step=1000;i.inputMode='numeric';i.value=value||500000;i.setAttribute('aria-label','Tokens a month');
+  w.appendChild(i);w.appendChild(el('span','sub','tokens a month'));
+  var send=function(n){n=Math.round(Number(n));if(!(n>=1000)){note('Give at least 1,000 tokens');return}save(n)};
+  w.appendChild(button('Save',function(){send(i.value)},'primary'));
+  if(value){w.appendChild(button('+500k',function(){send(value+500000)}));w.appendChild(button('+2M',function(){send(value+2000000)}))}
+  return w}
+function allowanceBox(p,d,change,off){
+  var w=el('div','allow'),mode=off?'off':p.allowance===-1?'unlimited':p.allowance?'own':'all';
+  w.appendChild(el('h2','','AI allowance'));
+  w.appendChild(el('div','sub','Used this month: '+num(p.aiTokens)+' tokens in '+num(p.aiRequests)+' requests to the AI.'));
+  var line=el('div','line'),s=el('select');s.setAttribute('aria-label','AI allowance');
+  [['all','Same as everybody ('+(d.allowanceForAll?short(d.allowanceForAll)+' a month':'no limit')+')'],['own','Set a limit for this person'],['unlimited','Unlimited'],['off','Off']].forEach(function(o){
+    var x=el('option','',o[1]);x.value=o[0];s.appendChild(x)});
+  s.value=S.limiting===p.id&&!off?'own':mode;line.appendChild(s);w.appendChild(line);
+  s.addEventListener('change',function(){
+    var rest=p.off.filter(function(x){return x!=='ai'}),v=s.value;S.limiting=v==='own'?p.id:null;
+    if(v==='off')change({off:rest.concat(['ai'])},'AI is off');
+    else if(v==='own'){if(off)change({off:rest},'Now set the limit');else paintPeople()}
+    else change(off?{off:rest,allowance:v==='unlimited'?-1:null}:{allowance:v==='unlimited'?-1:null},v==='unlimited'?'No limit':'Same as everybody')});
+  if(s.value==='own')w.appendChild(amount(p.allowance>0?p.allowance:null,function(n){S.limiting=null;change({allowance:n},'Limit saved')}));
+  return w}
 function personCard(p,d){
   var c=el('div','card'),top=el('div','row'),who=el('div','who');
   var n=el('div');n.appendChild(el('b','',p.name||'(no name)'));
   if(p.admin)n.appendChild(el('span','pill ok',' Admin'));if(p.blocked)n.appendChild(el('span','pill bad','Blocked'));else if(p.off.length)n.appendChild(el('span','pill warn',p.off.length+' switched off'));
-  who.appendChild(n);who.appendChild(el('div','',p.email));
+  who.appendChild(n);who.appendChild(el('div','',p.email));who.appendChild(el('div','sub',aiLine(p,d)));
   who.appendChild(el('div','sub','Joined '+ago(p.joined)+(p.lastSignIn?' · last signed in '+ago(p.lastSignIn):'')+(p.google?' · Google':p.confirmed?'':' · email not confirmed')));
   top.appendChild(who);
-  if(!p.admin)top.appendChild(button(S.open===p.id?'Close':'Manage',function(){S.open=S.open===p.id?null:p.id;S.confirm=null;S.del=null;paintPeople()}));
+  if(!p.admin)top.appendChild(button(S.open===p.id?'Close':'Manage',function(){S.open=S.open===p.id?null:p.id;S.confirm=null;S.del=null;S.limiting=null;paintPeople()}));
   c.appendChild(top);
   if(S.open===p.id&&!p.admin){
     var change=async function(body,done){var r=await api('/api/admin/people/'+encodeURIComponent(p.id),'PATCH',body);if(r){d.people[d.people.indexOf(p)]=r.person;S.confirm=null;note(done)}paintPeople()};
+    if(!p.blocked&&d.offForAll.indexOf('ai')<0)c.appendChild(allowanceBox(p,d,change,p.off.indexOf('ai')>=0));
     if(!p.blocked)c.appendChild(switches(p.off,d.offForAll,d.features,function(next,done){change({off:next},done)}));
     var act=el('div','row');act.style.marginTop='12px';
     if(p.blocked)act.appendChild(button('Unblock',function(){change({blocked:false},'Unblocked')}));
@@ -349,6 +408,15 @@ function paintPeople(){
   h.appendChild(t);h.appendChild(button(S.all?'Close':'Change',function(){S.all=!S.all;paintPeople()}));all.appendChild(h);
   if(S.all){all.appendChild(el('div','sub','These apply to everyone who is not an admin, now and in future.'));
     all.appendChild(switches(d.offForAll,null,d.features,async function(next,done){var r=await api('/api/admin/everyone','PUT',{off:next});if(r){d.offForAll=r.offForAll;note(done+' for everybody')}paintPeople()}))}
+  var al=el('div','allow');al.appendChild(el('b','','AI allowance for everybody'));
+  al.appendChild(el('div','sub',(d.allowanceForAll?num(d.allowanceForAll)+' tokens a month each':'No limit')+'. A person with their own setting keeps it.'));
+  var setAll=async function(v,done){var r=await api('/api/admin/allowance','PUT',{allowance:v});if(r){d.allowanceForAll=r.allowanceForAll;S.allow=false;note(done)}paintPeople()};
+  var bl=el('div','line');
+  if(S.allow){al.appendChild(amount(d.allowanceForAll,function(n){setAll(n,'Limit saved for everybody')}));
+    if(d.allowanceForAll)bl.appendChild(button('Remove the limit',function(){setAll(null,'No limit for everybody')}));
+    bl.appendChild(button('Close',function(){S.allow=false;paintPeople()}))}
+  else bl.appendChild(button(d.allowanceForAll?'Change':'Set a limit',function(){S.allow=true;paintPeople()}));
+  al.appendChild(bl);all.appendChild(al);
   $('count').textContent=num(d.total)+(S.q?' found':' people, newest first');
   d.people.forEach(function(p){list.appendChild(personCard(p,d))});
   if(!d.people.length)list.appendChild(el('div','card sub','Nobody matches that.'));
@@ -407,6 +475,7 @@ function system(d){
   var g=el('div','grid');
   g.appendChild(stat('Workspaces',num(w.total),num(w.members)+' memberships'));
   g.appendChild(stat('Helper actions',num(d.helperActions.today),'today ('+num(d.helperActions.last7d)+' in 7 days)'));
+  g.appendChild(stat('AI tokens',num(d.aiTokens.month),'this month ('+num(d.aiTokens.today)+' today), on your AI key'));
   g.appendChild(stat('Calls',num(c.calls7d),'started in 7 days'));
   g.appendChild(stat('Team chat posts',num(c.posts1d),'today ('+num(c.posts)+' in all)'));
   o.appendChild(g);
@@ -448,7 +517,7 @@ $('out-btn').addEventListener('click',async function(){await call('/api/auth/log
 function start(){var m=location.hash.match(/^#reset\/([\w-]+)/);if(m){gate('reset',{token:m[1]});return true}return false}
 window.addEventListener('hashchange',start);
 if(!start())run();
-setInterval(function(){if(S.in&&!document.hidden&&!S.open&&!S.all)load().catch(function(){})},60000)
+setInterval(function(){if(S.in&&!document.hidden&&!S.open&&!S.all&&!S.allow)load().catch(function(){})},60000)
 })();
 """
 

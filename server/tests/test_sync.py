@@ -11,8 +11,8 @@ def test_new_workspace_snapshot(me):
 
 def test_push_create_pull_and_snapshot_order(me):
     cur = me.snap()["cursor"]
-    r = me.push([{"k": "todo", "id": "t_a", "create": todo("t_a", "First", key="AK-100")},
-                 {"k": "todo", "id": "t_b", "create": todo("t_b", "Second", key="AK-101")}])
+    r = me.push([{"k": "todo", "id": "t_a", "create": todo("t_a", "First", key="AK-1")},
+                 {"k": "todo", "id": "t_b", "create": todo("t_b", "Second", key="AK-2")}])
     assert len(r["applied"]) == 2 and not r["rejected"]
     p = me.pull(cur)
     assert {u["id"] for u in p["upserts"]} == {"t_a", "t_b"} and p["cursor"] == r["cursor"]
@@ -22,14 +22,14 @@ def test_push_create_pull_and_snapshot_order(me):
 
 
 def test_todo_keys_never_collide(me, signup):
-    me.push([{"k": "todo", "id": "t_a", "create": todo("t_a", key="AK-100")}])
-    r = me.push([{"k": "todo", "id": "t_b", "create": todo("t_b", key="AK-100")}])
+    me.push([{"k": "todo", "id": "t_a", "create": todo("t_a", key="AK-1")}])
+    r = me.push([{"k": "todo", "id": "t_b", "create": todo("t_b", key="AK-1")}])
     patch = r["patches"][0]
-    assert patch["id"] == "t_b" and patch["set"]["key"] == "AK-101"
+    assert patch["id"] == "t_b" and patch["set"]["key"] == "AK-2"
     keys = sorted(t["key"] for t in me.snap()["todos"])
-    assert keys == ["AK-100", "AK-101"]
+    assert keys == ["AK-1", "AK-2"]
     r = me.push([{"k": "todo", "id": "t_c", "create": todo("t_c", key="not-a-key")}])
-    assert r["patches"][0]["set"]["key"] == "AK-102"
+    assert r["patches"][0]["set"]["key"] == "AK-3"
 
 
 def test_create_is_idempotent_and_set_merges_fields(me):

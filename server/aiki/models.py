@@ -59,6 +59,7 @@ class User(Base):
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)  # blocked: cannot sign in at all
     limits: Mapped[list] = mapped_column(JSONType, default=list, server_default="[]")  # parts of Aiki switched off for this person
+    ai_allowance: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # AI tokens a month: None = as everybody, -1 = no limit
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
@@ -78,6 +79,15 @@ class UseDay(Base):
     feature: Mapped[str] = mapped_column(String(24), primary_key=True)
     n: Mapped[int] = mapped_column(Integer, default=0)
     last_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+
+
+class AiUse(Base):
+    """AI tokens a person used on a day, on the server's own key. For the allowance on /admin."""
+    __tablename__ = "ai_use"
+    user_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    requests: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class ApiHour(Base):
@@ -146,7 +156,7 @@ class Workspace(Base):
     paystack_subscription: Mapped[str | None] = mapped_column(String(64), nullable=True)
     paystack_email_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     change_seq: Mapped[int] = mapped_column(BigInteger, default=0)  # last change id handed out
-    todo_seq: Mapped[int] = mapped_column(Integer, default=100)
+    todo_seq: Mapped[int] = mapped_column(Integer, default=1)
     settings: Mapped[dict] = mapped_column(JSONType, default=dict)  # model, webSearch, mode
     ai_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)

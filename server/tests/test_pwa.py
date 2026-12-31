@@ -39,7 +39,7 @@ def test_every_icon_in_the_manifest_is_a_png_of_the_size_it_claims(client):
 def test_service_worker_is_served_fresh_from_the_root(client):
     r = client.get("/sw.js")
     assert r.status_code == 200 and "javascript" in r.headers["content-type"]
-    assert "no-cache" in r.headers["cache-control"]
+    assert "max-age=0" in r.headers["cache-control"]
     assert r.headers["service-worker-allowed"] == "/"
     assert "__VERSION__" not in r.text and pwa.version() in r.text
     assert "startsWith('/api/')" in r.text  # data is never kept by the worker: only the app and plain pages

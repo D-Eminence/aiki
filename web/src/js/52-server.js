@@ -14,7 +14,7 @@ function setUser(u){
   db.user=Object.assign(db.user||{},{id:u.id,name:u.name,email:u.email,lang:u.lang||'en',tz:u.tz||guessTz(),onboarded:!!u.onboarded,signedOut:false,emailVerified:!!u.emailVerified,hasPassword:u.hasPassword!==false,google:!!u.google});
   const s=db.settings;s.notif=Object.assign({push:true,email:false,whatsapp:false,quiet:false,ring:true},p.notif||{});s.mode=p.mode||'default';s.noteDismissed=!!p.noteDismissed;s.chatNoteDismissed=!!p.chatNoteDismissed;s.twofa=false}
 function wsFromSnapshot(s){
-  const w={id:s.id,name:s.name,seq:s.seq||100,helpers:[],todos:[],files:[],folders:[],inbox:[],routines:[],apps:{},spaces:[],members:[],chats:[],approvals:[],activity:[],customAbilities:[],usage:{},template:s.template||null,created:s.created||now()};
+  const w={id:s.id,name:s.name,seq:s.seq||1,helpers:[],todos:[],files:[],folders:[],inbox:[],routines:[],apps:{},spaces:[],members:[],chats:[],approvals:[],activity:[],customAbilities:[],usage:{},template:s.template||null,created:s.created||now()};
   for(const c of Object.values(COLL))w[c]=s[c]||[];
   w.chats.forEach(c=>{c.msgs=c.msgs||[]});
   w.files.forEach(f=>{f.text=''});

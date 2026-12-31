@@ -201,7 +201,7 @@ def _tool_input(j: dict, name: str) -> dict | None:
     return None
 
 
-def ask_claude(key: str, own_key: bool, model: str, form: dict, facts: list[ApplyFact], who: str, today: str) -> dict:
+def ask_claude(key: str, own_key: bool, model: str, form: dict, facts: list[ApplyFact], who: str, today: str, user_id: str) -> dict:
     pasted = form.get("source") == "pasted"
     body_form = {"title": form.get("title", ""), "about": form.get("about", "")}
     if not pasted:
@@ -210,7 +210,7 @@ def ask_claude(key: str, own_key: bool, model: str, form: dict, facts: list[Appl
                + ("THE FORM, pasted as text. List its questions in `fields` with ids q1, q2 and so on, then answer them:\n" if pasted else "THE FORM:\n")
                + json.dumps(body_form, ensure_ascii=False))
     j = agent.call_claude(key, {"model": model, "max_tokens": 32000, "system": SYSTEM.format(who=who, today=today),
-                                "tools": [FILL_TOOL], "messages": [{"role": "user", "content": content}], **agent.effort_for(model)}, own_key)
+                                "tools": [FILL_TOOL], "messages": [{"role": "user", "content": content}], **agent.effort_for(model)}, own_key, user_id=user_id)
     out = _tool_input(j, "fill_application")
     if j.get("stop_reason") == "max_tokens" or out is None:
         raise agent.AgentError("The draft came back incomplete. Press Try again.", str(j.get("stop_reason")))
@@ -352,7 +352,7 @@ def _draft(item_id: str, started: tuple[str, str]) -> None:
     asked: list[dict] = []
     if key:
         try:
-            got = ask_claude(key, own, model, form, facts, who, today)
+            got = ask_claude(key, own, model, form, facts, who, today, user_id)
         except agent.AgentError as e:
             _finish(item_id, started, status="error", note=e.friendly, form=form, title=title[:200])
             return
@@ -471,13 +471,13 @@ def _host(url: str) -> str:
         return ""
 
 
-def search_calls(key: str, own_key: bool, model: str, who: str, today: str, facts: list[ApplyFact], have: list[str]) -> list[dict]:
+def search_calls(key: str, own_key: bool, model: str, who: str, today: str, facts: list[ApplyFact], have: list[str], user_id: str) -> list[dict]:
     msgs = [{"role": "user", "content": f"SAVED FACTS:\n{_facts_text(facts)}\n\nCALLS ALREADY LISTED (skip these):\n" + ("\n".join(have[:150]) or "(none)")}]
     seen_hosts: set[str] = set()
-    for _ in range(4):
+    for step in range(4):
         j = agent.call_claude(key, {"model": model, "max_tokens": 32000, "system": FIND_SYSTEM.format(who=who, today=today), "messages": msgs,
                                     "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 6}, FIND_TOOL],
-                                    **agent.effort_for(model)}, own_key)
+                                    **agent.effort_for(model)}, own_key, user_id=user_id, started=step > 0)
         for b in j.get("content") or []:
             if b.get("type") == "web_search_tool_result":
                 seen_hosts.update(_host(r.get("url", "")) for r in _list(b.get("content")) if isinstance(r, dict))
@@ -533,7 +533,7 @@ def find(ws_id: str, user_id: str, scopes: list[str], notify: bool = False) -> N
                     problem = str((e.detail or {}).get("message", "You have reached today's limit."))
                     break
             try:
-                calls = search_calls(key, own, model, who, today, facts, have)
+                calls = search_calls(key, own, model, who, today, facts, have, user_id)
             except agent.AgentError as e:
                 problem = e.friendly
                 continue

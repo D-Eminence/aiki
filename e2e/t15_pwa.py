@@ -30,7 +30,7 @@ t.wait("navigator.serviceWorker.getRegistration().then(r=>!!(r&&r.active))", tim
 t.wait("caches.keys().then(async ks=>{for(const k of ks){const c=await caches.open(k);if(await c.match('/__app'))return true}return false})", timeout=20, label='app saved by the worker')
 t.ok(True, 'service worker installed and the app is saved on the device')
 sw_src = pg.evaluate("fetch('/sw.js').then(r=>({cc:r.headers.get('cache-control'),allowed:r.headers.get('service-worker-allowed'),ct:r.headers.get('content-type')}))")
-t.ok('no-cache' in sw_src['cc'] and sw_src['allowed'] == '/' and 'javascript' in sw_src['ct'], 'sw.js is never cached and covers the whole site')
+t.ok('max-age=0' in sw_src['cc'] and sw_src['allowed'] == '/' and 'javascript' in sw_src['ct'], 'sw.js is never cached and covers the whole site')
 
 # ---------- a copy of the data is kept ----------
 add_todo('Online task')

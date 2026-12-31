@@ -646,19 +646,11 @@ def delete_entity(db: Session, ws: Workspace, id: str, change: int | None = None
     return keys
 
 
-def _assign_todo_key(db: Session, ws: Workspace, d: dict) -> bool:
-    key = str(d.get("key") or "")
-    m = re.fullmatch(r"AK-(\d+)", key)
-    taken = False
-    if m:
-        taken = db.scalar(select(Entity.id).where(Entity.workspace_id == ws.id, Entity.kind == "todo", Entity.deleted.is_(False),
-                                                   Entity.data["key"].as_string() == key).limit(1)) is not None
-    if not m or taken:
-        d["key"] = f"AK-{ws.todo_seq}"
-        ws.todo_seq += 1
-        return True
-    ws.todo_seq = max(ws.todo_seq, int(m.group(1)) + 1)
-    return False
+def _assign_todo_key(db: Session, ws: Workspace, d: dict) -> None:
+    """The next number, always given out here: AK-1, AK-2, ... so the highest one is how many to-dos there have ever been.
+    A device's own guess (it may be offline, or behind) is replaced; apply_ops sends the real number back to it."""
+    d["key"] = f"AK-{ws.todo_seq}"
+    ws.todo_seq += 1
 
 
 def _routine_fix(e: Entity, d: dict, user_tz: str, creating: bool, server: bool = False):
@@ -900,7 +892,7 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
     ap = from_client(k, copy.deepcopy(op.get("app") or {}), uid)
     blocked = SERVER_ONLY.get(k, set())
     for f in list(st):
-        if f in blocked or f.startswith("_") or f in ("id", "msgs"):
+        if f in blocked or f.startswith("_") or f in ("id", "msgs") or (k == "todo" and f == "key"):  # a number is never changed
             st.pop(f)
     for f in list(ap):
         if f in blocked or f not in APPEND_FIELDS and not isinstance(d.get(f), list):
@@ -1035,7 +1027,7 @@ def called(name: str) -> str:
 
 
 def create_workspace(db: Session, owner: User, name: str) -> Workspace:
-    ws = Workspace(name=(name or "My workspace")[:80], owner_id=owner.id, tz=owner.tz or "Africa/Lagos", change_seq=0, todo_seq=100, settings={})
+    ws = Workspace(name=(name or "My workspace")[:80], owner_id=owner.id, tz=owner.tz or "Africa/Lagos", change_seq=0, todo_seq=1, settings={})
     db.add(ws)
     db.flush()
     db.add(Membership(workspace_id=ws.id, user_id=owner.id, role="owner"))

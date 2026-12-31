@@ -12,6 +12,7 @@ from html import escape
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
 
+from .. import edge
 from ..config import get_settings
 from ..services import google
 
@@ -75,7 +76,7 @@ def _shell(here: str, head_extra: str, body: str, s) -> HTMLResponse:
             f'<footer><p class="muted">Aiki is run by {_operator(s)}. Contact: {_contact(s)}.</p>'
             f'<p class="muted"><a href="/about">About</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p></footer>'
             f'</main></body></html>')
-    return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "Cache-Control": "public, max-age=300"})
+    return HTMLResponse(html, headers={"Content-Security-Policy": CSP, **edge.headers(browser="public, max-age=300")})
 
 
 def _page(title: str, here: str, body: str, s) -> HTMLResponse:

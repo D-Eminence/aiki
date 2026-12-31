@@ -102,14 +102,14 @@ Work out which call it is and use web search to find its official page or applic
 Then call found_call once."""
 
 
-def ask(key: str, own_key: bool, model: str, today: str, data: bytes, mime: str, text: str) -> tuple[dict, set[str]]:
+def ask(key: str, own_key: bool, model: str, today: str, data: bytes, mime: str, text: str, user_id: str) -> tuple[dict, set[str]]:
     content = [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(data).decode()}}] if mime else []
     content.append({"type": "text", "text": "SHARED:\n" + (text or "(the picture above)")})
     msgs, seen = [{"role": "user", "content": content}], set()
-    for _ in range(4):
+    for step in range(4):
         j = agent.call_claude(key, {"model": model, "max_tokens": 16000, "system": SYSTEM.format(today=today), "messages": msgs,
                                     "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}, FOUND_TOOL],
-                                    **agent.effort_for(model)}, own_key)
+                                    **agent.effort_for(model)}, own_key, user_id=user_id, started=step > 0)
         for b in j.get("content") or []:
             if b.get("type") == "web_search_tool_result":
                 seen.update(svc._host(r.get("url", "")) for r in svc._list(b.get("content")) if isinstance(r, dict))
@@ -166,7 +166,7 @@ def _read(item_id: str, data: bytes, mime: str, text: str) -> None:
     if not key:
         _finish(item_id, status="manual", note=note)
         return
-    got, seen = ask(key, own, model, today, data, mime, text)
+    got, seen = ask(key, own, model, today, data, mime, text, user_id)
     title = str(got.get("title") or "").strip()[:200]
     if not got.get("found") or not title:
         why = str(got.get("problem") or "").strip()[:400]

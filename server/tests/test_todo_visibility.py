@@ -142,13 +142,13 @@ def test_files_on_someone_elses_to_do_and_the_activity_that_names_it_stay_privat
 
 
 def test_the_helpers_only_know_the_work_their_person_may_see(team):
-    give(team, "t_zainab", "zainab", key="AK-201")
-    give(team, "t_tunde", "tunde", key="AK-202")
-    give(team, "t_pin", "zainab", key="AK-203", pinned=True)
+    give(team, "t_zainab", "zainab", key="AK-1")
+    give(team, "t_tunde", "tunde", key="AK-2")
+    give(team, "t_pin", "zainab", key="AK-3", pinned=True)
     ws = team["amina"].wid
     run = lambda a, name, inp=None: json.loads(agent._exec(name, inp or {}, agent.Ctx(ws_id=ws, user_id=uid(a))))
-    assert sorted(t["key"] for t in run(team["tunde"], "list_todos")) == ["AK-202", "AK-203"]
-    assert sorted(t["key"] for t in run(team["amina"], "list_todos")) == ["AK-201", "AK-202", "AK-203"]
-    assert run(team["tunde"], "update_todo", {"key": "AK-201", "status": "progress"}) == {"error": "No to-do with that key"}
-    assert "pinned" in run(team["tunde"], "update_todo", {"key": "AK-203", "status": "progress"})["error"]
-    assert "noted" in run(team["zainab"], "mark_followed_up", {"key": "AK-203"})
+    assert sorted(t["key"] for t in run(team["tunde"], "list_todos")) == ["AK-2", "AK-3"]
+    assert sorted(t["key"] for t in run(team["amina"], "list_todos")) == ["AK-1", "AK-2", "AK-3"]
+    assert run(team["tunde"], "update_todo", {"key": "AK-1", "status": "progress"}) == {"error": "No to-do with that key"}
+    assert "pinned" in run(team["tunde"], "update_todo", {"key": "AK-3", "status": "progress"})["error"]
+    assert "noted" in run(team["zainab"], "mark_followed_up", {"key": "AK-3"})

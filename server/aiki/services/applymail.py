@@ -73,11 +73,11 @@ def _new_mail(conn_id: str, user_id: str, since: datetime, seen: set[str]) -> li
         return out
 
 
-def match(key: str, own_key: bool, model: str, apps: list[dict], mail: list[dict]) -> list[dict]:
+def match(key: str, own_key: bool, model: str, apps: list[dict], mail: list[dict], user_id: str) -> list[dict]:
     content = ("APPLICATIONS SENT:\n" + "\n".join(json.dumps(a, ensure_ascii=False) for a in apps)
                + "\n\nEMAILS:\n" + "\n".join(json.dumps({k: m.get(k, "") for k in ("id", "from", "subject", "date", "text")}, ensure_ascii=False) for m in mail))
     j = agent.call_claude(key, {"model": model, "max_tokens": 16000, "system": SYSTEM, "tools": [MATCH_TOOL],
-                                "messages": [{"role": "user", "content": content}], **agent.effort_for(model)}, own_key)
+                                "messages": [{"role": "user", "content": content}], **agent.effort_for(model)}, own_key, user_id=user_id)
     out = svc._tool_input(j, "match_replies")
     if j.get("stop_reason") == "max_tokens" or out is None:
         raise agent.AgentError("Matching the replies did not finish. It will be tried again.", str(j.get("stop_reason")))
@@ -117,7 +117,7 @@ def check(ws_id: str, user_id: str) -> int:
                     ws = db.get(Workspace, ws_id)
                     plans.check_actions(db, ws)
                     plans.bump_usage(db, ws, 1)
-                found = match(key, own, model, apps, mail)
+                found = match(key, own, model, apps, mail, user_id)
             except (google.GoogleError, agent.AgentError) as e:
                 problem = getattr(e, "friendly", None) or str(e)
                 continue
@@ -196,7 +196,7 @@ def take(ws_id: str, user_id: str, mail: list[dict]) -> int:
                 ws = db.get(Workspace, ws_id)
                 plans.check_actions(db, ws)
                 plans.bump_usage(db, ws, 1)
-            found = match(key, own, model, apps, mail)
+            found = match(key, own, model, apps, mail, user_id)
         except agent.AgentError as e:
             _remember(ws_id, user_id, [], e.friendly)
             return 0
