@@ -1023,6 +1023,14 @@ def inbox_item(db: Session, ws: Workspace, owner_id: str, title: str, text: str,
     return e
 
 
+def called(name: str) -> str:
+    """What a person goes by, for their workspace's name: the first word, or the whole name when that word is only an initial ("D Eminence")."""
+    words = (name or "").split()
+    if not words:
+        return "My"
+    return " ".join(words) if len(words[0].replace(".", "")) <= 2 else words[0]
+
+
 def create_workspace(db: Session, owner: User, name: str) -> Workspace:
     ws = Workspace(name=(name or "My workspace")[:80], owner_id=owner.id, tz=owner.tz or "Africa/Lagos", change_seq=0, todo_seq=100, settings={})
     db.add(ws)

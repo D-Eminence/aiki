@@ -134,7 +134,7 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "",
         if inv:
             _accept(db, inv, u)
         else:
-            store.create_workspace(db, u, f"{(name.split() or ['My'])[0]}'s workspace")
+            store.create_workspace(db, u, f"{store.called(name)}'s workspace")
     elif inv:
         _accept(db, inv, u)
 

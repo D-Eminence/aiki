@@ -63,8 +63,7 @@ async function enterApp(user,o={}){
   handleReturnParams()}
 async function finishNoWorkspace(announce){
   try{
-    const first=(db.user.name||'My').split(/\s+/)[0];
-    const r=await POST('/api/w',{name:first+"'s workspace"});
+    const r=await POST('/api/w',{name:(db.user.name?firstName():'My')+"'s workspace"});
     const me=await GET('/api/auth/me');setUser(me.user);await loadWorkspace(r.id);
     ui.auth=null;route=parseHash();renderCurrent(true);if(announce)toast('We made you a new workspace.')
   }catch(e){errToast(e)}}

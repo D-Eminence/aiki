@@ -153,8 +153,7 @@ def signup(body: SignupIn, request: Request, response: Response, db: Session = D
     if inv:
         _accept(db, inv, u)
     else:
-        first = (u.name.split() or ["My"])[0]
-        store.create_workspace(db, u, f"{first}'s workspace")
+        store.create_workspace(db, u, f"{store.called(u.name)}'s workspace")
     verify_tok = code = None
     if st.require_email_verification and not inv:
         verify_tok = issue_email_token(db, u, "verify", 48)

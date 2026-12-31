@@ -47,7 +47,7 @@ A.onbBack=()=>{ui.onb.step--;renderGate()};
 A.onbSkip=()=>{ui.onb.tpl='blank';A.onbFinish()};
 A.onbTpl=el=>{ui.onb.tpl=el.dataset.v;$$('.tplgrid button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===el.dataset.v)))};
 A.onbFinish=()=>{if(SRV.on){serverFinishOnboarding();return}const o=ui.onb,name=o.name.trim(),first=name.split(/\s+/)[0];
-  mut(d=>{d.user.name=name;d.user.lang=o.lang;d.user.onboarded=true;d.user.signedOut=false;const ws=d.ws[d.cur];ws.name=first+"'s workspace";ws.members[0].name=name;seedWorkspace(ws,o.tpl,first)},{silent:true});
+  mut(d=>{d.user.name=name;d.user.lang=o.lang;d.user.onboarded=true;d.user.signedOut=false;const ws=d.ws[d.cur];ws.name=firstName()+"'s workspace";ws.members[0].name=name;seedWorkspace(ws,o.tpl,first)},{silent:true});
   ui.onb=null;location.hash='#/today';renderCurrent(true)};
 A.signIn=()=>{mut(d=>{d.user.signedOut=false},{silent:true});if(location.hash.replace('#','')===''||location.hash==='#/')location.hash='#/today';renderCurrent(true)};
 A.startFresh=()=>confirmDlg({title:'Start fresh?',text:'This erases everything in this browser, including your workspaces and files, and lets someone new set up Aiki.',label:'Erase and start fresh',danger:true,fn:()=>resetAll()});
