@@ -17,7 +17,7 @@ from ..deps import ACCESS_COOKIE, ACCESS_TTL, REFRESH_COOKIE, current_user, err
 from ..models import AuthSession, EmailToken, Invitation, Membership, User, Workspace, utcnow
 from ..security import (hash_password, hash_token, needs_rehash, new_code, password_problem, random_token, safe_eq, sign,
                         verify_password)
-from ..services import mailer, store
+from ..services import access, mailer, store
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s.]{2,}$")
@@ -77,6 +77,7 @@ def user_out(db: Session, u: User) -> dict:
     prefs = u.prefs or {}
     return {"id": u.id, "name": u.name, "email": u.email, "emailVerified": u.email_verified, "tz": u.tz, "lang": u.lang,
             "prefs": prefs, "onboarded": bool(prefs.get("onboarded")), "hasPassword": bool(u.has_password), "google": bool(u.google_sub),
+            "admin": access.is_admin(u), "off": sorted(access.off(u)),
             "workspaces": [{"id": w.id, "name": w.name, "role": m.role, "plan": w.plan, **({"suspended": True} if m.suspended_at else {})} for m, w in rows]}
 
 
@@ -162,6 +163,7 @@ def signup(body: SignupIn, request: Request, response: Response, db: Session = D
     u.last_login_at = utcnow()
     out = {"user": user_out(db, u), "verificationRequired": bool(verify_tok)}
     db.commit()
+    access.tell_admins(db, u)
     if verify_tok:
         mailer.verify_email(u.email, u.name, verify_tok, code)
         # no session until the email is confirmed

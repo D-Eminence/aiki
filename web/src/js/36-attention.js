@@ -62,7 +62,7 @@ function attItems(t0=now()){
   const tk=tkUnread();if(tk>0)add({key:'tk',kind:'msg',icon:'chats',go:'/talk',title:plural(tk,'unread team message'),sub:'Team chat',sev:'soon'});
   const ib=unreadCount();if(ib>0)add({key:'ib',kind:'msg',icon:'inbox',go:'/inbox',title:plural(ib,'unread inbox item'),sub:'Inbox',sev:'ok'});
   out.sort((a,b)=>ATT_RANK[a.sev]-ATT_RANK[b.sev]||(a.at==null?Infinity:a.at)-(b.at==null?Infinity:b.at));
-  return out}
+  return out.filter(x=>!shutView(x.key==='tk'?'talk':x.key==='ib'?'inbox':{work:'todos',review:'todos',policy:'policies',live:'calls',meeting:'calls'}[x.kind]))}
 
 /* the little countdown on the right of a row */
 function attCd(it,t0=now()){

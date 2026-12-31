@@ -23,7 +23,7 @@ from .. import runtime
 from ..config import get_settings
 from ..db import session_scope
 from ..models import Entity, Membership, User, Workspace
-from . import agent, mailer, plans, store
+from . import access, agent, mailer, plans, store
 
 log = logging.getLogger("aiki.sched")
 POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="aiki-routine")
@@ -181,6 +181,7 @@ def run_routine(ws_id: str, rid: str, *, missed: bool = False, manual: bool = Fa
         user_tz, notif = user.tz, dict((user.prefs or {}).get("notif") or {})
         user_email, user_name, quiet = user.email, user.name, _quiet_now(user)
         ai_ok = plans.ai_available(ws)
+        allowed, ai_mine = access.can(user, "routines"), access.can(user, "ai")
         over = False
         if not manual:
             try:
@@ -190,11 +191,15 @@ def run_routine(ws_id: str, rid: str, *, missed: bool = False, manual: bool = Fa
         db.expunge_all()
     reminder = prompt.lower().startswith("remind me to")
     status, text, blocks, refs = "ok", "", [], {}
-    if missed:
+    if not allowed:
+        status, text = "failed", access.UNAVAILABLE
+    elif missed:
         status, text = "missed", f"This routine was due while Aiki was not running, so I skipped it. The next run is already scheduled."
     elif reminder:
         text = prompt[len("remind me to"):].strip(" .") or name
         text = f"Reminder: {text}"
+    elif not ai_mine:
+        status, text = "failed", access.UNAVAILABLE
     elif not ai_ok:
         status, text = "failed", "AI is not set up for this workspace yet, so I could not run this. A workspace admin can add a Claude API key in Settings."
     elif over:

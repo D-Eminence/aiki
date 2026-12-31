@@ -15,7 +15,7 @@ from ..db import get_db
 from ..deps import Ctx, err, workspace_ctx
 from ..models import ApplyFact, ApplyItem, ApplyPref, Membership, User, Workspace, utcnow
 from ..security import hash_token, random_token, safe_eq
-from ..services import applications as svc
+from ..services import access, applications as svc
 from ..services import applyforms, applymail, applyshare, apptodos, google, mailbridge, plans, store, zoho
 
 router = APIRouter(prefix="/api/w/{wid}/applications", tags=["applications"])
@@ -226,7 +226,7 @@ def _key_parts(request: Request, kind: str) -> tuple[str, str, str]:
 def _still_in(db: Session, wid: str, uid: str) -> tuple[Workspace, User] | None:
     member = db.scalar(select(Membership).where(Membership.workspace_id == wid, Membership.user_id == uid))
     ws, user = db.get(Workspace, wid), db.get(User, uid)
-    if not member or member.suspended_at or not ws or not user or user.disabled or store.ROLE_RANK.get(member.role) is None:
+    if not member or member.suspended_at or not ws or not user or not access.can(user, "applications") or store.ROLE_RANK.get(member.role) is None:
         return None
     return ws, user
 

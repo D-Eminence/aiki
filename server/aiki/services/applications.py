@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from .. import runtime
 from ..db import session_scope
 from ..models import ApplyFact, ApplyItem, ApplyPref, User, Workspace, utcnow
-from . import agent, applyforms, plans, push
+from . import access, agent, applyforms, plans, push
 
 log = logging.getLogger("aiki.applications")
 POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="aiki-apply")
@@ -581,10 +581,10 @@ def daily() -> int:
         for row, user in rows:
             data = dict(row.data or {})
             now = today_for(user.tz)
-            if data.get("daily") and not user.disabled and now.hour >= DAILY_FROM_HOUR and data.get("lastRun") != now.strftime("%Y-%m-%d"):
+            if data.get("daily") and access.can(user, "applications") and now.hour >= DAILY_FROM_HOUR and data.get("lastRun") != now.strftime("%Y-%m-%d"):
                 data["lastRun"] = now.strftime("%Y-%m-%d")
                 data["todo"] = scopes_with_facts(db, row.workspace_id, row.user_id)
-            if data.get("todo") and not public_settings(data)["finding"]:
+            if data.get("todo") and access.can(user, "applications") and not public_settings(data)["finding"]:
                 due.append((row.workspace_id, row.user_id, data["todo"][0]))
                 data["todo"] = data["todo"][1:]
                 data["findingSince"] = utcnow().isoformat()

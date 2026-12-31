@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from ..db import session_scope
 from ..models import Call, CallPerson, Entity, Membership, PushSent, PushSubscription, Room, RoomMember, RoomPost, User, Workspace, utcnow
-from . import push, talk
+from . import access, push, talk
 
 log = logging.getLogger("aiki.remind")
 
@@ -298,10 +298,12 @@ def run(now: datetime | None = None, *, force: bool = False) -> dict:
             for step in (_meeting_pass, _daily_pass, _deadline_pass, _chat_pass):
                 sp = db.begin_nested()
                 try:
+                    part = {_meeting_pass: "calls", _deadline_pass: "todos", _chat_pass: "talk"}.get(step)
+                    mine = {k: u for k, u in users.items() if part is None or access.can(u, part)}   # no reminders about a part switched off
                     if step is _meeting_pass:
-                        step(db, users, now, out)
+                        step(db, mine, now, out)
                     else:
-                        step(db, users, member, now, out)
+                        step(db, mine, member, now, out)
                     sp.commit()
                 except Exception:  # noqa: BLE001
                     sp.rollback()

@@ -17,7 +17,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from ..models import Connection, Entity, Membership, PolicyAck, PollVote, StoredFile, User, Workspace, new_id, utcnow
-from . import bus
+from . import access, bus
 from . import penalties, plans
 
 ROLE_RANK = {"guest": 0, "member": 1, "admin": 2, "owner": 3}
@@ -781,6 +781,9 @@ def apply_ops(db: Session, ws: Workspace, user: User, role: str, ops: list[dict]
                 raise OpError("bad_op", "Unknown item")
             if rank < ROLE_RANK[KINDS[k][1]]:
                 raise OpError("forbidden", "You do not have permission to do that here.")
+            part = access.KIND_PARTS.get(k)
+            if part and not access.can(user, part):
+                raise OpError("feature_off", access.UNAVAILABLE)
             sp = db.begin_nested()
             try:
                 created_activity |= _one(db, ws, user, op, k, id_, change, ai_on, out, rank)

@@ -29,11 +29,17 @@ pg.evaluate("fetch('/api/auth/logout',{method:'POST',headers:{'X-Requested-With'
 fake_google(pg)
 t.open(); pg.click('[data-act=authGoogle]'); pg.wait_for_timeout(2500)
 pg.goto(BASE + '/admin'); pg.wait_for_timeout(2000)
+t.ok('newest first' in t.text() and f'plain{tag}@example.com' in t.text(), 'admin sees the people who signed up')
+pg.fill('#q', f'plain{tag}'); pg.wait_for_timeout(900)
+t.ok('1 found' in t.text(), 'search by email finds one person')
+pg.click('text=Manage'); pg.locator('label.sw', has_text='To-dos').locator('input').click(); pg.wait_for_timeout(900)
+t.ok('1 switched off' in t.text(), 'a part can be switched off for that person')
+pg.click('#t-numbers'); pg.wait_for_timeout(1500)
 txt = t.text(); low = txt.lower()  # the headings are drawn in capitals
 t.ok('people' in low and 'workspaces' in low and 'speed (this server instance only)' in low and 'database round trip' in low, 'admin sees the dashboard: ' + txt[:120].replace('\n', ' '))
-t.ok('recent sign-ups (emails masked)' in low and 'e2e.admin@example.com' not in txt and 'e***@example.com' in txt, 'recent sign-ups are masked')
 t.ok('google connections' in low and 'server and settings' in low and 'database up to date' in low, 'google, server and settings cards are there')
 t.shot('251_admin')
+pg.click('#t-people'); pg.wait_for_timeout(900)
 
 # 4. it fits every screen size
 for name, w, h in (('phone-320', 320, 568), ('phone', 390, 844), ('tablet', 820, 1180), ('laptop', 1366, 768), ('wide', 2560, 1300)):

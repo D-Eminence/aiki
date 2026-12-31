@@ -25,7 +25,7 @@ from ..db import session_scope
 from ..models import Connection, Entity, Membership, User, Workspace
 from ..security import decrypt
 from . import files as F
-from . import apply_tools, decks, overview, plans, store
+from . import access, apply_tools, decks, overview, plans, store
 
 log = logging.getLogger("aiki.agent")
 POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="aiki-agent")
@@ -240,6 +240,13 @@ def exec_tool(name: str, inp: dict, ctx: Ctx) -> str:
 
 def _exec(name: str, inp: dict, ctx: Ctx) -> str:
     from . import google
+    part = "applications" if name in apply_tools.NAMES else access.TOOL_PARTS.get(name)
+    if name == "look_up":   # its subject says which part it reads
+        part = {"polls": "polls", "documents": "docs", "policies": "policies", "routines": "routines"}.get(str(inp.get("area") or ""))
+    if part:
+        with session_scope() as db:
+            if not access.can(db.get(User, ctx.user_id), part):
+                return _jr({"error": access.UNAVAILABLE})
     if name in decks.NAMES:
         with session_scope() as db:
             if not _is_main(_helper(db, ctx.ws_id, ctx.helper_id)):

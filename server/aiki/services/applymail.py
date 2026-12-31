@@ -16,7 +16,7 @@ from sqlalchemy import select
 from .. import runtime
 from ..db import session_scope
 from ..models import ApplyItem, ApplyPref, Connection, Membership, User, Workspace, utcnow
-from . import agent, google, plans, push
+from . import access, agent, google, plans, push
 from . import applications as svc
 
 log = logging.getLogger("aiki.applymail")
@@ -91,7 +91,7 @@ def check(ws_id: str, user_id: str) -> int:
     try:
         with session_scope() as db:
             ws, user = db.get(Workspace, ws_id), db.get(User, user_id)
-            if not ws or not user or user.disabled or not google.reading_enabled():
+            if not ws or not access.can(user, "applications") or not access.can(user, "connections") or not google.reading_enabled():
                 return 0
             data = svc.prefs_row(db, ws_id, user_id).data or {}
             chosen = data.get("mail") or {}
@@ -177,7 +177,7 @@ def take(ws_id: str, user_id: str, mail: list[dict]) -> int:
     try:
         with session_scope() as db:
             ws, user = db.get(Workspace, ws_id), db.get(User, user_id)
-            if not ws or not user or user.disabled:
+            if not ws or not access.can(user, "applications"):
                 return 0
             data = svc.prefs_row(db, ws_id, user_id).data or {}
             seen = set(data.get("seenMail") or [])

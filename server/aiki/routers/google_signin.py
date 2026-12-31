@@ -18,7 +18,7 @@ from ..db import get_db
 from ..deps import current_user
 from ..models import AuthSession, EmailToken, Invitation, User, utcnow
 from ..security import hash_password, hash_token, random_token, safe_eq, sign, unsign
-from ..services import google, store
+from ..services import access, google, store
 from .auth import _accept, _valid_tz, new_session, set_cookies
 
 log = logging.getLogger("aiki.google_signin")
@@ -123,6 +123,7 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "",
     elif u.disabled:
         return _back("disabled")
 
+    joined = not u
     if not u:
         if not inv and not st_.signups_enabled:
             return _back("closed")
@@ -142,6 +143,8 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "",
     u.last_login_at = utcnow()
     wid = inv.workspace_id if inv else None
     db.commit()
+    if joined:
+        access.tell_admins(db, u)
     q = [p for p in (f"joined={wid}" if wid else "", "gnote=takeover" if took_over else "") if p]
     resp = RedirectResponse("/#/today" + ("?" + "&".join(q) if q else ""), status_code=303)
     set_cookies(resp, sess, secret, u.id)

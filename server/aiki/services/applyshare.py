@@ -16,7 +16,7 @@ from sqlalchemy import select
 from .. import runtime
 from ..db import session_scope
 from ..models import ApplyItem, User, Workspace, utcnow
-from . import agent, applications as svc, applyforms, plans, push
+from . import access, agent, applications as svc, applyforms, plans, push
 
 log = logging.getLogger("aiki.applyshare")
 MAX_BYTES = 4 * 1024 * 1024  # a larger request never reaches the server on Vercel
@@ -149,6 +149,9 @@ def _read(item_id: str, data: bytes, mime: str, text: str) -> None:
             return
         ws, user = db.get(Workspace, item.workspace_id), db.get(User, item.user_id)
         if not ws or not user:
+            return
+        if not access.can(user, "applications"):
+            item.status, item.note = "failed", access.UNAVAILABLE
             return
         key, own, model = agent.key_for(ws), plans.has_own_key(ws), agent.model_for(ws)
         today = svc.today_for(user.tz).strftime("%Y-%m-%d")

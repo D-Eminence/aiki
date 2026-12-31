@@ -11,7 +11,7 @@ from .config import get_settings
 from .db import get_db
 from .models import AuthSession, Membership, User, Workspace, utcnow
 from .security import unsign
-from .services import store
+from .services import access, store
 
 ACCESS_COOKIE = "aiki_at"
 REFRESH_COOKIE = "aiki_rt"
@@ -38,8 +38,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
         if request.headers.get(CSRF_HEADER) != CSRF_VALUE:
             raise HTTPException(403, detail={"code": "csrf", "message": "Request blocked."})
     # the session and its person in ONE query: every request pays a round trip to the database for each query it runs
-    row = db.execute(select(AuthSession, User).join(User, User.id == AuthSession.user_id).where(AuthSession.id == str(p.get("s") or ""))).first()
-    s, u = row if row else (None, None)
+    row = db.execute(select(AuthSession, User, access.everyone_query()).join(User, User.id == AuthSession.user_id).where(AuthSession.id == str(p.get("s") or ""))).first()
+    s, u, everyone = row if row else (None, None, None)
     if not s or s.revoked_at or s.expires_at < utcnow() or s.user_id != p.get("u"):
         raise HTTPException(401, detail={"code": "revoked", "message": "Your session ended. Sign in again."})
     if not u or u.disabled:
@@ -48,6 +48,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
         s.last_used_at = utcnow()
         db.commit()
     request.state.session_id = s.id
+    access.remember(u, everyone)
+    access.gate(u, request)   # a part switched off for them, or for everybody
     return u
 
 

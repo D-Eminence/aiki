@@ -57,9 +57,17 @@ class User(Base):
     prefs: Mapped[dict] = mapped_column(JSONType, default=dict)  # notif settings, onboarded flag, theme
     failed_logins: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
-    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)  # blocked: cannot sign in at all
+    limits: Mapped[list] = mapped_column(JSONType, default=list, server_default="[]")  # parts of Aiki switched off for this person
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class AppSetting(Base):
+    """A setting for the whole of Aiki, changed on the /admin page."""
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[object] = mapped_column(JSONType)
 
 
 class AuthSession(Base):
