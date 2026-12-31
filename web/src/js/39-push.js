@@ -69,8 +69,9 @@ function remindSwitches(){
   const n=db.settings.notif,on=k=>n[k]!==false,all=on('remind');
   const row=(k,t,h)=>sw('nf_'+k,all&&on(k),`<strong>${t}</strong><br><span class="ak-help">${h}</span>`,'remindToggle',`data-k="${k}"`,!all);
   return `<div class="ak-card ak-stack"><div><h3 class="ak-h3">Reminders</h3><p class="ak-help" style="margin:4px 0 0">Aiki can nudge you from time to time, on the devices where notifications are on. Times are in your own time zone.</p></div>
-    ${sw('nf_remind',all,'<strong>Send me reminders</strong><br><span class="ak-help">The four kinds below. Messages and work given to you still arrive at once.</span>','remindToggle','data-k="remind"')}
+    ${sw('nf_remind',all,'<strong>Send me reminders</strong><br><span class="ak-help">The kinds below. Messages and work given to you still arrive at once.</span>','remindToggle','data-k="remind"')}
     ${row('remindDigest','Morning summary','About 8 AM: to-dos due today, overdue work, work waiting for your review, unread chat, new Inbox items and meetings today.')}
     ${row('remindWork','Afternoon nudge','About 3 PM, only if work due today, overdue, or waiting for your review is still open.')}
+    ${row('remindApply','Application deadlines','In the morning, a week, three days and one day before an application closes, and on the day.')}
     ${row('remindMeet','Meetings and calls','An hour before and 10 minutes before a meeting you are invited to.')}
     ${row('remindChat','Chat you have not read','Messages that have waited 10 minutes. At most one reminder an hour.')}</div>`}

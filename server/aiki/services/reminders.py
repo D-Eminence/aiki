@@ -4,11 +4,12 @@ The scheduler calls run() on every tick. For each person who turned push on it l
 
 - a morning summary (about 8:00 their time): to-dos due today, overdue work, work waiting for their review, unread chat, Inbox items, meetings today;
 - an afternoon nudge (about 15:00) when work due today, overdue, or waiting for review is still open;
+- a reminder about an application's deadline a week, three days and one day before, and on the day;
 - a heads-up an hour before a meeting they are invited to, and again 10 minutes before;
 - a reminder about chat messages that have stayed unread for 10 minutes (at most one per hour, many rooms in one message).
 
 Every reminder is recorded in push_sent first, so two servers, a late tick or a retry never send the same one twice. A person can switch all of
-them off, or each kind (notif.remind, remindDigest, remindWork, remindMeet, remindChat), and quiet hours still apply (see push.notify).
+them off, or each kind (notif.remind, remindDigest, remindWork, remindApply, remindMeet, remindChat), and quiet hours still apply (see push.notify).
 Nothing here sends email or reaches anyone who did not turn push on.
 """
 from __future__ import annotations
@@ -207,7 +208,7 @@ def _deadline_pass(db: Session, users: dict[str, User], member: dict[str, list[s
     for uid, u in users.items():
         loc = now.astimezone(_zone(u.tz))
         wids = member.get(uid, [])
-        if not (MORNING[0] <= loc.hour < MORNING[1]) or not wids or not _opted(u, "remindWork"):
+        if not (MORNING[0] <= loc.hour < MORNING[1]) or not wids or not _opted(u, "remindApply"):
             continue
         rows = db.execute(select(Entity.data).where(Entity.workspace_id.in_(wids), Entity.kind == "todo", Entity.deleted.is_(False),
                                                      Entity.created_by == uid, Entity.data["application"].as_string().is_not(None),

@@ -113,7 +113,7 @@ if A.locator('.ak-dialog').count(): A.click('.ak-dialog button:has-text("End for
 goto(A, '#/settings/notifications'); A.wait_for_timeout(1000)
 txt = A.inner_text('.sec')
 t.ok('When Aiki is closed' in txt and 'Reminders' in txt, 'Settings > Notifications has the device card and the reminder choices')
-t.ok(all(w in txt for w in ('Morning summary', 'Afternoon nudge', 'Meetings and calls', 'Chat you have not read')), 'all four kinds of reminder are listed')
+t.ok(all(w in txt for w in ('Morning summary', 'Afternoon nudge', 'Application deadlines', 'Meetings and calls', 'Chat you have not read')), 'all five kinds of reminder are listed')
 A.click('#nf_remindChat ~ *, [data-k=remindChat]'); A.wait_for_timeout(300)
 t.ok(A.evaluate("db.settings.notif.remindChat===false"), 'a reminder kind can be switched off')
 A.click('[data-k=remind]'); A.wait_for_timeout(300)
