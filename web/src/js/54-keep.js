@@ -8,9 +8,7 @@ const KEEP={
   on(){return !!(SRV.on&&PWA.on()&&window.indexedDB)},
   open(){
     if(this.db)return Promise.resolve(this.db);if(this.opening)return this.opening;
-    this.opening=new Promise((res,rej)=>{try{const r=indexedDB.open('aiki-kept',1);
-      r.onupgradeneeded=()=>{r.result.createObjectStore('b');r.result.createObjectStore('m')};
-      r.onsuccess=()=>{this.db=r.result;res(this.db)};r.onerror=()=>rej(r.error)}catch(e){rej(e)}}).finally(()=>{this.opening=null});
+    this.opening=openStore('aiki-kept',d=>{d.createObjectStore('b');d.createObjectStore('m')}).then(d=>(this.db=d)).finally(()=>{this.opening=null});
     return this.opening},
   async tx(mode,fn){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction(['b','m'],mode),out=fn(t.objectStore('b'),t.objectStore('m'));t.oncomplete=()=>res(out);t.onerror=t.onabort=()=>rej(t.error)})},
   key(id){return (SRV.user?SRV.user.id:'x')+':'+db.cur+':'+id},

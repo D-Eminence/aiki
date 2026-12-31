@@ -168,7 +168,10 @@ function addRoutine(o,ws=W()){const r=Object.assign({id:uid('r'),name:'New routi
 
 /* ---------- file blobs (IndexedDB, with in-memory fallback) ---------- */
 const mem=new Map();
-const idb={db:null,open(){return new Promise((res,rej)=>{if(this.db)return res(this.db);try{const r=indexedDB.open('aiki-files',1);r.onupgradeneeded=()=>r.result.createObjectStore('b');r.onsuccess=()=>{this.db=r.result;res(this.db)};r.onerror=()=>rej(r.error)}catch(e){rej(e)}})},
+/* Opening the browser's storage, with a time limit: on iPhones it sometimes never answers, and nothing may wait on it for ever. */
+function openStore(name,upgrade,ms=3000){return new Promise((res,rej)=>{const t=setTimeout(()=>rej(new Error('This device\'s storage is not answering.')),ms);
+  try{const r=indexedDB.open(name,1);r.onupgradeneeded=()=>upgrade(r.result);r.onsuccess=()=>{clearTimeout(t);res(r.result)};r.onerror=()=>{clearTimeout(t);rej(r.error)}}catch(e){clearTimeout(t);rej(e)}})}
+const idb={db:null,async open(){return this.db||(this.db=await openStore('aiki-files',d=>d.createObjectStore('b')))},
  async put(k,v){try{const d=await this.open();await new Promise((res,rej)=>{const t=d.transaction('b','readwrite');t.objectStore('b').put(v,k);t.oncomplete=res;t.onerror=()=>rej(t.error)})}catch(e){mem.set(k,v)}},
  async get(k){try{const d=await this.open();return await new Promise((res,rej)=>{const q=d.transaction('b').objectStore('b').get(k);q.onsuccess=()=>res(q.result||mem.get(k)||null);q.onerror=()=>rej(q.error)})}catch(e){return mem.get(k)||null}},
  async del(k){mem.delete(k);try{const d=await this.open();await new Promise(res=>{const t=d.transaction('b','readwrite');t.objectStore('b').delete(k);t.oncomplete=res;t.onerror=res})}catch(e){}}};

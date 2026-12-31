@@ -33,8 +33,12 @@ function earlyStart(){
   }catch(e){EARLY.me=EARLY.snap=null}}
 async function detectServer(){
   if(location.protocol==='file:')return null;
+  window.__bootStep='the Aiki server';
   try{
-    const r=await fetch('/api/config',{credentials:'same-origin',headers:{'X-Requested-With':'aiki-web'}});
+    /* a returning device has the settings it saw last time, so it does not wait long for new ones */
+    let stop=null,signal;
+    if(typeof AbortController==='function'&&localStorage.getItem('aiki.off.cfg')){const a=new AbortController();signal=a.signal;stop=setTimeout(()=>a.abort(),6000)}
+    const r=await fetch('/api/config',{credentials:'same-origin',headers:{'X-Requested-With':'aiki-web'},signal});clearTimeout(stop);
     if(!r.ok)return null;const j=await r.json();
     if(j&&j.server===true){try{localStorage.setItem('aiki.off.cfg',JSON.stringify(j))}catch(e){}return j}
     return null
@@ -45,7 +49,7 @@ async function detectServer(){
 async function bootServer(cfg){
   SRV.on=true;SRV.cfg=cfg;loadPlansFromConfig();applyAppsConfig();db=serverFresh();Sync.reset();installServerBlobs();
   applyTheme();route=parseHash();
-  $('#app').innerHTML=authShell('<p class="ak-muted" role="status">Loading…</p>');
+  $('#app').innerHTML=authShell('<p class="ak-muted" role="status" data-boot-wait>Loading…</p>');window.__bootStep='your sign-in and workspace';
   PWA.start();
   /* a sign-out made while offline could not reach the server: finish it now */
   try{if(localStorage.getItem('aiki.logout')){await POST('/api/auth/logout',{});localStorage.removeItem('aiki.logout')}}catch(e){if(!(e instanceof ApiError&&e.status===0))try{localStorage.removeItem('aiki.logout')}catch(_){}}
@@ -88,7 +92,8 @@ async function quickStart(){
     const cfg=JSON.parse(localStorage.getItem('aiki.off.cfg')||'null');
     if(!cfg||cfg.server!==true||cfg.pwa===false)return false;
     if(/^#\/(meet|invite|reset|verify)\b/.test(location.hash||'')||/[?&](g|joined|gnote)=/.test(location.search+location.hash))return false;
-    const c=await Sync.loadCopy();
+    window.__bootStep='the copy saved on this device';
+    const c=await Promise.race([Sync.loadCopy(),new Promise(r=>setTimeout(()=>r(null),2500))]);
     if(!c||!c.user.onboarded)return false;
     const pref=localStorage.getItem('aiki.cur.'+c.user.id);if(pref&&pref!==c.wid)return false;
     SRV.on=true;SRV.cfg=cfg;loadPlansFromConfig();applyAppsConfig();db=serverFresh();Sync.reset();installServerBlobs();

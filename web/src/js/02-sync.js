@@ -13,7 +13,7 @@ const OFFLINE_KEY='offline:copy';
 /* a tiny store for the on-device copy (IndexedDB). Separate from `idb`, which server mode points at the server's files. */
 const kv={
   db:null,
-  open(){return new Promise((res,rej)=>{if(this.db)return res(this.db);try{const r=indexedDB.open('aiki-offline',1);r.onupgradeneeded=()=>r.result.createObjectStore('k');r.onsuccess=()=>{this.db=r.result;res(this.db)};r.onerror=()=>rej(r.error)}catch(e){rej(e)}})},
+  async open(){return this.db||(this.db=await openStore('aiki-offline',d=>d.createObjectStore('k')))},
   async put(k,v){const d=await this.open();await new Promise((res,rej)=>{const t=d.transaction('k','readwrite');t.objectStore('k').put(v,k);t.oncomplete=res;t.onerror=t.onabort=()=>rej(t.error)})},
   async get(k){const d=await this.open();return new Promise((res,rej)=>{const q=d.transaction('k').objectStore('k').get(k);q.onsuccess=()=>res(q.result===undefined?null:q.result);q.onerror=()=>rej(q.error)})},
   async del(k){try{const d=await this.open();await new Promise(res=>{const t=d.transaction('k','readwrite');t.objectStore('k').delete(k);t.oncomplete=t.onerror=t.onabort=()=>res()})}catch(e){}}
