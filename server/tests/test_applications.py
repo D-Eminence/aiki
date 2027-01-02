@@ -778,3 +778,15 @@ def test_answer_limits():
     assert applications.over_limit(short, "one two") == ""
     assert applications.over_limit({"type": "short", "title": "Pitch (140 characters)", "help": ""}, "x" * 141) == "140 characters"
     assert applications.over_limit({"type": "short", "title": "How many characters in your film?", "help": ""}, "x" * 900) == ""
+
+
+def test_a_deck_left_for_later_is_made_on_the_next_pass(me, claude, web):
+    claude.report = {"fit": "yes", "rules": [], "ai_rule": "none_found", "needs": [], "fields": WEB_FIELDS}
+    claude.fill = {"answers": [{"field_id": "q2", "value": "Ada Obi"}], "questions": []}
+    add(me, CALL)
+    (i,) = wait(me)["items"]
+    with session_scope() as db:
+        item = db.get(ApplyItem, i["id"])
+        item.form = {**item.form, "deck": {"wanted": True}}
+    applications.tick()
+    wait(me, lambda d: (d["items"][0]["deck"] or {}).get("pdf"))

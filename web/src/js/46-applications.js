@@ -117,6 +117,7 @@ function apDeck(i){
   const d=i.deck;if(!d)return '';
   if(d.making&&Date.now()-Date.parse(d.making)<360000)return `<div class="ak-help">${ic('clock','ak-ic--sm')} Making the pitch deck for this one…</div>`;
   if(d.pdf)return `<div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)"><a class="ak-btn ak-btn--secondary ak-btn--sm" href="#/files/open/${esc(d.pdf)}">${ic('doc','ak-ic--sm')} Deck for this one (PDF)</a><a class="ak-btn ak-btn--ghost ak-btn--sm" href="#/files/open/${esc(d.pptx)}">PowerPoint</a><span class="ak-help">${plural(d.slides,'slide')}${d.check&&d.check.length?` · <strong style="color:var(--danger)">check these figures: ${esc(d.check.join(', '))}</strong>`:''}</span></div>`;
+  if(d.wanted||d.making)return `<div class="ak-help">${ic('clock','ak-ic--sm')} The pitch deck for this one is next in line.</div>`;
   return d.problem?`<div class="ak-help">${ic('alert','ak-ic--sm')} ${esc(d.problem)}</div>`:''}
 function apCard(i){
   const open=ui.apOpen===i.id,done=i.status==='submitted'||i.status==='skipped';

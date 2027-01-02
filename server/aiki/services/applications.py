@@ -589,17 +589,37 @@ def _claim_queued() -> str | None:
         return item.id
 
 
+def _claim_deck() -> str | None:
+    """A deck that was left for later because time ran out, or whose run was cut off."""
+    with session_scope() as db:
+        rows = db.scalars(select(ApplyItem).where(ApplyItem.status.in_(("needs_info", "ready", "manual")))
+                          .order_by(case((ApplyItem.deadline == "", 1), else_=0), ApplyItem.deadline).limit(300)).all()
+        for item in rows:
+            deck = (item.form or {}).get("deck") or {}
+            making = deck.get("making")
+            if deck.get("wanted") or (making and utcnow() - datetime.fromisoformat(making) > STALE):
+                row = db.get(ApplyItem, item.id, with_for_update=True)
+                row.form = {**(row.form or {}), "deck": {"making": utcnow().isoformat()}}
+                return item.id
+    return None
+
+
 def work() -> None:
     """Drafts waiting applications one after another, for as long as this invocation has room for another.
     What is left over is picked up by the next scheduler tick, or when the person opens the page."""
     while True:
         left = runtime.time_left()
         if left is not None and left < ROOM_FOR_ONE_MORE:
-            return
+            break
         item_id = _claim_queued()
         if not item_id:
             break
         draft(item_id)
+    while (left := runtime.time_left()) is None or left > ROOM_FOR_A_DECK:
+        item_id = _claim_deck()
+        if not item_id:
+            break
+        applyagent.make_deck(item_id)
     _announce()
 
 
@@ -774,6 +794,9 @@ def tick() -> int:
     started = daily()
     with session_scope() as db:
         waiting = db.scalar(select(ApplyItem.id).where(ApplyItem.status == "queued").limit(1))
+        if not waiting:   # decks left for later
+            waiting = any(((f or {}).get("deck") or {}).get("wanted") or ((f or {}).get("deck") or {}).get("making")
+                          for f in db.scalars(select(ApplyItem.form).where(ApplyItem.status.in_(("needs_info", "ready", "manual"))).limit(300)))
     if waiting and not started:
         runtime.background(POOL, work)
     return started

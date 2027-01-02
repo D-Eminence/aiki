@@ -36,7 +36,7 @@ CHECK_TOOL = {
         "ai_rule": {"type": "string", "enum": list(AI_RULES), "description": "What the terms say about AI: no_ai_writing if answers must not be written with AI; "
                                                                              "no_automation if bots, scripts or AI agents must not fill in, submit or use the site."},
         "ai_rule_words": {"type": "string", "description": "The page's own words for that rule, short."},
-        "needs": {"type": "array", "description": "Everything to attach or arrange besides answering questions.",
+        "needs": {"type": "array", "description": "Everything to attach or arrange besides answering questions. Only things that are needed or accepted: never list what is not required. Use kind deck only when the call asks for or accepts a pitch deck.",
                   "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": list(NEEDS)}, "text": {"type": "string"},
                                                              "required": {"type": "boolean"}}, "required": ["kind", "text"]}},
         "deck_max_slides": {"type": "integer", "description": "The page's slide limit for a pitch deck, if it states one."},
