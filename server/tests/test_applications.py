@@ -13,7 +13,7 @@ from helpers import set_plan
 from aiki.config import get_settings
 from aiki.db import session_scope
 from aiki.models import ApplyFact, ApplyItem, ApplyPref, Connection, utcnow
-from aiki.services import agent, applications, applyforms, applymail, google, zoho
+from aiki.services import agent, applications, applyagent, applyforms, applymail, google, zoho
 
 FORM_ID = "1FAIpQLSd_test"
 LINK = f"https://docs.google.com/forms/d/e/{FORM_ID}/viewform"
@@ -77,6 +77,9 @@ class Claude:
             {"field_id": "f7", "value": "deck.pdf"}], "questions": [{"question": "How many customers pay you today?", "field_ids": ["f4"]}]}
         self.calls = []
         self.matches = []
+        self.report = {"fit": "unsure", "rules": [], "ai_rule": "none_found", "needs": [], "fields": []}
+        self.deck = {"slides": [{"layout": "cover", "title": "Health ID"}]}
+        self.short = []
         self.shared = {"found": True, "title": "Health Prize 2027", "link": "https://grants.example.org/health-prize", "deadline": "2027-03-01",
                        "applicants": "organisation", "summary": "$10,000 for health startups."}
 
@@ -86,6 +89,15 @@ class Claude:
         names = [t["name"] for t in body.get("tools", [])]
         if "fill_application" in names:
             return httpx.Response(200, json=use("fill_application", self.fill))
+        if "report_call" in names:
+            link = body["messages"][0]["content"].split("LINK: ")[1].split("\n")[0]
+            return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
+                {"type": "web_fetch_tool_result", "content": {"type": "web_fetch_result", "url": link}},
+                {"type": "tool_use", "id": "t4", "name": "report_call", "input": self.report}]})
+        if "shorten" in names:
+            return httpx.Response(200, json=use("shorten", {"answers": self.short}))
+        if "make_deck" in names:
+            return httpx.Response(200, json=use("make_deck", self.deck))
         if "add_calls" in names:
             return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
                 {"type": "web_search_tool_result", "content": [{"url": "https://grants.example.org/list"}]},
@@ -689,3 +701,80 @@ def test_zoho_is_checked_every_hour(me, claude, fz):
     assert zoho.tick() == 1
     settle()
     assert zoho.tick() == 0
+
+
+# --------------------------------------------------------------------------- the agent: reads the call, checks fit, makes the deck
+CALL = "https://grants.example.org/call-9"
+WEB_FIELDS = [{"title": "What does your company do?", "help": "Max 12 words", "type": "long"}, {"title": "Your name", "type": "short"}]
+
+
+def test_the_call_is_read_and_its_questions_drafted(me, claude, web):
+    fact(me, "Background", "Health records founder")
+    claude.report = {"title": "Big Prize", "deadline": "2099-03-01", "fit": "unsure", "summary": "Money for health startups.",
+                     "rules": [{"rule": "Must be registered", "meets": "unknown"}], "ai_rule": "none_found", "needs": [], "fields": WEB_FIELDS,
+                     "apply_url": "https://elsewhere.invented.example/apply", "ask": [{"question": "Is the company registered?", "why": "only registered companies"}]}
+    claude.fill = {"answers": [{"field_id": "q1", "value": "one two three four five six seven eight nine ten eleven twelve thirteen"},
+                               {"field_id": "q2", "value": "Ada Obi"}], "questions": []}
+    claude.short = [{"field_id": "q1", "value": "We keep health records."}]
+    add(me, CALL)
+    (i,) = wait(me)["items"]
+    assert i["title"] == "Big Prize" and i["deadline"] == "2099-03-01" and i["source"] == "web" and i["openLink"] == CALL
+    assert i["answers"]["q1"]["value"] == "We keep health records." and "too_long" not in i["answers"]["q1"]["flags"]
+    assert [q["q"] for q in i["questions"]] == ["Is the company registered?"] and i["status"] == "needs_info"
+    assert i["check"]["rules"][0]["rule"] == "Must be registered"
+
+
+def test_not_eligible_is_not_drafted_until_told_to(me, claude, web):
+    claude.report = {"fit": "no", "rules": [{"rule": "Lagos residents only", "meets": "no", "why": "You are in Ilorin."}], "ai_rule": "none_found",
+                     "needs": [], "fields": WEB_FIELDS}
+    add(me, CALL)
+    (i,) = wait(me)["items"]
+    assert i["status"] == "manual" and "Lagos residents only" in i["note"] and not i["answers"]
+    assert not any("fill_application" in [t["name"] for t in r.get("tools", [])] for r in claude.requests)
+    claude.fill = {"answers": [{"field_id": "q2", "value": "Ada Obi"}], "questions": []}
+    assert me.c.post(me.url(f"/applications/{i['id']}/anyway")).status_code == 200
+    (i,) = wait(me)["items"]
+    assert i["answers"]["q2"]["value"] == "Ada Obi"
+
+
+def test_a_call_that_bans_ai_writing_is_left_to_the_person(me, claude, web):
+    claude.report = {"fit": "yes", "rules": [], "ai_rule": "no_ai_writing", "ai_rule_words": "No AI-written answers.", "needs": [], "fields": WEB_FIELDS}
+    add(me, CALL)
+    (i,) = wait(me)["items"]
+    assert i["status"] == "manual" and "Write it yourself" in i["note"] and not i["answers"]
+
+
+def test_questions_are_not_believed_when_no_page_was_opened(me, claude, web):
+    out = applyagent.tidy({"fit": "yes", "fields": WEB_FIELDS, "rules": [], "ai_rule": "none_found"}, CALL, [], {"grants.example.org"})
+    assert out["fields"] == [] and out["official"] is False
+
+
+def test_a_call_that_wants_a_deck_gets_one(me, claude, web):
+    claude.report = {"fit": "yes", "rules": [], "ai_rule": "none_found", "needs": [{"kind": "deck", "text": "Pitch deck, 10 slides", "required": True}],
+                     "deck_max_slides": 10, "fields": WEB_FIELDS}
+    claude.fill = {"answers": [{"field_id": "q2", "value": "Ada Obi"}], "questions": []}
+    add(me, CALL, scope="org")
+    d = wait(me, lambda d: d["items"] and (d["items"][0]["deck"] or {}).get("pdf"))
+    assert d["items"][0]["deck"]["slides"] == 1
+
+
+def test_drafts_written_elsewhere_are_brought_in_and_marked(me, claude, web):
+    add(me)  # a real Google Form already here
+    wait(me)
+    body = {"items": [{"scope": "org", "title": "Founder Grants", "url": CALL, "deadline": "2099-01-04",
+                       "fields": [{"title": "What do you do?", "value": "Records that follow the patient."}], "questions": ["How much do you ask for?"]},
+                      {"scope": "me", "title": "Seed Fund 2027", "url": LINK, "fields": [{"title": "x", "value": "y"}]}]}
+    r = me.c.post(me.url("/applications/import/drafts"), json=body)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"added": 1, "filled": 0, "kept": 1}, "a real form is never overwritten"
+    i = next(x for x in listing(me)["items"] if x["title"] == "Founder Grants")
+    assert i["expected"] and i["status"] == "needs_info" and i["answers"]["d1"]["value"].startswith("Records")
+    assert me.c.post(me.url("/applications/import/drafts"), json=body).json()["added"] == 0
+
+
+def test_answer_limits():
+    short = {"type": "long", "title": "Why you?", "help": "Maximum 5 words"}
+    assert applications.over_limit(short, "one two three four five six") == "5 words"
+    assert applications.over_limit(short, "one two") == ""
+    assert applications.over_limit({"type": "short", "title": "Pitch (140 characters)", "help": ""}, "x" * 141) == "140 characters"
+    assert applications.over_limit({"type": "short", "title": "How many characters in your film?", "help": ""}, "x" * 900) == ""

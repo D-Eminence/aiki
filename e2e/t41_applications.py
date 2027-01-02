@@ -68,6 +68,14 @@ t.wait("document.body.innerText.includes('Health Innovation Challenge')", timeou
 t.ok('Open these yourself' in t.text(), 'a call that is not a Google Form waits for its form link')
 t.shot('41_found')
 
+pg.fill('#ap_add', 'https://grants.example.org/agent-prize'); pg.click('[data-act=apAdd]')
+t.wait("document.body.innerText.includes('Deck for this one (PDF)')", timeout=30, label='rules read and deck made')
+prize = pg.locator('article.ak-card', has_text='Agent Prize')
+t.ok('1 rule to confirm' in prize.inner_text() and 'Is your company registered?' in prize.inner_text(), 'it reads the rules and asks what is open')
+prize.locator('[data-act=apRules]').click(); pg.wait_for_timeout(400)
+t.ok('Registered company' in prize.inner_text() and 'grants.example.org' in prize.inner_text(), 'the rules and the page read are shown')
+t.shot('41_rules')
+
 pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(500)
 t.ok(pg.evaluate("document.querySelector('#main').scrollWidth<=document.querySelector('#main').clientWidth+1"), 'fits a phone screen')
 t.shot('41_phone')

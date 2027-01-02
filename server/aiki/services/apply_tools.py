@@ -30,9 +30,9 @@ DAY = {"type": "string", "description": "YYYY-MM-DD, as the official page states
 TOOLS = [
     {"name": "add_applications", "description": "Put calls on the person's Applications page. A call already listed is not added twice.",
      "input_schema": _schema({"items": {"type": "array", "items": _schema({"link": {"type": "string"}, "title": {"type": "string"}, "for": FOR, "deadline": DAY}, ("link", "title", "for"))}}, ("items",))},
-    {"name": "draft_application", "description": "Draft an application's answers from the person's saved answers, and get back what still has to be asked. For a website, "
-                                                  "first read its official page and pass in `questions` the form's questions word for word, with word limits and eligibility rules. "
-                                                  "A Google Form is read automatically, so leave `questions` out.",
+    {"name": "draft_application", "description": "Draft an application's answers from the person's saved answers, and get back what still has to be asked. With a link alone Aiki reads the call's "
+                                                  "rules, checks the person may apply and reads any questions it can see. Pass `questions` only if you have the form's questions word for word "
+                                                  "(with word limits). A Google Form is read automatically.",
      "input_schema": _schema({"id": {"type": "string"}, "questions": {"type": "string"}}, ("id",))},
     {"name": "update_application", "description": "Correct an application (title, official link, deadline, who it is for), or set its stage when the person says they sent it or want to skip it.",
      "input_schema": _schema({"id": {"type": "string"}, "title": {"type": "string"}, "link": {"type": "string"}, "deadline": DAY, "for": FOR,
@@ -131,15 +131,14 @@ def _draft(wid: str, uid: str, inp: dict, ctx) -> dict:
             return {"error": f"That one is marked {item.status}"}
         if item.status == "working" and not A.stale(item):
             return {"error": "That one is being drafted already"}
-        if text:
-            item.form = {"source": "pasted", "about": text, "fields": []}
+        if text:   # the chat has read the page already: no second reading while the person waits
+            item.form = {"source": "pasted", "about": text, "fields": [], "check": (item.form or {}).get("check") or {}}
         elif (item.form or {}).get("fields") or (item.form or {}).get("about"):
             pass
-        elif applyforms.is_google_form(item.url):
-            item.form = {}
+        elif item.url:
+            item.form = {}   # Aiki reads the call itself: a Google Form directly, any other page through its rules and questions
         else:
-            return {"error": "Read the call's official page first, then pass the form's questions in `questions`. If the page cannot be read, tell the person to open "
-                             "the form and click their Aiki Fill bookmark, which sends the questions here."}
+            return {"error": "This one has no link. Pass the form's questions word for word in `questions`."}
         item.status, item.note, item.updated_at = "working", "", utcnow()
         item_id = item.id
     return _draft_now(wid, uid, item_id, ctx)

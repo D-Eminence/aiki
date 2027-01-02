@@ -5,6 +5,7 @@ const AP_KIND={received:['Received',''],shortlisted:['Shortlisted','done'],inter
 const apScope=()=>ui.apScope==='org'?'org':'me';
 const apOrg=()=>(AP.data&&AP.data.settings.orgName)||'My organisation';
 const apName=s=>s==='org'?apOrg():'Me';
+const apBySoonest=(a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999');
 const apItem=id=>(AP.data?AP.data.items:[]).find(i=>i.id===id);
 const apHost=u=>{try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return ''}};
 const apTitle=i=>i.title||apHost(i.url)||'New application';
@@ -31,10 +32,11 @@ async function apFetch(){
     AP.data=d;AP.ws=ws;AP.seen=sig;AP.err='';AP.at=Date.now();
     const moved=apFollow(d);
     if((changed||moved)&&apHere()&&!apTyping())rerender();
-    const working=d.items.some(i=>i.status==='working'),next=!working&&d.items.filter(i=>i.status==='queued').pop();
+    const making=d.items.some(i=>i.deck&&i.deck.making&&Date.now()-Date.parse(i.deck.making)<360000);
+    const working=d.items.some(i=>i.status==='working'),next=!working&&d.items.filter(i=>i.status==='queued').sort(apBySoonest)[0];
     if(next)POST(WU(`/applications/${next.id}/redo`)).catch(()=>{});   /* one draft at a time, each in its own request */
     /* quickly while something is being drafted or searched for, slowly otherwise so new replies show up */
-    if(apHere())AP.timer=setTimeout(()=>{if(apHere())apLoad()},working||next||d.settings.finding||Date.now()<AP.watch?4000:45000);
+    if(apHere())AP.timer=setTimeout(()=>{if(apHere())apLoad()},working||next||making||d.settings.finding||Date.now()<AP.watch?4000:45000);
   }catch(e){AP.err=e.message||'Could not load your applications.';AP.at=Date.now();AP.ws=ws;if(apHere()&&!apTyping())rerender()}}
 /* something just shared may be for the other tab: once it has been read, go to where it was filed */
 function apFollow(d){let moved=false;
@@ -73,7 +75,7 @@ function apParse(text){
 
 /* ---------- page ---------- */
 function apChip(i){
-  const map={queued:['Waiting its turn',''],working:['Drafting…','progress'],needs_info:['Needs your answers','review'],ready:['Ready to check','done'],manual:['Open it yourself',''],error:['Did not finish','blocked'],submitted:['Submitted','done'],skipped:['Skipped','cancelled']};
+  const map={queued:['Waiting its turn',''],working:['Reading and drafting…','progress'],needs_info:['Needs your answers','review'],ready:['Ready to check','done'],manual:['Open it yourself',''],error:['Did not finish','blocked'],submitted:['Submitted','done'],skipped:['Skipped','cancelled']};
   const [l,c]=map[i.status]||[i.status,''];const r=i.replies&&i.replies[0];
   return `<span class="ak-chip${c?' ak-chip--'+c:''}">${l}</span>${r?`<span class="ak-chip${AP_KIND[r.kind]&&AP_KIND[r.kind][1]?' ak-chip--'+AP_KIND[r.kind][1]:''}">${ic('mail','ak-ic--sm')} ${(AP_KIND[r.kind]||AP_KIND.other)[0]}</span>`:''}${i.deadline?`<span class="ak-chip">${ic('clock','ak-ic--sm')} ${esc(i.deadline)}</span>`:''}`}
 function apInput(key,f,value){
@@ -97,6 +99,25 @@ function apReview(i){
     const body=f.declaration?`<span class="ak-help">${ic('lock','ak-ic--sm')} A promise or consent: read it and tick it yourself on the form.</span>`:f.type==='file'?`<span class="ak-help">${ic('clip','ak-ic--sm')} Attach this file yourself on the form.</span>`:apInput(key,f,a?a.value:'');
     return `<div class="ak-field"><label for="${esc(key)}">${esc(f.title)}${f.required?' *':''}</label>${body}${tag}</div>`}).join('')}
    <button type="button" class="ak-btn ak-btn--secondary" style="align-self:flex-start" data-act="apSaveEdits" data-id="${i.id}">Save changes</button></div>`}
+/* what the call's own pages say: who may apply, what to send, any rule about AI */
+function apRules(i){
+  const c=i.check;if(!c)return '';
+  const mark={yes:['check','inherit'],no:['x','var(--danger)'],unknown:['info','inherit']};
+  const open=c.rules.filter(r=>r.meets==='unknown').length,bad=c.rules.filter(r=>r.meets==='no').length;
+  const head=bad?'You may not qualify':open?`Who may apply: ${plural(open,'rule')} to confirm`:c.rules.length?'You meet the rules on who may apply':'What they ask';
+  const needs=c.needs.filter(n=>n.kind!=='other'||n.required);
+  const shown=!!APD['rules|'+i.id];
+  return `<div class="ak-help"><button type="button" class="linkbtn" style="min-height:32px;text-align:left" data-act="apRules" data-id="${i.id}" aria-expanded="${shown}">${head}${needs.length?` · ${plural(needs.length,'thing')} to send or arrange`:''}</button>${shown?`<div class="ak-stack" style="gap:var(--space-2);padding-top:var(--space-2)">
+    ${c.summary?`<div>${esc(c.summary)}</div>`:''}
+    ${c.rules.map(r=>`<div class="ak-row" style="align-items:flex-start"><span style="color:${mark[r.meets][1]}" aria-label="${r.meets==='yes'?'Met':r.meets==='no'?'Not met':'Not known'}">${ic(mark[r.meets][0],'ak-ic--sm')}</span><span class="ak-grow">${esc(r.rule)}${r.why?` <span class="ak-muted">${esc(r.why)}</span>`:''}</span></div>`).join('')}
+    ${c.needs.map(n=>`<div>${ic('clip','ak-ic--sm')} ${esc(n.text)}${n.required?' (required)':''}</div>`).join('')}
+    ${c.ai==='none_found'?'<div>I saw no rule about using AI. Their full terms are still yours to accept.</div>':c.aiWords?`<div>Their rule on AI: “${esc(c.aiWords)}”</div>`:''}
+    <div>${c.read.length?'Read: '+c.read.map(u=>`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(apHost(u))}</a>`).join(' · '):'I could not open their page, so check these yourself.'}${c.read.length&&!c.official?' · not the organisers’ own page':''}</div></div>`:''}</div>`}
+function apDeck(i){
+  const d=i.deck;if(!d)return '';
+  if(d.making&&Date.now()-Date.parse(d.making)<360000)return `<div class="ak-help">${ic('clock','ak-ic--sm')} Making the pitch deck for this one…</div>`;
+  if(d.pdf)return `<div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)"><a class="ak-btn ak-btn--secondary ak-btn--sm" href="#/files/open/${esc(d.pdf)}">${ic('doc','ak-ic--sm')} Deck for this one (PDF)</a><a class="ak-btn ak-btn--ghost ak-btn--sm" href="#/files/open/${esc(d.pptx)}">PowerPoint</a><span class="ak-help">${plural(d.slides,'slide')}${d.check&&d.check.length?` · <strong style="color:var(--danger)">check these figures: ${esc(d.check.join(', '))}</strong>`:''}</span></div>`;
+  return d.problem?`<div class="ak-help">${ic('alert','ak-ic--sm')} ${esc(d.problem)}</div>`:''}
 function apCard(i){
   const open=ui.apOpen===i.id,done=i.status==='submitted'||i.status==='skipped';
   const btn=(act,label,kind='secondary',icon='')=>`<button type="button" class="ak-btn ak-btn--${kind} ak-btn--sm" data-act="${act}" data-id="${i.id}">${icon?ic(icon,'ak-ic--sm')+' ':''}${label}</button>`;
@@ -105,14 +126,14 @@ function apCard(i){
   const popup=!!(AP.fill&&AP.fill.id===i.id);   /* shown in the small window the Aiki Fill button opened */
   if(popup&&(i.status==='ready'||i.status==='needs_info'))actions=btn('apPut','Fill the page','primary','check')+btn('apDone','I submitted it','secondary','check')+btn('apOpen',open?'Hide answers':'Review answers','ghost','edit')+btn('apCheck','Copy for Claude to check','ghost','copy')+btn('apFix','Paste corrections','ghost');
   else if(i.status==='ready'||i.status==='needs_info')actions=link(i.prefilled?'Open filled form':'Open the form',i.status==='ready')+btn('apDone','I submitted it','secondary','check')+btn('apOpen',open?'Hide answers':'Review answers','ghost','edit')+btn('apCheck','Copy for Claude to check','ghost','copy')+btn('apFix','Paste corrections','ghost');
-  else if(i.status==='manual')actions=link('Open page',false)+btn('apLink','Add form link')+btn('apPasteQ','Paste questions')+btn('apDone','I submitted it','ghost','check');
+  else if(i.status==='manual')actions=(i.check&&i.check.fit==='no'&&i.check.ai!=='no_ai_writing'?btn('apAnyway','Draft anyway','primary','play'):!i.check&&i.url&&AP.data.ai?btn('apRedo','Read their rules and draft','primary','play'):'')+link('Open page',false)+btn('apLink','Add form link')+btn('apPasteQ','Paste questions')+btn('apDone','I submitted it','ghost','check');
   else if(i.status==='error')actions=btn('apRedo','Try again','secondary','play')+link('Open page',false)+btn('apPasteQ','Paste questions','ghost');
   else if(done)actions=link('Open',false)+btn('apReopen','Move back to my list','ghost');
   const yours=i.yours.length&&(i.status==='ready'||i.status==='needs_info')?`<div class="ak-help">Yours to do on the form: ${esc(i.yours.map(y=>(y.why==='file'?'attach ':'tick ')+y.title).join(' · ').slice(0,300))}</div>`:'';
   const replies=(i.replies||[]).map(r=>`<div class="ak-banner ak-banner--info" style="margin:0">${ic('mail','ak-ic--sm')}<span><strong>${(AP_KIND[r.kind]||AP_KIND.other)[0]}${r.due?' · by '+esc(r.due):''}.</strong> ${esc(r.summary)}<br><span class="ak-help">${esc(r.from)} · ${esc(r.subject)}</span></span></div>`).join('');
   return `<article class="ak-card ak-stack" aria-label="${esc(apTitle(i))}"><div class="ak-row" style="align-items:flex-start"><div class="ak-grow" style="min-width:0"><h3 class="ak-h3" style="margin:0;overflow-wrap:anywhere">${esc(apTitle(i))}</h3>${apHost(i.url)?`<div class="ak-help">${esc(apHost(i.url))}</div>`:''}</div><button type="button" class="iconbtn" data-act="apMenu" data-id="${i.id}" aria-label="More for ${esc(apTitle(i))}" aria-haspopup="menu">${ic('more')}</button></div>
   <div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)">${apChip(i)}</div>
-  ${i.note?`<div class="ak-help">${esc(i.note)}</div>`:''}${replies}${yours}
+  ${i.note?`<div class="ak-help">${esc(i.note)}</div>`:''}${i.blocked?`<div class="ak-banner ak-banner--warn" style="margin:0">${ic('alert','ak-ic--sm')}<span>Their terms do not allow AI agents or bots on the form. Type it in yourself.</span></div>`:''}${replies}${apRules(i)}${done?'':apDeck(i)}${yours}
   ${i.status==='needs_info'&&i.questions.length?apQuestions(i):''}
   <div class="ak-row" style="flex-wrap:wrap">${actions}</div>${i.byPage&&!popup&&i.status==='ready'?'<div class="ak-help">To put these on the form, open it and click your Aiki Fill bookmark.</div>':''}${i.leftOut.length&&i.status==='ready'?`<div class="ak-help">${plural(i.leftOut.length,'long answer')} did not fit in the link. Copy ${i.leftOut.length===1?'it':'them'} from Review answers.</div>`:''}
   ${open&&i.fields.length?apReview(i):''}</article>`}
@@ -141,7 +162,7 @@ V.applications={title:()=>'Applications',render(el,r){
   if(AP.ws!==db.cur){AP.data=null;AP.seen='';Object.keys(APD).forEach(k=>{if(k!=='add')delete APD[k]})}
   if(Date.now()-AP.at>3000||AP.ws!==db.cur)setTimeout(apLoad,0);
   if(r&&r.q&&r.q.get('fill')){el.innerHTML=`<div class="page">${pageHead('Fill this form','Check the answers, then put them on the page.')}${AP.data?apFillBody():'<p class="ak-muted">Loading…</p>'}</div>`;return}
-  const acts=AP.data?`<button type="button" class="ak-btn" data-act="apFind">${ic('search','ak-ic--sm')} Find new</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apFacts">${ic('book','ak-ic--sm')} Saved answers</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apWebsites">${ic('ext','ak-ic--sm')} Website forms</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apPhone">${ic('send','ak-ic--sm')} Share from phone</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apInbox">${ic('mail','ak-ic--sm')} Reply tracking</button>${AP.data.gmail.canRead&&(AP.data.settings.mail.me||AP.data.settings.mail.org)?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apMail">${ic('mail','ak-ic--sm')} Check replies</button>`:''}<button type="button" class="ak-btn ak-btn--ghost" data-act="apSetup">${ic('gear','ak-ic--sm')} Set up</button>`:'';
+  const acts=AP.data?`<button type="button" class="ak-btn" data-act="apFind">${ic('search','ak-ic--sm')} Find new</button>${AP.data.ai&&AP.data.items.some(i=>i.scope===apScope()&&i.url&&!i.check&&['manual','needs_info','ready','error'].includes(i.status))?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apCheckAll">${ic('check','ak-ic--sm')} Read all the rules</button>`:''}<button type="button" class="ak-btn ak-btn--secondary" data-act="apFacts">${ic('book','ak-ic--sm')} Saved answers</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apWebsites">${ic('ext','ak-ic--sm')} Website forms</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apPhone">${ic('send','ak-ic--sm')} Share from phone</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apInbox">${ic('mail','ak-ic--sm')} Reply tracking</button>${AP.data.gmail.canRead&&(AP.data.settings.mail.me||AP.data.settings.mail.org)?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apMail">${ic('mail','ak-ic--sm')} Check replies</button>`:''}<button type="button" class="ak-btn ak-btn--ghost" data-act="apSetup">${ic('gear','ak-ic--sm')} Set up</button>`:'';
   el.innerHTML=`<div class="page">${pageHead('Applications','Aiki fills each form from what you have told it. You check it and submit.',acts)}${AP.data?apBody():AP.err?`<div class="ak-banner ak-banner--error">${ic('alert','ak-ic--sm')}${esc(AP.err)}</div>`:'<p class="ak-muted">Loading…</p>'}</div>`}};
 
 /* ---------- actions ---------- */
@@ -178,8 +199,12 @@ A.apLink=el=>apAsk('Add the form link','The Google Form behind this call.','<inp
 A.apPasteQ=el=>apAsk('Paste the questions','Copy every question from the form, with any word limits and choices.','<textarea name="t" class="ak-textarea" rows="10" data-autofocus></textarea>','Draft answers',v=>PATCH(WU('/applications/'+el.dataset.id),{pasted:v}));
 A.apMenu=el=>{const i=apItem(el.dataset.id);if(!i)return;const other=i.scope==='me'?'org':'me';
   popMenu(el,[{label:'Move to '+apName(other),icon:'users',fn:()=>apDo(()=>PATCH(WU('/applications/'+i.id),{scope:other}),'Moved. Drafting again for '+apName(other))},
-    ...(i.status==='submitted'||i.status==='skipped'?[]:[{label:'Draft again',icon:'play',fn:()=>apDo(()=>POST(WU(`/applications/${i.id}/redo`)))},{label:'Skip this one',icon:'x',fn:()=>apDo(()=>PATCH(WU('/applications/'+i.id),{status:'skipped'}))}]),
+    ...(i.status==='submitted'||i.status==='skipped'?[]:[{label:'Draft again',icon:'play',fn:()=>apDo(()=>POST(WU(`/applications/${i.id}/redo`)))},...(AP.data.ai?[{label:i.deck&&i.deck.pdf?'Make the deck again':'Make a pitch deck',icon:'doc',fn:()=>apDo(()=>POST(WU(`/applications/${i.id}/deck`)),'Making the deck. It appears here in a minute or two.')}]:[]),{label:'Skip this one',icon:'x',fn:()=>apDo(()=>PATCH(WU('/applications/'+i.id),{status:'skipped'}))}]),
     {label:'Delete',icon:'trash',danger:true,fn:()=>confirmDlg({title:'Delete this application?',text:'Its drafted answers go with it. Your saved answers stay.',label:'Delete',danger:true,fn:()=>{apDo(()=>DEL(WU('/applications/'+i.id)),'Deleted')}})}],{align:'right'})};
+A.apRules=el=>{APD['rules|'+el.dataset.id]=!APD['rules|'+el.dataset.id];rerender()};
+A.apAnyway=el=>apDo(()=>POST(WU(`/applications/${el.dataset.id}/anyway`)),'Drafting it');
+A.apCheckAll=async()=>{const r=await apDo(()=>POST(WU('/applications/check-all/run'),{scope:apScope()}));
+  if(r)toast(r.queued?`Reading the rules of ${plural(r.queued,'call')}, soonest deadline first.`:'Nothing new to read.')};
 A.apFind=()=>apDo(()=>POST(WU('/applications/find/run'),{scope:apScope()}),'Searching. New calls appear here in a few minutes.');
 A.apFacts=()=>{if(!AP.data)return;const s=apScope(),who=apName(s);
   const rows=AP.data.facts.filter(f=>f.scope===s||f.scope==='both');

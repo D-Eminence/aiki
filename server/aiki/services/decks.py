@@ -292,7 +292,7 @@ def merge(base: dict, inp: dict) -> dict:
     """A saved design with the changes for one call. Only the named fields of a slide are replaced."""
     if not isinstance(base, dict) or not isinstance(base.get("slides"), list):
         raise DeckError("That saved design has no slides")
-    out = {**base, **{k: v for k, v in inp.items() if k not in ("base", "changes", "slides") and v}}
+    out = {**base, **{k: v for k, v in inp.items() if k not in ("base", "changes", "slides", "drop") and v}}
     slides = [dict(s) for s in base["slides"] if isinstance(s, dict)]
     for change in inp.get("changes") or []:
         try:
@@ -301,7 +301,9 @@ def merge(base: dict, inp: dict) -> dict:
         except (KeyError, TypeError, ValueError, AssertionError):
             raise DeckError(f"Each change needs a slide number from 1 to {len(slides)}") from None
         slides[n - 1].update({k: v for k, v in change.items() if k != "slide"})
-    out["slides"] = slides
+    drop = {n for n in inp.get("drop") or [] if isinstance(n, int)}
+    out.pop("drop", None)
+    out["slides"] = [s for i, s in enumerate(slides, 1) if i not in drop]
     return out
 
 
@@ -360,6 +362,7 @@ TOOLS = [{
     "input_schema": _schema({
         "base": {"type": "string", "description": "A saved deck design in Files (a .json file). Its slides are used as they are, except for what you put in 'changes'"},
         "changes": {"type": "array", "items": {"type": "object"}, "description": "With base: [{slide: number, ...only the fields that differ}]"},
+        "drop": {"type": "array", "items": {"type": "integer"}, "description": "With base: slide numbers to leave out, when the call allows fewer slides"},
         "logo": {"type": "string", "description": "Name of the logo picture in Files, white on see-through"},
         "name": {"type": "string", "description": "File name without an ending, e.g. 'Acme deck for NVIDIA'"},
         "organisation": T, "contact": {"type": "string", "description": "Email and website for the last slide"},

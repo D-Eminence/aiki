@@ -14,23 +14,25 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.exc import IntegrityError
 
 from .. import runtime
 from ..db import session_scope
 from ..models import ApplyFact, ApplyItem, ApplyPref, User, Workspace, utcnow
-from . import access, agent, applyforms, plans, push
+from . import access, agent, applyagent, applyforms, plans, push
 
 log = logging.getLogger("aiki.applications")
 POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="aiki-apply")
 SCOPES = ("me", "org")
 STALE = timedelta(minutes=6)  # a draft still "working" after this was cut off
 ROOM_FOR_ONE_MORE = 240  # seconds an invocation needs to still have before it starts another draft
+ROOM_TO_DRAFT = 170  # after reading a call's pages, draft straight away only with this much time left
+ROOM_FOR_A_DECK = 140
+KEPT = ("check", "draftNotes", "anyway", "deck")  # what stays with an application when its questions are read again
 MAX_ITEMS = 300
 MAX_FACTS = 500
 FACT_CHARS = 60000
-AUTO_DRAFT = 3  # forms drafted right after a search finds them
 DAILY_FROM_HOUR = 7
 NO_AI = "The AI helper is not turned on, so I only filled in answers you have saved for the same questions."
 
@@ -120,6 +122,7 @@ def view(item: ApplyItem, settings: dict) -> dict:
     form = item.form or {}
     fields = form.get("fields") or []
     link, left = applyforms.prefill(form, item.answers or {}, (settings.get("emails") or {}).get(item.scope, ""))
+    check_ = form.get("check") or {}
     status, note = item.status, item.note
     if stale(item):
         status, note = "error", "This stopped part way through. Press Try again."
@@ -133,8 +136,37 @@ def view(item: ApplyItem, settings: dict) -> dict:
             "fields": [{k: f.get(k) for k in ("id", "key", "title", "help", "type", "required", "options", "other")} | {"declaration": applyforms.is_declaration(f)}
                        for f in fields],
             "answers": item.answers or {}, "questions": item.questions or [], "yours": yours,
-            "openLink": link or item.url, "prefilled": bool(link), "byPage": form.get("source") == "page", "leftOut": left, "replies": item.replies or [],
+            "openLink": link or (check_.get("applyUrl") if form.get("source") != "page" else "") or item.url, "prefilled": bool(link),
+            "byPage": form.get("source") == "page", "leftOut": left, "replies": item.replies or [],
+            "source": form.get("source") or "", "expected": form.get("source") == "draft", "check": _public_check(check_), "deck": form.get("deck"),
+            "blocked": check_.get("ai") == "no_automation",
             "createdAt": item.created_at.isoformat(), "submittedAt": item.submitted_at.isoformat() if item.submitted_at else None}
+
+
+def _public_check(check_: dict) -> dict | None:
+    if not check_:
+        return None
+    return {k: check_.get(k) for k in ("at", "fit", "rules", "ai", "aiWords", "needs", "summary", "read", "official", "maxSlides")}
+
+
+# how long an answer may be, when the form says so
+_LIMIT = re.compile(r"(?:max(?:imum)?(?: of)?|up to|no more than|not more than|under|limit(?:ed to)?(?: of)?)[\s:]*(\d[\d,]*)[\s-]*(words?|characters?|chars?)\b"
+                    r"|(\d[\d,]*)[\s-]*(words?|characters?|chars?)[\s-]*(?:max(?:imum)?|or (?:less|fewer)|limit)\b"
+                    r"|\((\d[\d,]*)[\s-]*(words?|characters?|chars?)\)", re.I)
+
+
+def over_limit(field: dict, value) -> str:
+    """"" when the answer fits what the form allows, otherwise what the limit is."""
+    if field.get("type") not in ("short", "long"):
+        return ""
+    m = _LIMIT.search(f"{field.get('title', '')} . {field.get('help', '')}")
+    if not m:
+        return ""
+    found = [g for g in m.groups() if g]
+    most, unit = int(found[0].replace(",", "")), found[1].lower()
+    text = str(value)
+    size = len(text.split()) if unit.startswith("word") else len(text)
+    return f"{most} {'words' if unit.startswith('word') else 'characters'}" if most and size > most else ""
 
 
 # --------------------------------------------------------------------------- drafting
@@ -164,7 +196,10 @@ This application is for {who}. Today is {today}.
 Rules:
 - The name above is what the applicant chose to be called in the app and may be a nickname. In any field that asks for their name, use the full name in the saved facts; if the facts have none, ask for it.
 - Use only the saved facts and what the form itself says. Never invent a name, number, date, amount of money, user count, partner, award, registration or link. If an answer needs something the facts do not hold, leave that field out and add a question for the applicant.
-- For open questions (motivation, problem, solution, traction and so on), write plain, specific first-person English built from the facts. Answer exactly what is asked and stay inside any stated word or character limit. If the facts are too thin for a strong answer, ask for what is missing.
+- For open questions (motivation, problem, solution, traction and so on), write plain, specific first-person English built from the facts.
+- Answer exactly what is asked, all of it and nothing more. Do not add facts, figures or history the question did not ask for just because you have them, and stay inside any stated word or character limit.
+- Never send a thin or half answer because a fact is missing. Leave that field out and ask the applicant for what is missing.
+- An earlier draft, if one is given, was written before the real questions were known. Use a sentence of it only where it answers the real question and the saved facts support it.
 - Copy choices exactly as the options are written.
 - Make every open answer unmistakably this applicant's: "we" and "our" for an organisation, "I" for a person, never "the applicant". No stock grant phrases, and no words such as innovative, robust or world-class without the proof beside them: name the number, place, date or result instead. If another organisation could put its name to a sentence, rewrite it from the facts or leave it out. Write each answer for this call and its question rather than pasting a saved paragraph whole. If a saved fact describes how they write, write that way.
 - Never answer declarations, consents or agreements. Leave file uploads alone.
@@ -201,14 +236,21 @@ def _tool_input(j: dict, name: str) -> dict | None:
     return None
 
 
+def _about(form: dict) -> str:
+    check_ = form.get("check") or {}
+    rules = "; ".join(r["rule"] for r in check_.get("rules") or [])
+    return "\n".join(x for x in (form.get("about", ""), check_.get("summary", ""), f"Who may apply: {rules}" if rules else "") if x)[:20000]
+
+
 def ask_claude(key: str, own_key: bool, model: str, form: dict, facts: list[ApplyFact], who: str, today: str, user_id: str) -> dict:
     pasted = form.get("source") == "pasted"
-    body_form = {"title": form.get("title", ""), "about": form.get("about", "")}
+    body_form = {"title": form.get("title", ""), "about": _about(form)}
     if not pasted:
         body_form["fields"] = [{k: f[k] for k in ("id", "title", "help", "type", "required", "options") if f.get(k)} for f in form.get("fields") or []]
     content = (f"SAVED FACTS (one per line):\n{_facts_text(facts)}\n\n"
                + ("THE FORM, pasted as text. List its questions in `fields` with ids q1, q2 and so on, then answer them:\n" if pasted else "THE FORM:\n")
-               + json.dumps(body_form, ensure_ascii=False))
+               + json.dumps(body_form, ensure_ascii=False)
+               + (f"\n\nEARLIER DRAFT (written before the real questions were known):\n{form['draftNotes'][:20000]}" if form.get("draftNotes") else ""))
     j = agent.call_claude(key, {"model": model, "max_tokens": 32000, "system": SYSTEM.format(who=who, today=today),
                                 "tools": [FILL_TOOL], "messages": [{"role": "user", "content": content}], **agent.effort_for(model)}, own_key, user_id=user_id)
     out = _tool_input(j, "fill_application")
@@ -227,7 +269,7 @@ def pasted_fields(raw: list) -> list[dict]:
         if not isinstance(f, dict) or not str(f.get("title") or "").strip():
             continue
         kind = f.get("type") if f.get("type") in ("short", "long", "choice", "dropdown", "checkbox", "date", "file") else "short"
-        out.append({"id": str(f.get("id") or f"q{i + 1}")[:12], "entry": "", "title": str(f["title"]).strip()[:500], "help": "", "type": kind,
+        out.append({"id": str(f.get("id") or f"q{i + 1}")[:12], "entry": "", "title": str(f["title"]).strip()[:500], "help": str(f.get("help") or "")[:1000], "type": kind,
                     "required": bool(f.get("required")), "options": [str(o)[:300] for o in _list(f.get("options"))[:100]], "other": False, "page": 1})
     return out
 
@@ -289,7 +331,9 @@ def draft(item_id: str) -> None:
         log.exception("drafting %s failed", item_id)
         _finish(item_id, started, status="error", note="Something went wrong while drafting this. Press Try again.")
     from . import apptodos
-    apptodos.sync_and_tell(*owner)   # if it now waits on the person, it goes on their to-do list straight away
+    with session_scope() as db:
+        summed_up = bool((prefs_row(db, *owner).data or {}).get("tell"))   # a daily search sends one notification at the end, not one per call
+    apptodos.sync_and_tell(*owner, tell=not summed_up)   # if it now waits on the person, it goes on their to-do list straight away
 
 
 def _finish(item_id: str, started: tuple[str, str], **changes) -> None:
@@ -306,30 +350,33 @@ def _finish(item_id: str, started: tuple[str, str], **changes) -> None:
         item.updated_at = utcnow()
 
 
+def _open_asks(check_: dict, facts: list[ApplyFact]) -> list[dict]:
+    """What the call's rules still leave open, less whatever the person has since answered."""
+    have = {f.key for f in facts}
+    return [{"q": a["q"], "fields": [], "why": a.get("why") or "Their rules on who may apply"} for a in check_.get("ask") or [] if norm(a["q"]) not in have]
+
+
+def _stop_note(check_: dict, anyway: bool) -> str:
+    """Why this one should not be drafted, if it should not."""
+    if check_.get("ai") == "no_ai_writing":
+        return ("Their rules say applications must not be written with AI, so Aiki will not draft this one. Write it yourself. "
+                + (f"Their words: “{check_['aiWords']}”" if check_.get("aiWords") else "")).strip()
+    if check_.get("fit") == "no" and not anyway:
+        failed = next((r for r in check_.get("rules") or [] if r.get("meets") == "no"), {})
+        return f"You may not qualify: {failed.get('rule', 'one of their rules')}. {failed.get('why', '')} Press Draft anyway if that is wrong.".replace("  ", " ")
+    return ""
+
+
 def _draft(item_id: str, started: tuple[str, str]) -> None:
     with session_scope() as db:
         item = db.get(ApplyItem, item_id)
         if not item or item.status in ("submitted", "skipped"):
             return
         url, form, scope, ws_id, user_id = item.url, dict(item.form or {}), item.scope, item.workspace_id, item.user_id
-        title, deadline = item.title, item.deadline
+        title, deadline, note_was = item.title, item.deadline, item.note
         mine = {k: v for k, v in (item.answers or {}).items() if v.get("source") == "you"}
+        had = dict(item.answers or {})
         asked_before = list(item.questions or [])
-    if form.get("source") == "shared" and not url:
-        _finish(item_id, started, status="manual", note="Aiki does not keep shared pictures. Share it again, or paste the call's link.")
-        return
-    if form.get("source") != "pasted" and not form.get("fields"):
-        if not applyforms.is_google_form(url):
-            _finish(item_id, started, status="manual", note="This is not a Google Form, so open it and click your Aiki Fill bookmark on the form "
-                                                   "(see Website forms). Or paste its questions here.")
-            return
-        try:
-            form = applyforms.fetch_form(url)
-        except applyforms.FormError as e:
-            _finish(item_id, started, status="manual", note=str(e))
-            return
-        title = form["title"]
-    with session_scope() as db:
         ws, user = db.get(Workspace, ws_id), db.get(User, user_id)
         if not ws or not user:
             return
@@ -338,16 +385,92 @@ def _draft(item_id: str, started: tuple[str, str]) -> None:
         who = f"the organisation {settings['orgName'] or '(name in the facts)'}" if scope == "org" else f"{user.name or 'the person'}, as an individual"
         key, own, model = agent.key_for(ws), plans.has_own_key(ws), agent.model_for(ws)
         today = today_for(user.tz).strftime("%Y-%m-%d")
-        note = ""
-        if key:
-            try:
+    if form.get("source") == "shared" and not url:
+        _finish(item_id, started, status="manual", note="Aiki does not keep shared pictures. Share it again, or paste the call's link.")
+        return
+
+    google_form = applyforms.is_google_form(url)
+    if google_form and form.get("source") not in ("pasted", "page") and (not form.get("fields") or form.get("source") != "google"):
+        try:
+            read = applyforms.fetch_form(url)
+        except applyforms.FormError as e:
+            _finish(item_id, started, status="manual", note=str(e))
+            return
+        form = {**read, **{k: form[k] for k in KEPT if k in form}}
+        title = read["title"]
+
+    # 1. read the call's own pages, once: rules, who may apply, what to send, the real questions
+    def pay() -> str:
+        try:
+            with session_scope() as db:
+                ws = db.get(Workspace, ws_id)
                 plans.check_actions(db, ws)
                 plans.bump_usage(db, ws, 1)
-            except HTTPException as e:
-                key, note = None, str((e.detail or {}).get("message", "You have reached today's limit."))
+        except HTTPException as e:
+            return str((e.detail or {}).get("message", "You have reached today's limit."))
+        return ""
+
+    note = "" if key else NO_AI
+    if key and url and not google_form and form.get("check") is None:
+        note = pay()
+        if note:
+            key = None
         else:
-            note = NO_AI
+            try:
+                found = applyagent.check(key, own, model, url, title, note_was if note_was and not note_was.startswith("Added from") else "", who, today,
+                                         _facts_text(facts), user_id)
+            except agent.AgentError as e:
+                _finish(item_id, started, status="error", note=e.friendly, form=form, title=title[:200])
+                return
+            title = title or found["title"]
+            deadline = deadline or found["deadline"]
+            web_fields = pasted_fields([{**f, "id": f"q{i + 1}"} for i, f in enumerate(found.pop("fields"))])
+            form = {**form, "check": found}
+            if web_fields and (not form.get("fields") or form.get("source") == "draft"):
+                if form.get("source") == "draft" and had:
+                    titles = {f["id"]: f["title"] for f in form.get("fields") or []}
+                    form["draftNotes"] = "\n".join(f"{titles.get(k, '')}: {v.get('value')}" for k, v in had.items())[:20000]
+                    mine, had = {}, {}
+                form = {**form, "source": "web", "fields": web_fields}
+            _finish(item_id, started, form=form, title=(title or "Application")[:200], deadline=deadline,
+                    **({"answers": {}} if form.get("source") == "web" else {}))
+            left = runtime.time_left()
+            if left is not None and left < ROOM_TO_DRAFT and form.get("fields") and not _stop_note(found, bool(form.get("anyway"))):
+                _finish(item_id, started, status="queued")   # read; the draft takes the next turn
+                return
+
+    check_ = form.get("check") or {}
+    stop = _stop_note(check_, bool(form.get("anyway")))
+    if stop:
+        _finish(item_id, started, status="manual", note=stop, form=form, title=(title or "Application")[:200], deadline=deadline, answers={} if check_.get("ai") == "no_ai_writing" else had, questions=[])
+        return
+
+    # 2. draft
     fields = form.get("fields") or []
+    if form.get("source") == "draft" and check_:   # already written to the expected questions: kept until the real ones are read
+        questions, status = settle(fields, had, [*asked_before, *_open_asks(check_, facts)])
+        have = {f.key for f in facts}
+        questions = [q for q in questions if q["fields"] or norm(q["q"]) not in have]
+        _finish(item_id, started, form=form, title=(title or "Application")[:200], deadline=deadline, answers=had, questions=questions,
+                status="needs_info" if questions else "ready",
+                note="Written to the questions we expect, not the real form. Open the form with the Aiki add-on and it fits these to the real questions.")
+        _deck_if_wanted(item_id, scope, form)
+        return
+    if not fields and form.get("source") != "pasted":
+        questions = _open_asks(check_, facts)
+        if check_:
+            why = ("I read the call's page, but its questions are not on it (often they are behind a sign-in). "
+                   "Open the form in Chrome with the Aiki add-on: it reads them and fills them in.")
+        else:
+            why = note or "This is not a Google Form, so open it with the Aiki add-on or paste its questions here."
+        _finish(item_id, started, status="needs_info" if questions else "manual", note=why, form=form, questions=questions,
+                title=(title or "Application")[:200], deadline=deadline)
+        _deck_if_wanted(item_id, scope, form)
+        return
+    if key:
+        note = pay()
+        if note:
+            key = None
     answers = from_saved(fields, facts)
     asked: list[dict] = []
     if key:
@@ -374,7 +497,9 @@ def _draft(item_id: str, started: tuple[str, str]) -> None:
             if f["type"] in ("short", "long") and any(n not in known and len(n) > 1 for n in _numbers(str(v))):
                 flags.append("check_numbers")
             answers[f["id"]] = {"value": v, "source": "draft", "flags": flags}
+        answers = _shorten(key, own, model, fields, answers, user_id)
         asked = [{"q": q.get("question"), "fields": q.get("field_ids"), "why": q.get("why")} for q in _list(got.get("questions")) if isinstance(q, dict)]
+        asked += _open_asks(check_, facts)
         title = title or str(got.get("title") or "")
         d = str(got.get("deadline") or "")
         deadline = deadline or (d if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else "")
@@ -391,6 +516,56 @@ def _draft(item_id: str, started: tuple[str, str]) -> None:
     if not fields:
         status, note = "manual", note or "I did not find questions in that text. Paste the questions as they appear on the form."
     _finish(item_id, started, form=form, title=(title or "Application")[:200], deadline=deadline, answers=answers, questions=questions, status=status, note=note)
+    if key:
+        _deck_if_wanted(item_id, scope, form)
+
+
+SHORTEN_TOOL = {
+    "name": "shorten",
+    "description": "Give each answer again, inside its limit.",
+    "input_schema": {"type": "object", "properties": {"answers": {"type": "array", "items": {"type": "object", "properties": {
+        "field_id": {"type": "string"}, "value": {"type": "string"}}, "required": ["field_id", "value"]}}}, "required": ["answers"]},
+}
+
+
+def _shorten(key: str, own_key: bool, model: str, fields: list[dict], answers: dict, user_id: str) -> dict:
+    """One more pass over answers that are longer than the form allows. What still does not fit is marked."""
+    by_id = {f["id"]: f for f in fields}
+    long = {fid: over_limit(by_id[fid], a["value"]) for fid, a in answers.items() if fid in by_id and a.get("source") == "draft"}
+    long = {fid: most for fid, most in long.items() if most}
+    left = runtime.time_left()
+    if long and (left is None or left > 60):
+        ask = "\n\n".join(f"[{fid}] {by_id[fid]['title']}\nAt most {most}.\nNow: {answers[fid]['value']}" for fid, most in long.items())
+        try:
+            j = agent.call_claude(key, {"model": model, "max_tokens": 12000, "tools": [SHORTEN_TOOL],
+                                        "system": "Shorten each answer to fit its limit. Keep the strongest facts, add nothing new, keep the voice. Call shorten once.",
+                                        "messages": [{"role": "user", "content": ask}]}, own_key, user_id=user_id, started=True)
+            for a in _list((_tool_input(j, "shorten") or {}).get("answers")):
+                fid = a.get("field_id") if isinstance(a, dict) else None
+                value = str(a.get("value") or "").strip() if fid in long else ""
+                if value and not over_limit(by_id[fid], value) and not (_numbers(value) - _numbers(str(answers[fid]["value"]))):
+                    answers[fid] = {**answers[fid], "value": value}
+        except agent.AgentError:
+            log.warning("could not shorten answers")
+    for fid in long:
+        if over_limit(by_id[fid], answers[fid]["value"]):
+            answers[fid]["flags"] = [*answers[fid].get("flags", []), "too_long"]
+    return answers
+
+
+def _deck_if_wanted(item_id: str, scope: str, form: dict) -> None:
+    """A call that asks for a pitch deck gets its own, made from the saved design."""
+    if form.get("deck") or not applyagent.wants_deck(form.get("check")):
+        return
+    left = runtime.time_left()
+    with session_scope() as db:
+        item = db.get(ApplyItem, item_id, with_for_update=True)
+        if not item or item.status in ("submitted", "skipped"):
+            return
+        now = left is None or left > ROOM_FOR_A_DECK
+        item.form = {**(item.form or {}), "deck": {"making": utcnow().isoformat()} if now else {"wanted": True}}
+    if now:
+        applyagent.make_deck(item_id)
 
 
 def start_draft(item_id: str) -> None:
@@ -405,7 +580,8 @@ def _draft_then_work(item_id: str) -> None:
 
 def _claim_queued() -> str | None:
     with session_scope() as db:
-        item = db.scalars(select(ApplyItem).where(ApplyItem.status == "queued").order_by(ApplyItem.created_at, ApplyItem.id)
+        soonest = case((ApplyItem.deadline == "", 1), else_=0)
+        item = db.scalars(select(ApplyItem).where(ApplyItem.status == "queued").order_by(soonest, ApplyItem.deadline, ApplyItem.created_at, ApplyItem.id)
                           .limit(1).with_for_update(skip_locked=True)).first()
         if not item:
             return None
@@ -505,7 +681,7 @@ def search_calls(key: str, own_key: bool, model: str, who: str, today: str, fact
 
 
 def find(ws_id: str, user_id: str, scopes: list[str], notify: bool = False) -> None:
-    added, queued, problem = 0, 0, ""
+    added, problem = 0, ""
     try:
         for scope in scopes:
             with session_scope() as db:
@@ -544,12 +720,10 @@ def find(ws_id: str, user_id: str, scopes: list[str], notify: bool = False) -> N
                     if k in keys or total >= MAX_ITEMS:
                         continue
                     keys.add(k)
-                    readable = applyforms.is_google_form(c["url"]) and queued < AUTO_DRAFT
                     db.add(ApplyItem(workspace_id=ws_id, user_id=user_id, scope=scope, url=c["url"], title=c["title"], deadline=c["deadline"],
-                                     status="queued" if readable else "manual", note=c["why"]))
+                                     status="queued", note=c["why"]))
                     db.flush()
                     added += 1
-                    queued += readable
     except Exception:  # noqa: BLE001
         log.exception("finding calls failed")
         problem = "Something went wrong while searching. Try again."

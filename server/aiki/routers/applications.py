@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import PlainTextResponse
@@ -16,7 +16,7 @@ from ..deps import Ctx, err, workspace_ctx
 from ..models import ApplyFact, ApplyItem, ApplyPref, Membership, User, Workspace, utcnow
 from ..security import hash_token, random_token, safe_eq
 from ..services import access, applications as svc
-from ..services import applyforms, applymail, applyshare, apptodos, google, mailbridge, plans, store, zoho
+from ..services import applyagent, applyforms, applymail, applyshare, apptodos, google, mailbridge, plans, store, zoho
 
 router = APIRouter(prefix="/api/w/{wid}/applications", tags=["applications"])
 
@@ -388,6 +388,7 @@ def change(item_id: str, body: ItemIn, request: Request, c: Ctx = Depends(worksp
     if body.scope is not None and body.scope != item.scope:
         item.scope = _scope(body.scope)
         item.answers, item.questions = {}, []   # answers drafted for one side must not be sent for the other
+        item.form = {k: v for k, v in (item.form or {}).items() if k not in ("check", "draftNotes", "anyway", "deck")}   # judged for the other side
         redraft = True
     if body.title is not None:
         item.title = body.title.strip()
@@ -485,6 +486,8 @@ def replies(item_id: str, body: RepliesIn, request: Request, c: Ctx = Depends(wo
         raise err(422, "no_answer", "Type at least one answer.")
     item.answers = answers
     item.questions, status = svc.settle(list(fields.values()), answers, [q for q in item.questions or [] if svc.norm(q["q"]) not in done])
+    if not fields and status == "ready":
+        status = "manual"
     redraft = ai and needs_writing
     if redraft:
         ratelimit.limit(request, "apply_draft", 60, 3600, c.user.id)
@@ -499,21 +502,144 @@ def replies(item_id: str, body: RepliesIn, request: Request, c: Ctx = Depends(wo
 
 @router.post("/{item_id}/redo")
 def redo(item_id: str, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
-    ratelimit.limit(request, "apply_draft", 60, 3600, c.user.id)
+    ratelimit.limit(request, "apply_draft", 90, 3600, c.user.id)
     item = _item(db, c, item_id)
     if item.status in ("submitted", "skipped"):
         raise err(409, "done", "This one is already finished.")
     if item.status == "working" and not svc.stale(item):
         raise err(409, "working", "This one is still being drafted.")
-    source = (item.form or {}).get("source")
+    if item.status != "queued":   # one that was only waiting its turn carries on from where it is
+        item.form = _again(item.form or {})
+        item.note = ""
+    item.status, item.updated_at = "working", utcnow()
+    db.commit()
+    svc.start_draft(item_id)
+    return {"ok": True}
+
+
+def _again(form: dict) -> dict:
+    """The form as it should be for a fresh go: the call's rules are read again, and so are the questions where this server can read them."""
+    source = form.get("source")
     if source == "pasted":
-        item.form = {**item.form, "fields": []}
-    elif source != "page":   # a website's form was read in the person's browser, so there is nothing to read again here
-        item.form = {}   # read the form again: it may have changed
+        return {**{k: v for k, v in form.items() if k != "check"}, "fields": []}
+    if source in ("page", "draft"):   # read in the person's browser, or written for them: there is nothing here to read again
+        return {k: v for k, v in form.items() if k != "check"}
+    return {k: form[k] for k in ("draftNotes", "anyway", "deck") if k in form}
+
+
+@router.post("/{item_id}/anyway")
+def anyway(item_id: str, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """The person says a rule Aiki thought they fail does not stop them."""
+    ratelimit.limit(request, "apply_draft", 90, 3600, c.user.id)
+    item = _item(db, c, item_id)
+    if item.status in ("submitted", "skipped") or (item.status == "working" and not svc.stale(item)):
+        raise err(409, "working", "Try again in a minute.")
+    item.form = {**(item.form or {}), "anyway": True}
     item.status, item.note, item.updated_at = "working", "", utcnow()
     db.commit()
     svc.start_draft(item_id)
     return {"ok": True}
+
+
+@router.post("/check-all/run")
+def check_all(body: FindIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """Lines up every open call whose rules have not been read yet; the soonest deadline goes first."""
+    ratelimit.limit(request, "apply_check_all", 6, 3600, c.user.id)
+    scope = _scope(body.scope)
+    if not plans.ai_available(c.ws):
+        raise err(409, "no_ai", "The AI helper is not turned on.")
+    today = svc.today_for(c.user.tz).strftime("%Y-%m-%d")
+    n = 0
+    for item in db.scalars(_mine(c).where(ApplyItem.scope == scope, ApplyItem.status.in_(("manual", "needs_info", "ready", "error"))).with_for_update()).all():
+        form = item.form or {}
+        if not item.url or form.get("check") or applyforms.is_google_form(item.url) or (item.deadline and item.deadline < today):
+            continue
+        item.status, item.updated_at = "queued", utcnow()
+        n += 1
+    db.commit()
+    if n:
+        runtime.background(svc.POOL, svc.work)
+    return {"queued": n}
+
+
+@router.post("/{item_id}/deck")
+def deck(item_id: str, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """Makes the pitch deck fitted to this one call."""
+    ratelimit.limit(request, "apply_deck", 20, 3600, c.user.id)
+    item = _item(db, c, item_id)
+    if not plans.ai_available(c.ws):
+        raise err(409, "no_ai", "The AI helper is not turned on.")
+    making = ((item.form or {}).get("deck") or {}).get("making")
+    if making and utcnow() - datetime.fromisoformat(making) < svc.STALE:
+        raise err(409, "working", "The deck is being made already.")
+    item.form = {**(item.form or {}), "deck": {"making": utcnow().isoformat()}}
+    db.commit()
+    runtime.background(svc.POOL, applyagent.make_deck, item_id)
+    return {"ok": True}
+
+
+class DraftIn(BaseModel):
+    scope: str = "me"
+    url: str = Field(default="", max_length=2000)
+    title: str = Field(min_length=1, max_length=200)
+    deadline: str = Field(default="", max_length=10)
+    note: str = Field(default="", max_length=1500)
+    fields: list[dict] = Field(default_factory=list, max_length=80)   # [{title, value}]
+    questions: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ImportIn(BaseModel):
+    items: list[DraftIn] = Field(max_length=40)
+
+
+@router.post("/import/drafts")
+def import_drafts(body: ImportIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """Brings in applications written somewhere else. They are marked as written to expected questions until the real form is read,
+    and never overwrite questions that were read from a real form."""
+    ratelimit.limit(request, "apply_import", 10, 3600, c.user.id)
+    have = db.scalars(_mine(c).with_for_update()).all()
+    added = filled = kept = 0
+    for d in body.items:
+        scope, title = _scope(d.scope), d.title.strip()[:200]
+        url = d.url.strip()
+        url = url if url.startswith(("https://", "http://")) else ""
+        item = next((x for x in have if x.scope == scope and ((url and x.url and applyforms.same_call(x.url) == applyforms.same_call(url)) or svc.norm(x.title) == svc.norm(title))), None)
+        old = (item.form or {}) if item else {}
+        if item and (item.status in ("submitted", "skipped", "working") or (old.get("fields") and old.get("source") not in (None, "draft", "web"))):
+            kept += 1
+            continue
+        fields, answers = [], {}
+        for i, f in enumerate(d.fields):
+            name, value = str(f.get("title") or "").strip()[:500], str(f.get("value") or "").strip()[:8000]
+            if not name:
+                continue
+            fid = f"d{i + 1}"
+            fields.append({"id": fid, "key": fid, "entry": "", "title": name, "help": "", "type": "long" if len(value) > 90 else "short", "required": False, "options": []})
+            if value:
+                answers[fid] = {"value": value, "source": "draft", "flags": []}
+        questions = [{"q": q.strip()[:600], "fields": [], "why": "Still open in the draft"} for q in d.questions if q.strip()]
+        if not item:
+            if len(have) >= svc.MAX_ITEMS:
+                break
+            item = ApplyItem(workspace_id=c.ws.id, user_id=c.user.id, scope=scope, url=url, title=title, deadline="", status="manual")
+            db.add(item)
+            have = [*have, item]
+            added += 1
+        else:
+            filled += 1
+        item.url = item.url or url
+        item.deadline = item.deadline or (d.deadline if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.deadline) else "")
+        if fields:
+            notes = "\n".join(f"{f['title']}: {answers[f['id']]['value']}" for f in fields if f["id"] in answers)[:20000]
+            item.form = {**{k: old[k] for k in ("check", "deck", "anyway") if k in old}, "source": "draft", "title": title, "fields": fields, "draftNotes": notes}
+            item.answers, item.questions = answers, questions
+            item.status = "needs_info" if questions else "ready"
+            item.note = d.note.strip() or "Written to the questions we expect, not the real form."
+        elif d.note.strip():
+            item.note = d.note.strip()
+        item.updated_at = utcnow()
+    db.commit()
+    return {"added": added, "filled": filled, "kept": kept}
 
 
 @router.delete("/{item_id}")

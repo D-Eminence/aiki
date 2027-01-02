@@ -61,7 +61,7 @@ def test_it_needs_the_page_and_only_the_person_says_what_was_sent(me, claude):
     _say(me, claude, tool(("add_applications", {"items": [{"link": "https://example.org/call", "title": "A", "for": "me"}]})), text("ok"))
     i = _items(me)[0]["id"]
     _say(me, claude, tool(("draft_application", {"id": i})), text("ok"), chat="c_2")
-    assert "official page" in _results(claude)[0]["error"]
+    assert _results(claude)[0]["stage"] in ("manual", "error", "needs_info"), "with only a link, Aiki reads the call itself"
     _say(me, claude, tool(("update_application", {"id": i, "stage": "submitted", "link": "https://example.org/apply"})), text("ok"), chat="c_3")
     it = _items(me)[0]
     assert it["status"] == "submitted" and it["url"] == "https://example.org/apply"

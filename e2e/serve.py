@@ -55,6 +55,11 @@ def claude(req: httpx.Request):
     msgs = body["messages"]
     last = msgs[-1]
     names = [x.get("name") for x in body.get("tools", [])]
+    if "report_call" in names:
+        return call_report(msgs[0]["content"])
+    if "make_deck" in names and str(body.get("system", "")).startswith("You make the pitch deck for one application"):
+        return httpx.Response(200, json={"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "tu_d", "name": "make_deck", "input": {"slides": [
+            {"layout": "cover", "title": "Acme Health", "subtitle": "For the Agent Prize"}, {"layout": "closing", "title": "Thank you"}]}}]})
     if "fill_application" in names or "add_calls" in names or "match_replies" in names or "found_call" in names:
         return apply_claude(names, msgs[0]["content"])
     if last["role"] == "user" and isinstance(last["content"], list) and last["content"] and last["content"][0].get("type") == "tool_result":
@@ -74,6 +79,20 @@ def claude(req: httpx.Request):
     if "summarise my open" in low or "routine run" in low:
         return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "You have open to-dos to work through today."}]})
     return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "Hello! I am your Aiki helper. Tell me what to do."}]})
+
+
+def call_report(content):
+    """What reading a call's pages finds. Only the "agent-prize" link has rules, questions and a deck to send."""
+    link = content.split("LINK: ")[1].split("\n")[0]
+    report = {"fit": "unsure", "rules": [], "ai_rule": "none_found", "needs": [], "fields": []}
+    if "agent-prize" in link:
+        report = {"title": "Agent Prize", "deadline": "2099-05-01", "fit": "unsure", "official": True, "summary": "A prize for health records teams.",
+                  "rules": [{"rule": "Registered company", "meets": "unknown"}], "ai_rule": "none_found",
+                  "needs": [{"kind": "deck", "text": "A pitch deck of up to 10 slides", "required": True}], "deck_max_slides": 10,
+                  "fields": [{"title": "Full name", "type": "short"}], "ask": [{"question": "Is your company registered?", "why": "Only registered companies may apply"}]}
+    return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
+        {"type": "web_fetch_tool_result", "content": {"type": "web_fetch_result", "url": link}},
+        {"type": "tool_use", "id": "tu_c", "name": "report_call", "input": report}]})
 
 
 def apply_claude(names, content):
