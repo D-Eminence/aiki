@@ -9,6 +9,8 @@ argon2-cffi>=23.1
 cryptography>=42
 itsdangerous>=2.2
 httpx>=0.27
+# The cloud browser (Cloudflare Browser Run) is driven over a web socket.
+websockets>=14
 python-multipart>=0.0.9
 pypdf>=4.2
 # Pitch decks made from the chat (PowerPoint and PDF).

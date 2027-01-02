@@ -14,7 +14,7 @@ from .. import runtime
 from ..db import session_scope
 from ..models import ApplyItem, User, Workspace, utcnow
 from . import applications as A
-from . import applyforms, store
+from . import applyagent, applyforms, browseagent, store
 
 TIME_TO_DRAFT = 170   # seconds an invocation must still have to draft while the person waits
 DRAFTS_PER_TURN = 3
@@ -41,10 +41,17 @@ TOOLS = [
                                              "Only their own words from this chat. With `id`, that application is drafted again with them.",
      "input_schema": _schema({"id": {"type": "string"}, "for": {"type": "string", "enum": ["me", "organisation", "both"]},
                               "answers": {"type": "array", "items": _schema({"question": {"type": "string"}, "answer": {"type": "string"}}, ("question", "answer"))}}, ("answers",))},
+    {"name": "work_on_applications", "description": "Move every open application forward in the background: read the rules of calls not read yet, try again the ones that failed, "
+                                                     "and make the pitch decks that are missing. Soonest deadline first. The person is told when something needs them.",
+     "input_schema": _schema({})},
+    {"name": "fill_application_online", "description": "Start filling one application on its website in the person's cloud browser. It never presses Submit or ticks a promise; "
+                                                        "the person is told when to look. One at a time.",
+     "input_schema": _schema({"id": {"type": "string"}}, ("id",))},
 ]
 NAMES = {t["name"] for t in TOOLS}
 LABELS = {"add_applications": "Added to Applications", "draft_application": "Drafted the application",
-          "update_application": "Updated an application", "save_answers": "Saved your answers"}
+          "update_application": "Updated an application", "save_answers": "Saved your answers",
+          "work_on_applications": "Set to work on the applications", "fill_application_online": "Started filling a form"}
 
 
 def _day(value) -> str:
@@ -204,6 +211,43 @@ def _save(wid: str, uid: str, inp: dict, ctx) -> dict:
     return out
 
 
+def _work(wid: str, uid: str) -> dict:
+    """Lines up what can be done without the person. The drafting itself happens after this run, one call at a time."""
+    rules, decks_wanted = [], []
+    with session_scope() as db:
+        user = db.get(User, uid)
+        today = A.today_for(user.tz).strftime("%Y-%m-%d")
+        rows = db.scalars(select(ApplyItem).where(ApplyItem.workspace_id == wid, ApplyItem.user_id == uid,
+                                                  ApplyItem.status.in_(("manual", "needs_info", "ready", "error"))).with_for_update()).all()
+        for item in rows:
+            form = item.form or {}
+            if item.deadline and item.deadline < today:
+                continue
+            unread = item.url and not form.get("check") and not applyforms.is_google_form(item.url)
+            if unread or item.status == "error":
+                item.status, item.updated_at = "queued", utcnow()
+                rules.append(item.title or item.url)
+            elif applyagent.wants_deck(form.get("check") or {}) and not form.get("deck") and item.status in ("needs_info", "ready"):
+                item.form = {**form, "deck": {"wanted": True}}
+                decks_wanted.append(item.title or item.url)
+    if rules or decks_wanted:
+        runtime.background(A.POOL, A.work)
+    return {"reading": rules[:30], "makingDecks": decks_wanted[:30], "note": "These finish by themselves in the next few minutes."}
+
+
+def _fill(wid: str, uid: str, inp: dict) -> dict:
+    with session_scope() as db:
+        item = _mine(db, wid, uid, inp.get("id"))
+        if not item:
+            return {"error": "No application with that id"}
+        refused = browseagent.claim(db, db.get(Workspace, wid), db.get(User, uid), item)
+        if refused:
+            return {"error": refused[1]}
+        item_id, title = item.id, item.title
+    runtime.background(A.POOL, browseagent.run, item_id)
+    return {"started": title, "note": "The person is told when the page needs them or is filled. They press Submit."}
+
+
 def run(name: str, inp: dict, ctx) -> dict:
     with session_scope() as db:
         ws, user = db.get(Workspace, ctx.ws_id), db.get(User, ctx.user_id)
@@ -217,4 +261,8 @@ def run(name: str, inp: dict, ctx) -> dict:
         return _draft(wid, uid, inp, ctx)
     if name == "update_application":
         return _update(wid, uid, inp, ctx.unattended)
+    if name == "work_on_applications":
+        return _work(wid, uid)
+    if name == "fill_application_online":
+        return _fill(wid, uid, inp)
     return _save(wid, uid, inp, ctx)

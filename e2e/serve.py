@@ -42,7 +42,7 @@ if os.environ.get("STORAGE_BACKEND") == "s3":  # a fresh bucket for every run
     except Exception:  # noqa: BLE001
         _s3.create_bucket(Bucket=os.environ["S3_BUCKET"])
 
-from aiki.services import agent, applications, applyforms, google, paystack, mailer, zoho  # noqa: E402
+from aiki.services import agent, applications, applyforms, browseagent, cloudbrowser, google, paystack, mailer, zoho  # noqa: E402
 
 CLAUDE_LOG: list[dict] = []
 DELAY = float(os.environ.get("CLAUDE_DELAY", "0.4"))
@@ -55,12 +55,14 @@ def claude(req: httpx.Request):
     msgs = body["messages"]
     last = msgs[-1]
     names = [x.get("name") for x in body.get("tools", [])]
+    if "act" in names:
+        return cloud_step(msgs[0]["content"])
     if "report_call" in names:
         return call_report(msgs[0]["content"])
     if "make_deck" in names and str(body.get("system", "")).startswith("You make the pitch deck for one application"):
         return httpx.Response(200, json={"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "tu_d", "name": "make_deck", "input": {"slides": [
             {"layout": "cover", "title": "Acme Health", "subtitle": "For the Agent Prize"}, {"layout": "closing", "title": "Thank you"}]}}]})
-    if "fill_application" in names or "add_calls" in names or "match_replies" in names or "found_call" in names:
+    if "suggest_answers" in names or "fill_application" in names or "add_calls" in names or "match_replies" in names or "found_call" in names:
         return apply_claude(names, msgs[0]["content"])
     if last["role"] == "user" and isinstance(last["content"], list) and last["content"] and last["content"][0].get("type") == "tool_result":
         return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "All done. I took care of that for you."}]})
@@ -81,6 +83,49 @@ def claude(req: httpx.Request):
     return httpx.Response(200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": "Hello! I am your Aiki helper. Tell me what to do."}]})
 
 
+def cloud_step(content):
+    """One look at the pretend website's form in the cloud browser."""
+    filled = "filled" in content.split("DONE SO FAR:")[1].split("\n")[0]
+    out = ({"actions": [], "state": "filled", "say": "Name filled. The promise box and Submit are yours."} if filled else
+           {"actions": [{"do": "type", "n": 1, "value": "Ada Obi"}], "state": "working", "say": "Filling your name"})
+    return httpx.Response(200, json={"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "tu_b", "name": "act", "input": out}]})
+
+
+class CloudSocket:
+    """The one tab of a pretend cloud browser."""
+
+    def __init__(self):
+        self.out = []
+
+    def send(self, raw):
+        m = json.loads(raw)
+        method, js = m["method"], m["params"].get("expression", "")
+        result = {}
+        if method == "Target.getTargets":
+            result = {"targetInfos": [{"type": "page", "targetId": "p1"}]}
+        elif method == "Target.attachToTarget":
+            result = {"sessionId": "cdp1"}
+        elif method == "Cloudflare.getLiveView":
+            result = {"devtoolsFrontendUrl": "https://live.example.org/view"}
+        elif js == browseagent.SNAPSHOT:
+            result = {"result": {"value": {"url": "https://grants.example.org/agent-prize", "title": "Apply", "text": "Form", "frames": [], "captcha": False,
+                                           "fields": [{"n": 1, "type": "text", "label": "Full name", "value": ""}], "press": [{"n": 2, "text": "Submit", "submits": True}]}}}
+        elif method == "Runtime.evaluate":
+            result = {"result": {"value": True}}
+        self.out.append(json.dumps({"id": m["id"], "result": result}))
+
+    def recv(self, timeout=None):
+        return self.out.pop(0)
+
+    def close(self):
+        pass
+
+
+cloudbrowser.http_client = lambda: httpx.Client(transport=httpx.MockTransport(
+    lambda r: httpx.Response(200, json={"sessionId": "s1"} if r.method == "POST" else {})))
+cloudbrowser.connect_socket = lambda url, headers: CloudSocket()
+
+
 def call_report(content):
     """What reading a call's pages finds. Only the "agent-prize" link has rules, questions and a deck to send."""
     link = content.split("LINK: ")[1].split("\n")[0]
@@ -99,6 +144,10 @@ def apply_claude(names, content):
     """The Applications page: a drafted form, a search result and a matched reply."""
     def use(name, data):
         return httpx.Response(200, json={"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "tu_a", "name": name, "input": data}]})
+    if "suggest_answers" in names:
+        asked = content.split("THE QUESTIONS:")[-1]
+        return use("suggest_answers", {"answers": [{"n": int(n), "answer": "None yet: [fill this in] pilot users so far.", "source": "advice",
+                                                    "note": "Say the number if you have one."} for n in re.findall(r"^(\d+)\. .*customers", asked, re.M)]})
     if "fill_application" in names and "Website Grant" in content:
         fields = json.loads(content[content.index("THE FORM:") + 9:].strip())["fields"]
         want = {"Full name": "Ada Obi", "Describe your solution": "Records that follow the patient.", "Country": "Nigeria", "Which stage are you at?": "Pilot",

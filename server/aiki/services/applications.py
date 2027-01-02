@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from .. import runtime
 from ..db import session_scope
 from ..models import ApplyFact, ApplyItem, ApplyPref, User, Workspace, utcnow
-from . import access, agent, applyagent, applyforms, plans, push
+from . import access, advise, agent, applyagent, applyforms, plans, push
 
 log = logging.getLogger("aiki.applications")
 POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="aiki-apply")
@@ -29,7 +29,7 @@ STALE = timedelta(minutes=6)  # a draft still "working" after this was cut off
 ROOM_FOR_ONE_MORE = 240  # seconds an invocation needs to still have before it starts another draft
 ROOM_TO_DRAFT = 170  # after reading a call's pages, draft straight away only with this much time left
 ROOM_FOR_A_DECK = 140
-KEPT = ("check", "draftNotes", "anyway", "deck")  # what stays with an application when its questions are read again
+KEPT = ("check", "draftNotes", "anyway", "deck", "browse")  # what stays with an application when its questions are read again
 MAX_ITEMS = 300
 MAX_FACTS = 500
 FACT_CHARS = 60000
@@ -105,6 +105,7 @@ def public_settings(data: dict) -> dict:
     finding = bool(since) and utcnow() - datetime.fromisoformat(since) < STALE
     mail = data.get("mail") or {}
     return {"orgName": data.get("orgName") or "", "daily": bool(data.get("daily")), "finding": finding,
+            "browser": {"hold": bool(b.get("hold"))} if (b := data.get("browser")) else None,
             "shareKey": bool(data.get("shareKey")),
             "zoho": {"email": z.get("email") or "", "seen": z.get("ok") or "", "problem": z.get("problem") or ""} if (z := data.get("zoho")) else None,
             "inboxes": [{"email": x.get("email") or "", "seen": x.get("seen") or ""} for x in data.get("inboxes") or []],
@@ -135,12 +136,29 @@ def view(item: ApplyItem, settings: dict) -> dict:
     return {"id": item.id, "scope": item.scope, "url": item.url, "title": item.title, "deadline": item.deadline, "status": status, "note": note,
             "fields": [{k: f.get(k) for k in ("id", "key", "title", "help", "type", "required", "options", "other")} | {"declaration": applyforms.is_declaration(f)}
                        for f in fields],
-            "answers": item.answers or {}, "questions": item.questions or [], "yours": yours,
+            "answers": item.answers or {}, "questions": [_public_question(q) for q in item.questions or []], "yours": yours,
             "openLink": link or (check_.get("applyUrl") if form.get("source") != "page" else "") or item.url, "prefilled": bool(link),
             "byPage": form.get("source") == "page", "leftOut": left, "replies": item.replies or [],
             "source": form.get("source") or "", "expected": form.get("source") == "draft", "check": _public_check(check_), "deck": form.get("deck"),
-            "blocked": check_.get("ai") == "no_automation",
+            "blocked": check_.get("ai") == "no_automation", "browse": _public_browse(form.get("browse")),
             "createdAt": item.created_at.isoformat(), "submittedAt": item.submitted_at.isoformat() if item.submitted_at else None}
+
+
+def _public_browse(box: dict | None) -> dict | None:
+    if not box or not box.get("state"):
+        return None
+    state, say = box["state"], box.get("say") or ""
+    if state in ("running", "more"):
+        from .browseagent import stale as old
+        if old(box):
+            state, say = "failed", "This stopped part way through. Press Fill again."
+        else:
+            state = "running"
+    return {"state": state, "say": say, "live": box.get("live") or "", "filled": box.get("filled") or 0, "at": box.get("at")}
+
+
+def _public_question(q: dict) -> dict:
+    return {k: v for k, v in q.items() if k not in ("tried", "looking")} | {"looking": advise.looking(q)}
 
 
 def _public_check(check_: dict) -> dict | None:
@@ -202,6 +220,7 @@ Rules:
 - An earlier draft, if one is given, was written before the real questions were known. Use a sentence of it only where it answers the real question and the saved facts support it.
 - Copy choices exactly as the options are written.
 - Make every open answer unmistakably this applicant's: "we" and "our" for an organisation, "I" for a person, never "the applicant". No stock grant phrases, and no words such as innovative, robust or world-class without the proof beside them: name the number, place, date or result instead. If another organisation could put its name to a sentence, rewrite it from the facts or leave it out. Write each answer for this call and its question rather than pasting a saved paragraph whole. If a saved fact describes how they write, write that way.
+- Use only facts about this applicant. Never carry facts of another product or organisation into an answer.
 - Never answer declarations, consents or agreements. Leave file uploads alone.
 - Ask as few questions as you can. Make each one short, plain and useful for later forms too, and list the field ids it would fill.
 - Give a fact only to a field that really asks for it.
@@ -310,7 +329,7 @@ def settle(fields: list[dict], answers: dict, asked: list[dict]) -> tuple[list[d
             continue
         seen.add(norm(text))
         covered.update(ids)
-        out.append({"q": text, "fields": ids, "why": str(q.get("why") or "")[:300]})
+        out.append({"q": text, "fields": ids, "why": str(q.get("why") or "")[:300]} | {k: q[k] for k in advise.KEYS if k in q})
     for f in fields:
         if f.get("required") and f["id"] not in answers and f["id"] not in covered and f.get("type") != "file" and not applyforms.is_declaration(f):
             out.append({"q": f["title"], "fields": [f["id"]], "why": ""})
@@ -620,6 +639,11 @@ def work() -> None:
         if not item_id:
             break
         applyagent.make_deck(item_id)
+    while (left := runtime.time_left()) is None or left > ROOM_FOR_A_DECK:
+        item_id = advise.claim()   # a recommended answer for every question being asked
+        if not item_id:
+            break
+        advise.run(item_id)
     _announce()
 
 
@@ -792,11 +816,16 @@ def daily() -> int:
 def tick() -> int:
     """Called by the scheduler: start due searches and pick up drafts left waiting."""
     started = daily()
+    from . import browseagent
+    for item_id in browseagent.tend():
+        runtime.background(POOL, browseagent.run, item_id)
     with session_scope() as db:
         waiting = db.scalar(select(ApplyItem.id).where(ApplyItem.status == "queued").limit(1))
         if not waiting:   # decks left for later
             waiting = any(((f or {}).get("deck") or {}).get("wanted") or ((f or {}).get("deck") or {}).get("making")
                           for f in db.scalars(select(ApplyItem.form).where(ApplyItem.status.in_(("needs_info", "ready", "manual"))).limit(300)))
+        if not waiting:   # questions with no recommended answer yet
+            waiting = any(not x.get("tried") for qs in db.scalars(select(ApplyItem.questions).where(ApplyItem.status == "needs_info").limit(400)) for x in qs or [])
     if waiting and not started:
         runtime.background(POOL, work)
     return started

@@ -80,6 +80,7 @@ class Claude:
         self.report = {"fit": "unsure", "rules": [], "ai_rule": "none_found", "needs": [], "fields": []}
         self.deck = {"slides": [{"layout": "cover", "title": "Health ID"}]}
         self.short = []
+        self.suggest = []
         self.shared = {"found": True, "title": "Health Prize 2027", "link": "https://grants.example.org/health-prize", "deadline": "2027-03-01",
                        "applicants": "organisation", "summary": "$10,000 for health startups."}
 
@@ -94,6 +95,10 @@ class Claude:
             return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
                 {"type": "web_fetch_tool_result", "content": {"type": "web_fetch_result", "url": link}},
                 {"type": "tool_use", "id": "t4", "name": "report_call", "input": self.report}]})
+        if "suggest_answers" in names:
+            return httpx.Response(200, json={"stop_reason": "tool_use", "content": [
+                {"type": "web_search_tool_result", "content": [{"url": "https://grants.example.org/rules"}]},
+                {"type": "tool_use", "id": "t5", "name": "suggest_answers", "input": {"answers": self.suggest}}]})
         if "shorten" in names:
             return httpx.Response(200, json=use("shorten", {"answers": self.short}))
         if "make_deck" in names:
@@ -790,3 +795,36 @@ def test_a_deck_left_for_later_is_made_on_the_next_pass(me, claude, web):
         item.form = {**item.form, "deck": {"wanted": True}}
     applications.tick()
     wait(me, lambda d: (d["items"][0]["deck"] or {}).get("pdf"))
+
+
+def test_every_question_comes_with_a_recommendation(me, claude, web):
+    me.c.post(me.url("/applications/facts/save"), json={"question": "Paying customers", "answer": "We have 3 paying customers.", "scope": "me"})
+    claude.fill = {**claude.fill, "questions": [{"question": "How many customers pay you today?", "field_ids": ["f4"]},
+                                                {"question": "How much will you ask for?", "field_ids": []},
+                                                {"question": "Have you applied before?", "field_ids": []},
+                                                {"question": "Who can apply?", "field_ids": []}]}
+    claude.suggest = [{"n": 1, "answer": "3", "source": "saved", "from": "Paying customers", "sure": True},
+                      {"n": 2, "answer": "$5,000, mostly for pilots.", "source": "advice", "sure": True, "note": "Check their range."},
+                      {"n": 3, "answer": "We have 40 paying customers.", "source": "saved", "sure": True},
+                      {"n": 4, "answer": "Registered teams.", "source": "web", "from": "https://made-up.example.com", "sure": True}]
+    assert me.c.post(me.url("/files"), files={"file": ("Pitch deck.txt", b"We sell to 12 clinics in Ilorin.")}).status_code == 200
+    add(me)
+    (i,) = wait(me, lambda d: d["items"][0]["questions"] and all(q.get("suggest") for q in d["items"][0]["questions"]))["items"]
+    got = {q["q"]: q for q in i["questions"]}
+    assert got["How many customers pay you today?"]["sure"] and got["How many customers pay you today?"]["suggest"] == "3"
+    assert not got["How much will you ask for?"]["sure"]                      # advice is never put in the box for them
+    assert not got["Have you applied before?"]["sure"]                        # nor a figure that is in none of their material
+    assert got["Who can apply?"]["source"] == "advice" and not got["Who can apply?"]["from"]   # a page it never saw is not quoted
+    assert "f4" not in i["answers"]                                            # nothing is used until they accept it
+    sent = next(r for r in claude.requests if "suggest_answers" in [t["name"] for t in r.get("tools", [])])
+    assert "We have 3 paying customers." in sent["messages"][0]["content"]
+    assert "We sell to 12 clinics in Ilorin." in sent["messages"][0]["content"]
+    asks = len(claude.requests)
+    applications.tick()
+    time.sleep(0.3)
+    assert len(claude.requests) == asks                                        # asked once, not every minute
+    # answering one keeps the recommendations on the rest
+    r = me.c.post(me.url(f"/applications/{i['id']}/replies"), json={"replies": [{"q": "Have you applied before?", "answer": "No."}]})
+    assert r.status_code == 200, r.text
+    (i,) = wait(me)["items"]
+    assert any(q.get("suggest") == "3" for q in i["questions"])

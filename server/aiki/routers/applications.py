@@ -14,9 +14,9 @@ from .. import ratelimit, runtime
 from ..db import get_db
 from ..deps import Ctx, err, workspace_ctx
 from ..models import ApplyFact, ApplyItem, ApplyPref, Membership, User, Workspace, utcnow
-from ..security import hash_token, random_token, safe_eq
+from ..security import encrypt, hash_token, random_token, safe_eq
 from ..services import access, applications as svc
-from ..services import applyagent, applyforms, applymail, applyshare, apptodos, google, mailbridge, plans, store, zoho
+from ..services import applyagent, applyforms, applymail, applyshare, apptodos, browseagent, cloudbrowser, google, mailbridge, plans, store, zoho
 
 router = APIRouter(prefix="/api/w/{wid}/applications", tags=["applications"])
 
@@ -444,8 +444,11 @@ def change(item_id: str, body: ItemIn, request: Request, c: Ctx = Depends(worksp
         ratelimit.limit(request, "apply_draft", 60, 3600, c.user.id)
         item.status, item.note, item.submitted_at = "working", "", None
     item.updated_at = utcnow()
+    finished = item.status in ("submitted", "skipped")
     db.commit()
     apptodos.sync_and_tell(c.ws.id, c.user.id, tell=False)
+    if finished:
+        runtime.background(svc.POOL, browseagent.close, item_id)
     if redraft:
         svc.start_draft(item_id)
     return {"ok": True}
@@ -538,6 +541,55 @@ def anyway(item_id: str, request: Request, c: Ctx = Depends(workspace_ctx), db: 
     item.status, item.note, item.updated_at = "working", "", utcnow()
     db.commit()
     svc.start_draft(item_id)
+    return {"ok": True}
+
+
+class BrowserIn(BaseModel):
+    account: str = Field(pattern=r"^\s*[0-9a-fA-F]{32}\s*$")
+    token: str = Field(pattern=r"^\s*[A-Za-z0-9_\-]{30,200}\s*$")
+    hold: bool = False   # keep a filled form open longer (worth it on Cloudflare's paid plan)
+
+
+@router.post("/browser/connect")
+def browser_connect(body: BrowserIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """Saves the person's own Cloudflare account for the cloud browser, after opening a browser once to see that it works."""
+    ratelimit.limit(request, "apply_browser", 10, 3600, c.user.id)
+    account, token = body.account.strip(), body.token.strip()
+    try:
+        sid = cloudbrowser.open_session(account, token)
+    except cloudbrowser.BrowserError as e:
+        raise err(400, "browser", e.friendly) from e
+    cloudbrowser.close_session(account, token, sid)
+    svc.set_pref(db, c.ws.id, c.user.id, browser={"account": account, "token": encrypt(token), "hold": body.hold})
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/browser/connect")
+def browser_off(c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    svc.set_pref(db, c.ws.id, c.user.id, browser=None)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/{item_id}/browse")
+def browse(item_id: str, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """Fills the website's own form in the cloud browser, or carries on where it stopped."""
+    ratelimit.limit(request, "apply_browse", 30, 3600, c.user.id)
+    item = _item(db, c, item_id)
+    refused = browseagent.claim(db, c.ws, c.user, item)
+    if refused:
+        raise err(409, *refused)
+    db.commit()
+    runtime.background(svc.POOL, browseagent.run, item_id)
+    return {"ok": True}
+
+
+@router.delete("/{item_id}/browse")
+def browse_stop(item_id: str, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    item = _item(db, c, item_id)
+    db.commit()
+    browseagent.close(item.id)
     return {"ok": True}
 
 

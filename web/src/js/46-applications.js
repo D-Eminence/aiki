@@ -36,7 +36,8 @@ async function apFetch(){
     const working=d.items.some(i=>i.status==='working'),next=!working&&d.items.filter(i=>i.status==='queued').sort(apBySoonest)[0];
     if(next)POST(WU(`/applications/${next.id}/redo`)).catch(()=>{});   /* one draft at a time, each in its own request */
     /* quickly while something is being drafted or searched for, slowly otherwise so new replies show up */
-    if(apHere())AP.timer=setTimeout(()=>{if(apHere())apLoad()},working||next||making||d.settings.finding||Date.now()<AP.watch?4000:45000);
+    const browsing=d.items.some(i=>i.browse&&i.browse.state==='running'||i.questions.some(q=>q.looking));
+    if(apHere())AP.timer=setTimeout(()=>{if(apHere())apLoad()},working||next||making||browsing||d.settings.finding||Date.now()<AP.watch?4000:45000);
   }catch(e){AP.err=e.message||'Could not load your applications.';AP.at=Date.now();AP.ws=ws;if(apHere()&&!apTyping())rerender()}}
 /* something just shared may be for the other tab: once it has been read, go to where it was filed */
 function apFollow(d){let moved=false;
@@ -87,12 +88,20 @@ function apInput(key,f,value){
   const long=!f||f.type==='long'||apText(v).length>70;
   const list=f&&f.options&&f.options.length?`<span class="ak-help">Choices: ${esc(f.options.join(' · '))}</span>`:'';
   return (long?`<textarea class="ak-textarea" rows="${apText(v).length>300?7:2}" ${attrs} id="${esc(key)}">${esc(apText(v))}</textarea>`:`<input class="ak-input" ${attrs} id="${esc(key)}" value="${esc(apText(v))}">`)+list}
+/* a recommended answer beside each question; only what their own material states plainly goes straight into the box */
+const apPre=q=>q.sure&&q.suggest&&['saved','file','application','chat'].includes(q.source)?q.suggest:'';
+const apFrom=q=>({saved:'From your saved answers',file:`From your file “${q.from}”`,application:`From your application “${q.from}”`,chat:'From your chat with Aiki',web:'Found online',advice:'Aiki’s suggestion'})[q.source]||'';
+function apSuggest(i,q,n){
+  const src=q.source==='web'&&/^https?:/.test(q.from||'')?`<a href="${esc(q.from)}" target="_blank" rel="noopener noreferrer">Found online: ${esc(apHost(q.from))}</a>`:esc(apFrom(q));
+  if(apPre(q))return `<span class="ak-help">${ic('check','ak-ic--sm')} ${src}. Check it, then Save answers.${q.note?' '+esc(q.note):''}</span>`;
+  if(q.suggest)return `<div class="ak-stack" style="gap:4px;border:1px dashed var(--border-strong);border-radius:10px;padding:var(--space-2) var(--space-3)"><div style="white-space:pre-wrap;overflow-wrap:anywhere"><strong>Recommended:</strong> ${esc(q.suggest)}</div><div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)"><button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" data-act="apUse" data-id="${i.id}" data-n="${n}">Use this</button><span class="ak-help ak-grow">${src}${q.note?' · '+esc(q.note):''}</span></div></div>`;
+  return q.looking?`<span class="ak-help">${ic('clock','ak-ic--sm')} Looking for an answer to recommend…</span>`:''}
 function apQuestions(i){
   const byId=Object.fromEntries(i.fields.map(f=>[f.id,f]));
   return `<div class="ak-stack" style="gap:var(--space-3)">${i.questions.map((q,n)=>{const f=q.fields.length===1?byId[q.fields[0]]:null,key=`q|${i.id}|${q.q}`;
-    return `<div class="ak-field"><label for="${esc(key)}">${esc(q.q)}</label>${apInput(key,f,'')}${q.why?`<span class="ak-help">${esc(q.why)}</span>`:''}</div>`}).join('')}
+    return `<div class="ak-field"><label for="${esc(key)}">${esc(q.q)}</label>${apInput(key,f,apPre(q))}${q.why?`<span class="ak-help">${esc(q.why)}</span>`:''}${apSuggest(i,q,n)}</div>`}).join('')}
    <label class="ak-row" style="min-height:36px"><input type="checkbox" data-act="apBoth" data-id="${i.id}"${APD['both|'+i.id]?' checked':''}> <span class="ak-help">These answers are true for me and for ${esc(apOrg())}</span></label>
-   <button type="button" class="ak-btn" style="align-self:flex-start" data-act="apReply" data-id="${i.id}">Save answers</button></div>`}
+   <div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)"><button type="button" class="ak-btn" data-act="apReply" data-id="${i.id}">Save answers</button>${i.questions.filter(q=>q.suggest&&!apPre(q)&&APD[`q|${i.id}|${q.q}`]===undefined).length>1?`<button type="button" class="ak-btn ak-btn--ghost" data-act="apUseAll" data-id="${i.id}">Use all recommendations</button>`:''}</div></div>`}
 function apReview(i){
   return `<div class="ak-stack" style="gap:var(--space-3);border-top:1px solid var(--border);padding-top:var(--space-3)">${i.fields.map(f=>{const a=i.answers[f.id],key=`a|${i.id}|${f.id}`;
     const tag=a?`<span class="ak-help">${a.source==='you'?'Your words':a.source==='saved'?'From your saved answers':'Drafted'}${(a.flags||[]).includes('check_numbers')?' · <strong style="color:var(--danger)">check the numbers</strong>':''}</span>`:'';
@@ -119,6 +128,20 @@ function apDeck(i){
   if(d.pdf)return `<div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)"><a class="ak-btn ak-btn--secondary ak-btn--sm" href="#/files/open/${esc(d.pdf)}">${ic('doc','ak-ic--sm')} Deck for this one (PDF)</a><a class="ak-btn ak-btn--ghost ak-btn--sm" href="#/files/open/${esc(d.pptx)}">PowerPoint</a><span class="ak-help">${plural(d.slides,'slide')}${d.check&&d.check.length?` · <strong style="color:var(--danger)">check these figures: ${esc(d.check.join(', '))}</strong>`:''}</span></div>`;
   if(d.wanted||d.making)return `<div class="ak-help">${ic('clock','ak-ic--sm')} The pitch deck for this one is next in line.</div>`;
   return d.problem?`<div class="ak-help">${ic('alert','ak-ic--sm')} ${esc(d.problem)}</div>`:''}
+/* the website's own form, being filled in a browser that runs away from this device */
+function apBrowse(i){
+  if(i.status==='submitted'||i.status==='skipped'||i.status==='working'||i.status==='queued')return '';
+  if(!i.url||i.blocked||(i.check&&i.check.ai==='no_ai_writing'))return '';
+  const b=i.browse;
+  const btn=(act,label,kind='secondary')=>`<button type="button" class="ak-btn ak-btn--${kind} ak-btn--sm" data-act="${act}" data-id="${i.id}">${label}</button>`;
+  const live=(label,primary)=>b.live?`<a class="ak-btn ak-btn--sm${primary?'':' ak-btn--secondary'}" href="${esc(b.live)}" target="_blank" rel="noopener noreferrer">${ic('ext','ak-ic--sm')} ${label}</a>`:'';
+  const row=x=>`<div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)">${x}</div>`;
+  const box=(kind,title,body)=>`<div class="ak-stack" style="gap:var(--space-2);border:1px solid ${kind==='info'?'var(--border)':'var(--danger)'};border-radius:12px;padding:var(--space-3)"><div>${ic(kind==='info'?'info':'alert','ak-ic--sm')} <strong>${title}</strong> ${esc(b.say||'')}</div>${body}</div>`;
+  if(!b)return AP.data.settings.browser?row(btn('apBrowse',`${ic('play','ak-ic--sm')} Fill it in the cloud browser`,'secondary')):'';
+  if(b.state==='running')return box('info','Filling it for you.',row(live('Watch',false))+'<span class="ak-help">You can leave. Your phone is told when it needs you.</span>');
+  if(b.state==='needs_you')return box('warn','Needs you.',row(live('Open the live page',true)+btn('apBrowse','Carry on')+btn('apBrowseStop','Stop','ghost')));
+  if(b.state==='filled')return box('info',`Filled ${plural(b.filled,'box','boxes')}.`,row(live('Open the live page and submit',true)+btn('apDone','I submitted it')+btn('apBrowse','Fill again','ghost')+btn('apBrowseStop','Close','ghost'))+'<span class="ak-help">Check every box, tick what is yours, then press Submit there. An unused page closes after about 10 minutes.</span>');
+  return box('error','Could not fill it.',row(btn('apBrowse','Try again')+btn('apBrowseStop','Dismiss','ghost')))}
 function apCard(i){
   const open=ui.apOpen===i.id,done=i.status==='submitted'||i.status==='skipped';
   const btn=(act,label,kind='secondary',icon='')=>`<button type="button" class="ak-btn ak-btn--${kind} ak-btn--sm" data-act="${act}" data-id="${i.id}">${icon?ic(icon,'ak-ic--sm')+' ':''}${label}</button>`;
@@ -135,6 +158,7 @@ function apCard(i){
   return `<article class="ak-card ak-stack" aria-label="${esc(apTitle(i))}"><div class="ak-row" style="align-items:flex-start"><div class="ak-grow" style="min-width:0"><h3 class="ak-h3" style="margin:0;overflow-wrap:anywhere">${esc(apTitle(i))}</h3>${apHost(i.url)?`<div class="ak-help">${esc(apHost(i.url))}</div>`:''}</div><button type="button" class="iconbtn" data-act="apMenu" data-id="${i.id}" aria-label="More for ${esc(apTitle(i))}" aria-haspopup="menu">${ic('more')}</button></div>
   <div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)">${apChip(i)}</div>
   ${i.note?`<div class="ak-help">${esc(i.note)}</div>`:''}${i.blocked?`<div class="ak-banner ak-banner--warn" style="margin:0">${ic('alert','ak-ic--sm')}<span>Their terms do not allow AI agents or bots on the form. Type it in yourself.</span></div>`:''}${replies}${apRules(i)}${done?'':apDeck(i)}${yours}
+  ${popup?'':apBrowse(i)}
   ${i.status==='needs_info'&&i.questions.length?apQuestions(i):''}
   <div class="ak-row" style="flex-wrap:wrap">${actions}</div>${i.byPage&&!popup&&i.status==='ready'?'<div class="ak-help">To put these on the form, open it and click your Aiki Fill bookmark.</div>':''}${i.leftOut.length&&i.status==='ready'?`<div class="ak-help">${plural(i.leftOut.length,'long answer')} did not fit in the link. Copy ${i.leftOut.length===1?'it':'them'} from Review answers.</div>`:''}
   ${open&&i.fields.length?apReview(i):''}</article>`}
@@ -150,7 +174,7 @@ function apBody(){
   ${facts.length?'':`<div class="ak-banner ak-banner--info" style="margin-bottom:var(--space-4)">${ic('info','ak-ic--sm')}<span><strong>Start here.</strong> Tell Aiki about ${scope==='org'?esc(apOrg()):'yourself'} once, and it is used on every form. <button type="button" class="linkbtn" data-act="apFacts">Add your background</button></span></div>`}
   ${d.settings.zoho&&d.settings.zoho.problem?`<div class="ak-banner ak-banner--warn" style="margin-bottom:var(--space-4)">${ic('alert','ak-ic--sm')}<span>Zoho replies: ${esc(d.settings.zoho.problem)}</span></div>`:''}
   ${d.settings.mailProblem?`<div class="ak-banner ak-banner--warn" style="margin-bottom:var(--space-4)">${ic('alert','ak-ic--sm')}<span>Reply tracking: ${esc(d.settings.mailProblem)}</span></div>`:''}
-  <div class="ak-card ak-stack" style="margin-bottom:var(--space-5)"><label for="ap_add" style="font-weight:600">Add applications for ${scope==='org'?esc(apOrg()):'yourself'}</label><textarea id="ap_add" class="ak-textarea" rows="3" data-in="apType" data-k="add" placeholder="Paste one or more form links. Or paste the questions themselves.">${esc(APD.add||'')}</textarea><div class="ak-row" style="flex-wrap:wrap"><button type="button" class="ak-btn" data-act="apAdd">${ic('plus','ak-ic--sm')} Add and draft</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apShot">${ic('plus','ak-ic--sm')} Add screenshot</button><span class="ak-help ak-grow">${d.settings.finding?'Searching for new calls…':d.settings.lastFind?`Last search: ${d.settings.lastFind.added} found${d.settings.lastFind.problem?'. '+esc(d.settings.lastFind.problem):''}`:'Aiki fills the form. You check it and press Submit.'}</span></div></div>
+  <div class="ak-card ak-stack" style="margin-bottom:var(--space-5)"><label for="ap_add" style="font-weight:600">Add applications for ${scope==='org'?esc(apOrg()):'yourself'}</label><textarea id="ap_add" class="ak-textarea" rows="3" data-in="apType" data-k="add" placeholder="Paste one or more form links. Or paste the questions themselves.">${esc(APD.add||'')}</textarea><div class="ak-row" style="flex-wrap:wrap"><button type="button" class="ak-btn" data-act="apAdd">${ic('plus','ak-ic--sm')} Add and draft</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apShot">${ic('plus','ak-ic--sm')} Add screenshot</button><a class="linkbtn" href="#/routines">Automate with a routine</a><span class="ak-help ak-grow">${d.settings.finding?'Searching for new calls…':d.settings.lastFind?`Last search: ${d.settings.lastFind.added} found${d.settings.lastFind.problem?'. '+esc(d.settings.lastFind.problem):''}`:'Aiki fills the form. You check it and press Submit.'}</span></div></div>
   ${mine.length?groups.map(([label,st])=>{const list=mine.filter(i=>st.includes(i.status));if(!list.length)return '';
       return `<section style="margin-bottom:var(--space-5)" aria-label="${label}"><h2 class="ak-h3" style="margin-bottom:var(--space-3)">${label} · ${list.length}</h2><div class="ak-stack" style="gap:var(--space-3)">${list.map(apCard).join('')}</div></section>`}).join('')
     :empty('send','Nothing here yet','Paste a form link above, or press Find new to search for open calls.')}`}
@@ -163,7 +187,7 @@ V.applications={title:()=>'Applications',render(el,r){
   if(AP.ws!==db.cur){AP.data=null;AP.seen='';Object.keys(APD).forEach(k=>{if(k!=='add')delete APD[k]})}
   if(Date.now()-AP.at>3000||AP.ws!==db.cur)setTimeout(apLoad,0);
   if(r&&r.q&&r.q.get('fill')){el.innerHTML=`<div class="page">${pageHead('Fill this form','Check the answers, then put them on the page.')}${AP.data?apFillBody():'<p class="ak-muted">Loading…</p>'}</div>`;return}
-  const acts=AP.data?`<button type="button" class="ak-btn" data-act="apFind">${ic('search','ak-ic--sm')} Find new</button>${AP.data.ai&&AP.data.items.some(i=>i.scope===apScope()&&i.url&&!i.check&&['manual','needs_info','ready','error'].includes(i.status))?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apCheckAll">${ic('check','ak-ic--sm')} Read all the rules</button>`:''}<button type="button" class="ak-btn ak-btn--secondary" data-act="apFacts">${ic('book','ak-ic--sm')} Saved answers</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apWebsites">${ic('ext','ak-ic--sm')} Website forms</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apPhone">${ic('send','ak-ic--sm')} Share from phone</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apInbox">${ic('mail','ak-ic--sm')} Reply tracking</button>${AP.data.gmail.canRead&&(AP.data.settings.mail.me||AP.data.settings.mail.org)?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apMail">${ic('mail','ak-ic--sm')} Check replies</button>`:''}<button type="button" class="ak-btn ak-btn--ghost" data-act="apSetup">${ic('gear','ak-ic--sm')} Set up</button>`:'';
+  const acts=AP.data?`<button type="button" class="ak-btn" data-act="apFind">${ic('search','ak-ic--sm')} Find new</button>${AP.data.ai&&AP.data.items.some(i=>i.scope===apScope()&&i.url&&!i.check&&['manual','needs_info','ready','error'].includes(i.status))?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apCheckAll">${ic('check','ak-ic--sm')} Read all the rules</button>`:''}<button type="button" class="ak-btn ak-btn--secondary" data-act="apFacts">${ic('book','ak-ic--sm')} Saved answers</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apWebsites">${ic('ext','ak-ic--sm')} Website forms</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apCloud">${ic('play','ak-ic--sm')} Cloud browser</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apPhone">${ic('send','ak-ic--sm')} Share from phone</button><button type="button" class="ak-btn ak-btn--secondary" data-act="apInbox">${ic('mail','ak-ic--sm')} Reply tracking</button>${AP.data.gmail.canRead&&(AP.data.settings.mail.me||AP.data.settings.mail.org)?`<button type="button" class="ak-btn ak-btn--secondary" data-act="apMail">${ic('mail','ak-ic--sm')} Check replies</button>`:''}<button type="button" class="ak-btn ak-btn--ghost" data-act="apSetup">${ic('gear','ak-ic--sm')} Set up</button>`:'';
   el.innerHTML=`<div class="page">${pageHead('Applications','Aiki fills each form from what you have told it. You check it and submit.',acts)}${AP.data?apBody():AP.err?`<div class="ak-banner ak-banner--error">${ic('alert','ak-ic--sm')}${esc(AP.err)}</div>`:'<p class="ak-muted">Loading…</p>'}</div>`}};
 
 /* ---------- actions ---------- */
@@ -176,10 +200,14 @@ A.apAdd=async()=>{const text=(APD.add||'').trim();if(!text){toast('Paste a link 
   const r=await apDo(()=>POST(WU('/applications'),{text,scope:apScope()}));
   if(r){delete APD.add;toast(r.added.length?`${plural(r.added.length,'application')} added. Drafting now.`:'That one is already on your list.');rerender()}};
 A.apReply=async el=>{const i=apItem(el.dataset.id);if(!i)return;
-  const replies=i.questions.map(q=>({q:q.q,answer:apText(APD[`q|${i.id}|${q.q}`]||'').trim(),both:!!APD['both|'+i.id]})).filter(x=>x.answer);
+  const replies=i.questions.map(q=>{const typed=APD[`q|${i.id}|${q.q}`];return {q:q.q,answer:apText(typed!==undefined?typed:apPre(q)).trim(),both:!!APD['both|'+i.id]}}).filter(x=>x.answer);
   if(!replies.length){toast('Type at least one answer.','err');return}
   const r=await apDo(()=>POST(WU(`/applications/${i.id}/replies`),{replies}),'Saved for this and future forms');
   if(r)replies.forEach(x=>delete APD[`q|${i.id}|${x.q}`])};
+A.apUse=el=>{const i=apItem(el.dataset.id),q=i&&i.questions[+el.dataset.n];if(!q)return;APD[`q|${i.id}|${q.q}`]=q.suggest;rerender();
+  if(/\[[^\]]*\]/.test(q.suggest))toast('Fill in the part in [brackets] before saving.')};
+A.apUseAll=el=>{const i=apItem(el.dataset.id);if(!i)return;for(const q of i.questions){const k=`q|${i.id}|${q.q}`;if(q.suggest&&APD[k]===undefined&&!/\[[^\]]*\]/.test(q.suggest))APD[k]=q.suggest}
+  rerender();toast('Check each one, then Save answers. Any with [brackets] are left for you.')};
 A.apSaveEdits=async el=>{const i=apItem(el.dataset.id);if(!i)return;const answers={};
   for(const f of i.fields){const k=`a|${i.id}|${f.id}`;if(APD[k]===undefined)continue;const before=i.answers[f.id]?i.answers[f.id].value:'';if(apText(APD[k])!==apText(before))answers[f.id]=APD[k]}
   if(!Object.keys(answers).length){toast('Nothing changed.');return}
@@ -206,6 +234,20 @@ A.apRules=el=>{APD['rules|'+el.dataset.id]=!APD['rules|'+el.dataset.id];rerender
 A.apAnyway=el=>apDo(()=>POST(WU(`/applications/${el.dataset.id}/anyway`)),'Drafting it');
 A.apCheckAll=async()=>{const r=await apDo(()=>POST(WU('/applications/check-all/run'),{scope:apScope()}));
   if(r)toast(r.queued?`Reading the rules of ${plural(r.queued,'call')}, soonest deadline first.`:'Nothing new to read.')};
+A.apBrowse=el=>apDo(()=>POST(WU(`/applications/${el.dataset.id}/browse`)),'Working on it. You can leave this page.');
+A.apBrowseStop=el=>apDo(()=>DEL(WU(`/applications/${el.dataset.id}/browse`)),'Closed');
+A.apCloud=()=>{if(!AP.data)return;const on=AP.data.settings.browser;
+  dialog({title:'Cloud browser',sub:'Aiki fills a website’s form on a computer in the cloud, so yours can be off. You watch from your phone, and only you press Submit.',wide:true,
+    body:`${on?'<div class="ak-banner ak-banner--info" style="margin:0">'+ic('check','ak-ic--sm')+'<span>Connected. Every application now has “Fill it in the cloud browser”. To change the account, enter it again.</span></div>':''}
+    <ol class="ak-stack" style="gap:var(--space-2);padding-left:20px;margin:0"><li>Make a free account at <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener noreferrer">dash.cloudflare.com</a>.</li><li>Open <strong>Workers &amp; Pages</strong> and copy your <strong>Account ID</strong>.</li><li>Open <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer">API Tokens</a>, press <strong>Create Token</strong>, then <strong>Create Custom Token</strong>. Under permissions choose <strong>Account</strong>, <strong>Browser Rendering</strong>, <strong>Edit</strong>.</li><li>Paste both here.</li></ol>
+    <div class="ak-field"><label for="ap_cf_a">Account ID</label><input id="ap_cf_a" name="account" class="ak-input" autocomplete="off" spellcheck="false"></div>
+    <div class="ak-field"><label for="ap_cf_t">API token</label><input id="ap_cf_t" name="token" type="password" class="ak-input" autocomplete="off"></div>
+    <label class="ak-row" style="min-height:36px"><input type="checkbox" name="hold"${on&&on.hold?' checked':''}> <span>I pay for Workers (US$5 a month): keep a filled form open for 30 minutes</span></label>
+    <span class="ak-help">Cloudflare’s free plan gives about 10 browser minutes a day, roughly one form. The paid plan gives 10 hours a month. Some websites refuse cloud browsers; fill those yourself.</span>`,
+    actions:[...(on?[{label:'Disconnect',kind:'ghost',fn:()=>{apDo(()=>DEL(WU('/applications/browser/connect')),'Disconnected')}}]:[]),{label:'Cancel',kind:'ghost'},{label:'Connect',fn:async d=>{const account=d.val('account').trim(),token=d.val('token').trim();
+      if(!/^[0-9a-f]{32}$/i.test(account)){toast('The Account ID is 32 letters and numbers.','err');return false}
+      if(token.length<30){toast('Paste the whole API token.','err');return false}
+      return (await apDo(()=>POST(WU('/applications/browser/connect'),{account,token,hold:!!d.val('hold')}),'Cloud browser connected'))!==false}}]})};
 A.apFind=()=>apDo(()=>POST(WU('/applications/find/run'),{scope:apScope()}),'Searching. New calls appear here in a few minutes.');
 A.apFacts=()=>{if(!AP.data)return;const s=apScope(),who=apName(s);
   const rows=AP.data.facts.filter(f=>f.scope===s||f.scope==='both');

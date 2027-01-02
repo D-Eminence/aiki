@@ -57,4 +57,4 @@ def test_the_page_a_phone_has_to_download_is_much_lighter(client):
     assert r.status_code == 200 and r.headers["content-encoding"] == "gzip"
     with client.stream("GET", "/?app=1", headers={"accept-encoding": "gzip"}) as z:
         wire = b"".join(z.iter_raw())
-    assert len(wire) < 232_000, len(wire)                     # it was about 340 KB with the fonts inside; raised from 220 KB when website forms (9 KB) were added, and 2 KB for the start-up screen that replaces a blank page
+    assert len(wire) < 238_000, len(wire)                     # it was about 340 KB with the fonts inside; raised from 220 KB when website forms (9 KB) were added, and 2 KB for the start-up screen that replaces a blank page; 6 KB more for the rules, deck and cloud browser screens and ready-made routines
