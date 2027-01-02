@@ -59,6 +59,18 @@ pg.click('.ak-dialog button:has-text("Apply corrections")'); pg.wait_for_timeout
 t.ok(pg.input_value('article textarea >> nth=0').endswith('Used by 5 clinics.') or 'Used by 5 clinics.' in pg.content(), 'corrections are applied')
 t.ok('Your words' in card(), 'and marked as the person’s own')
 
+pg.click('[data-act=apChange] >> nth=0'); pg.wait_for_timeout(300)
+pg.fill('.apchange textarea', 'Make it more creative'); pg.click('[data-act=apRewrite]')
+pg.wait_for_selector('[data-act=apTake]', timeout=20000)
+t.ok('Records that travel with the patient' in card(), 'a new version is offered')
+pg.locator('[data-act=apTake]').scroll_into_view_if_needed(); t.shot('41_change')
+pg.click('[data-act=apTake]'); pg.wait_for_timeout(1200)
+t.ok('Records that travel with the patient' in pg.evaluate("[...document.querySelectorAll('article textarea, article input.ak-input')].map(x=>x.value).join(' ')"), 'and saved when taken')
+pg.click('[data-act=apFix]'); pg.wait_for_timeout(300)
+pg.fill('.ak-dialog textarea', '[f99]\nNothing here\n[end]'); pg.click('.ak-dialog button:has-text("Apply corrections")'); pg.wait_for_timeout(500)
+t.ok('has no question [f99]' in t.text(), 'a block meant for another application says so')
+pg.click('.ak-dialog button:has-text("Cancel")'); pg.wait_for_timeout(300)
+
 pg.click('[data-act=apDone]'); pg.wait_for_timeout(300); pg.click('.ak-dialog button:has-text("Yes, it is submitted")')
 t.wait("document.body.innerText.includes('Submitted today: 1')", label='counted')
 pg.click('[data-act=apSetup]'); pg.wait_for_timeout(300); pg.click('.ak-dialog button:has-text("Save")')

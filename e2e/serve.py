@@ -62,6 +62,9 @@ def claude(req: httpx.Request):
     if "make_deck" in names and str(body.get("system", "")).startswith("You make the pitch deck for one application"):
         return httpx.Response(200, json={"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "tu_d", "name": "make_deck", "input": {"slides": [
             {"layout": "cover", "title": "Acme Health", "subtitle": "For the Agent Prize"}, {"layout": "closing", "title": "Thank you"}]}}]})
+    if "new_answer" in names:
+        return httpx.Response(200, json={"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "tu_n", "name": "new_answer", "input": {
+            "value": "Records that travel with the patient, clinic to clinic."}}]})
     if "suggest_answers" in names or "fill_application" in names or "add_calls" in names or "match_replies" in names or "found_call" in names:
         return apply_claude(names, msgs[0]["content"])
     if last["role"] == "user" and isinstance(last["content"], list) and last["content"] and last["content"][0].get("type") == "tool_result":

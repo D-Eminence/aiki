@@ -16,7 +16,7 @@ from ..deps import Ctx, err, workspace_ctx
 from ..models import ApplyFact, ApplyItem, ApplyPref, Membership, User, Workspace, utcnow
 from ..security import encrypt, hash_token, random_token, safe_eq
 from ..services import access, applications as svc
-from ..services import applyagent, applyforms, applymail, applyshare, apptodos, browseagent, cloudbrowser, google, mailbridge, plans, store, zoho
+from ..services import agent, applyagent, applyforms, applymail, applyshare, apptodos, browseagent, cloudbrowser, google, mailbridge, plans, store, zoho
 
 router = APIRouter(prefix="/api/w/{wid}/applications", tags=["applications"])
 
@@ -61,6 +61,12 @@ class Reply(BaseModel):
 
 class RepliesIn(BaseModel):
     replies: list[Reply] = Field(max_length=60)
+
+
+class RewriteIn(BaseModel):
+    field: str = Field(max_length=20)
+    ask: str = Field(min_length=1, max_length=1000)
+    now: str = Field("", max_length=8000)   # what is in the box, which may not be saved yet
 
 
 class FactIn(BaseModel):
@@ -591,6 +597,32 @@ def browse_stop(item_id: str, c: Ctx = Depends(workspace_ctx), db: Session = Dep
     db.commit()
     browseagent.close(item.id)
     return {"ok": True}
+
+
+@router.post("/{item_id}/rewrite")
+def rewrite(item_id: str, body: RewriteIn, request: Request, c: Ctx = Depends(workspace_ctx), db: Session = Depends(get_db)):
+    """"Change this": one answer, reworded the way the person asks. It is offered back and saved only if they take it."""
+    ratelimit.limit(request, "apply_rewrite", 60, 3600, c.user.id)
+    item = _item(db, c, item_id)
+    form = item.form or {}
+    f = next((f for f in form.get("fields") or [] if f["id"] == body.field), None)
+    if not f or applyforms.is_declaration(f) or f.get("type") in ("file", "date", "time") or f.get("options"):
+        raise err(422, "not_writable", "That one is for you to fill in.")
+    key = agent.key_for(c.ws)
+    if not key:
+        raise err(409, "no_ai", "The AI helper is not turned on.")
+    plans.check_actions(db, c.ws)
+    plans.bump_usage(db, c.ws, 1)
+    own, model, user_id = plans.has_own_key(c.ws), agent.model_for(c.ws), c.user.id
+    facts = svc.facts_for(db, c.ws.id, user_id, item.scope)
+    org = svc.public_settings(svc.prefs_row(db, c.ws.id, user_id).data)["orgName"] or "their organisation"
+    who = org if item.scope == "org" else c.user.name or "the applicant"
+    form, answers = {**form, "title": item.title}, dict(item.answers or {})
+    db.commit()   # the AI takes a while: nothing is held open meanwhile
+    try:
+        return svc.rewrite_answer(key, own, model, who, form, f, body.now.strip(), body.ask.strip(), answers, facts, user_id)
+    except agent.AgentError as e:
+        raise err(502, "ai_failed", e.friendly) from e
 
 
 @router.post("/check-all/run")

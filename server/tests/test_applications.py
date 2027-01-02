@@ -80,6 +80,7 @@ class Claude:
         self.report = {"fit": "unsure", "rules": [], "ai_rule": "none_found", "needs": [], "fields": []}
         self.deck = {"slides": [{"layout": "cover", "title": "Health ID"}]}
         self.short = []
+        self.rewritten = {"value": "Records that travel with the patient, used by 5 clinics."}
         self.suggest = []
         self.shared = {"found": True, "title": "Health Prize 2027", "link": "https://grants.example.org/health-prize", "deadline": "2027-03-01",
                        "applicants": "organisation", "summary": "$10,000 for health startups."}
@@ -101,6 +102,8 @@ class Claude:
                 {"type": "tool_use", "id": "t5", "name": "suggest_answers", "input": {"answers": self.suggest}}]})
         if "shorten" in names:
             return httpx.Response(200, json=use("shorten", {"answers": self.short}))
+        if "new_answer" in names:
+            return httpx.Response(200, json=use("new_answer", self.rewritten))
         if "make_deck" in names:
             return httpx.Response(200, json=use("make_deck", self.deck))
         if "add_calls" in names:
@@ -850,3 +853,23 @@ def test_every_page_of_a_tally_form_is_read():
     assert form["fields"][1]["options"] == ["Idea", "Something else"] and form["fields"][1]["other"] and applyforms.is_declaration(form["fields"][2])
     with pytest.raises(applyforms.FormError):
         applyforms.parse_tally("<html>no data</html>", "https://tally.so/r/abc")
+
+
+def test_change_this_offers_a_new_wording_and_saves_nothing(me, claude, web):
+    fact(me, "How many clinics use it?", "5 clinics")
+    add(me)
+    item = wait(me)["items"][0]
+    before = item["answers"]["f2"]["value"]
+    url = me.url(f"/applications/{item['id']}/rewrite")
+    r = me.c.post(url, json={"field": "f2", "ask": "Make it more creative", "now": before})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"value": claude.rewritten["value"], "note": ""}
+    sent = claude.requests[-1]["messages"][0]["content"]
+    assert "Make it more creative" in sent and before in sent and "5 clinics" in sent
+    assert listing(me)["items"][0]["answers"]["f2"]["value"] == before
+    claude.rewritten = {"value": "Used by 900 clinics."}
+    r = me.c.post(url, json={"field": "f2", "ask": "Sound bigger"})
+    assert "900" in r.json()["note"]
+    for fid in ("f3", "f6", "f7", "f99"):   # a choice, a promise, a file and no question at all
+        r = me.c.post(url, json={"field": fid, "ask": "Change it"})
+        assert r.status_code == 422, (fid, r.text)

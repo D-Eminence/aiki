@@ -71,12 +71,14 @@ A.dismissNote=()=>{mut(d=>{d.settings.chatNoteDismissed=true});};
 
 /* ---------- dictation ---------- */
 let rec=null;
-A.mic=el=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){toast('Voice typing is not available in this browser. Chrome supports it.','err');return}if(rec){rec.stop();return}
-  const ta=$('#cmp');const lang=(LANGS.find(l=>l[0]===db.user.lang)||LANGS[0])[2];rec=new SR();rec.lang=lang;rec.interimResults=true;rec.continuous=false;const base=ta.value;
-  rec.onresult=e=>{let s='';for(const r of e.results)s+=r[0].transcript;ta.value=base+(base&&!/\s$/.test(base)?' ':'')+s;ui.draft=ta.value;autosize(ta);updateSendBtn()};
-  rec.onend=()=>{rec=null;const b=$('#micbtn');if(b){b.classList.remove('rec');b.setAttribute('aria-pressed','false');b.setAttribute('aria-label','Dictate')}};
+/* speaks into whichever box `ta()` finds (the page may be redrawn while listening) */
+function dictate(el,ta,heard){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){toast('Voice typing is not available in this browser. Use the microphone on your keyboard.','err');return}if(rec){rec.stop();return}
+  const lang=(LANGS.find(l=>l[0]===db.user.lang)||LANGS[0])[2];rec=new SR();rec.lang=lang;rec.interimResults=true;rec.continuous=false;const base=ta()?ta().value:'',id=el.id;
+  rec.onresult=e=>{let s='';for(const r of e.results)s+=r[0].transcript;const box=ta();if(!box)return;box.value=base+(base&&!/\s$/.test(base)?' ':'')+s;heard(box)};
+  rec.onend=()=>{rec=null;const b=document.getElementById(id);if(b){b.classList.remove('rec');b.setAttribute('aria-pressed','false');b.setAttribute('aria-label','Dictate')}};
   rec.onerror=e=>{toast(e.error==='not-allowed'||e.error==='service-not-allowed'?'Allow the microphone in your browser to use voice typing.':e.error==='no-speech'?'I did not hear anything. Try again.':'Voice typing stopped ('+e.error+').','err')};
-  try{rec.start();el.classList.add('rec');el.setAttribute('aria-pressed','true');el.setAttribute('aria-label','Stop dictating');toast('Listening in '+(LANGS.find(l=>l[0]===db.user.lang)||LANGS[0])[1]+'…')}catch(e){rec=null}};
+  try{rec.start();el.classList.add('rec');el.setAttribute('aria-pressed','true');el.setAttribute('aria-label','Stop dictating');toast('Listening in '+(LANGS.find(l=>l[0]===db.user.lang)||LANGS[0])[1]+'…')}catch(e){rec=null}}
+A.mic=el=>dictate(el,()=>$('#cmp'),ta=>{ui.draft=ta.value;autosize(ta);updateSendBtn()});
 
 /* ---------- chat menu / history ---------- */
 A.chatMenu=el=>{const c=curChat();if(!c)return;popMenu(el,[{label:'Rename',icon:'edit',fn:()=>dialog({title:'Rename chat',body:`<div class="ak-field"><label for="rn">Name</label><input id="rn" name="n" class="ak-input" value="${esc(c.title)}" data-autofocus></div>`,actions:[{label:'Cancel',kind:'ghost'},{label:'Save',fn:d=>{const n=d.val('n').trim();if(!n)return false;mut(()=>{c.title=n})}}]})},{label:'Save to Files',icon:'files',fn:()=>{const txt=c.msgs.map(m=>(m.role==='user'?(db.user.name||'You'):helperOf(m.helper).name)+': '+m.text).join('\n\n');mut(()=>{addFile({name:c.title.replace(/[\\/:*?"<>|…]/g,'')+' (chat).txt',kind:'doc',text:txt})},{silent:true});toast('Saved to Files',' ',{label:'Open',fn:()=>go('/files')})}},{sep:true},{label:'Delete chat',icon:'trash',danger:true,fn:()=>confirmDlg({title:'Delete this chat?',text:'The conversation will be removed. Things the helper created (to-dos, files, routines) stay where they are.',label:'Delete chat',danger:true,fn:()=>{mut(()=>{W().chats=W().chats.filter(x=>x.id!==c.id)});go('/chat')}})}])};

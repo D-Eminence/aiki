@@ -102,11 +102,33 @@ function apQuestions(i){
     return `<div class="ak-field"><label for="${esc(key)}">${esc(q.q)}</label>${apInput(key,f,apPre(q))}${q.why?`<span class="ak-help">${esc(q.why)}</span>`:''}${apSuggest(i,q,n)}</div>`}).join('')}
    <label class="ak-row" style="min-height:36px"><input type="checkbox" data-act="apBoth" data-id="${i.id}"${APD['both|'+i.id]?' checked':''}> <span class="ak-help">These answers are true for me and for ${esc(apOrg())}</span></label>
    <div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)"><button type="button" class="ak-btn" data-act="apReply" data-id="${i.id}">Save answers</button>${i.questions.filter(q=>q.suggest&&!apPre(q)&&APD[`q|${i.id}|${q.q}`]===undefined).length>1?`<button type="button" class="ak-btn ak-btn--ghost" data-act="apUseAll" data-id="${i.id}">Use all recommendations</button>`:''}</div></div>`}
+/* "Change this": say or type what you want, read the new version, take it or leave it */
+const apWritable=f=>!f.declaration&&!['file','date','time'].includes(f.type)&&!(f.options&&f.options.length);
+function apChange(i,f){
+  if(!AP.data.ai||!apWritable(f))return '';
+  const k=`${i.id}|${f.id}`;
+  if(ui.apChange!==k)return `<button type="button" class="ak-btn ak-btn--ghost ak-btn--sm" style="align-self:flex-start" data-act="apChange" data-k="${k}">${ic('edit','ak-ic--sm')} Change this</button>`;
+  const got=APD['p|'+k],busy=AP.writing===k;
+  return `<div class="ak-stack apchange" style="gap:var(--space-2);border:1px dashed var(--border-strong);border-radius:10px;padding:var(--space-2) var(--space-3)">
+    <textarea class="ak-textarea" rows="2" id="c|${k}" data-in="apType" data-k="c|${k}" aria-label="What should change" placeholder="Say what to change: shorter, more creative, another word…">${esc(APD['c|'+k]||'')}</textarea>
+    <div class="ak-row" style="flex-wrap:wrap;gap:var(--space-2)"><button type="button" class="ak-btn ak-btn--secondary ak-btn--sm ak-btn--icon" data-act="apMic" data-k="${k}" id="mic|${k}" aria-label="Dictate" aria-pressed="false">${ic('mic','ak-ic--sm')}</button><button type="button" class="ak-btn ak-btn--sm" data-act="apRewrite" data-k="${k}"${AP.writing?' disabled':''}>${busy?'Writing…':got?'Try again':'Change it'}</button><button type="button" class="ak-btn ak-btn--ghost ak-btn--sm" data-act="apChange" data-k="${k}">Close</button></div>
+    ${got&&got.value?`<div style="white-space:pre-wrap;overflow-wrap:anywhere"><strong>New version:</strong> ${esc(got.value)}</div>`:''}${got&&got.note?`<span class="ak-help">${esc(got.note)}</span>`:''}
+    ${got&&got.value?`<button type="button" class="ak-btn ak-btn--sm" style="align-self:flex-start" data-act="apTake" data-k="${k}">Use this</button>`:''}</div>`}
+A.apChange=el=>{ui.apChange=ui.apChange===el.dataset.k?null:el.dataset.k;rerender()};
+A.apMic=el=>{const k=el.dataset.k;dictate(el,()=>document.getElementById('c|'+k),box=>{APD['c|'+k]=box.value})};
+A.apRewrite=async el=>{const k=el.dataset.k,[id,fid]=k.split('|'),i=apItem(id);if(!i||AP.writing)return;
+  const ask=(APD['c|'+k]||'').trim();if(!ask){toast('Say or type what to change first.','err');return}
+  const typed=APD['a|'+k],now=apText(typed!==undefined?typed:i.answers[fid]?i.answers[fid].value:'');
+  AP.writing=k;delete APD['p|'+k];rerender();
+  try{APD['p|'+k]=await POST(WU(`/applications/${id}/rewrite`),{field:fid,ask,now})}catch(e){toast(e.message||'That did not work.','err')}
+  AP.writing=null;rerender()};
+A.apTake=async el=>{const k=el.dataset.k,[id,fid]=k.split('|'),got=APD['p|'+k];if(!got||!got.value)return;
+  if(await apDo(()=>PATCH(WU('/applications/'+id),{answers:{[fid]:got.value}}),'Answer changed and saved')){delete APD['p|'+k];delete APD['c|'+k];delete APD['a|'+k];ui.apChange=null;rerender()}};
 function apReview(i){
   return `<div class="ak-stack" style="gap:var(--space-3);border-top:1px solid var(--border);padding-top:var(--space-3)">${i.fields.map(f=>{const a=i.answers[f.id],key=`a|${i.id}|${f.id}`;
     const tag=a?`<span class="ak-help">${a.source==='you'?'Your words':a.source==='saved'?'From your saved answers':'Drafted'}${(a.flags||[]).includes('check_numbers')?' · <strong style="color:var(--danger)">check the numbers</strong>':''}</span>`:'';
     const body=f.declaration?`<span class="ak-help">${ic('lock','ak-ic--sm')} A promise or consent: read it and tick it yourself on the form.</span>`:f.type==='file'?`<span class="ak-help">${ic('clip','ak-ic--sm')} Attach this file yourself on the form.</span>`:apInput(key,f,a?a.value:'');
-    return `<div class="ak-field"><label for="${esc(key)}">${esc(f.title)}${f.required?' *':''}</label>${body}${tag}</div>`}).join('')}
+    return `<div class="ak-field"><label for="${esc(key)}">${esc(f.title)}${f.required?' *':''}</label>${body}${tag}${apChange(i,f)}</div>`}).join('')}
    <button type="button" class="ak-btn ak-btn--secondary" style="align-self:flex-start" data-act="apSaveEdits" data-id="${i.id}">Save changes</button></div>`}
 /* what the call's own pages say: who may apply, what to send, any rule about AI */
 function apRules(i){
@@ -217,10 +239,10 @@ A.apDone=el=>{const id=el.dataset.id;confirmDlg({title:'Did you press Submit on 
 A.apReopen=el=>apDo(()=>PATCH(WU('/applications/'+el.dataset.id),{status:'open'}));
 A.apRedo=el=>apDo(()=>POST(WU(`/applications/${el.dataset.id}/redo`)),'Drafting again');
 A.apCheck=el=>{const i=apItem(el.dataset.id);i&&apCopy(apPack(i),'Copied. Paste it to Claude, then use Paste corrections.')};
-A.apFix=el=>{const i=apItem(el.dataset.id);if(!i)return;dialog({title:'Paste corrections',sub:'Paste Claude’s reply. Only the blocks that start with a question number, like [f3], are used.',wide:true,body:`<textarea name="t" class="ak-textarea" rows="10" data-autofocus placeholder="[f3]&#10;The new answer&#10;[end]"></textarea>`,actions:[{label:'Cancel',kind:'ghost'},{label:'Apply corrections',fn:async d=>{
+A.apFix=el=>{const i=apItem(el.dataset.id);if(!i)return;dialog({title:'Paste corrections',sub:`For “${esc(apTitle(i))}”. Paste Claude’s reply. Only the blocks that start with a question number, like [f3], are used.`,wide:true,body:`<textarea name="t" class="ak-textarea" rows="10" data-autofocus placeholder="[f3]&#10;The new answer&#10;[end]"></textarea>`,actions:[{label:'Cancel',kind:'ghost'},{label:'Apply corrections',fn:async d=>{
   const got=apParse(d.val('t')),ids=new Set(i.fields.filter(f=>!f.declaration&&f.type!=='file').map(f=>f.id)),answers={};
   for(const [k,v] of Object.entries(got))if(ids.has(k)){const f=i.fields.find(x=>x.id===k);answers[k]=f.type==='checkbox'?v.split(/\n|;/).map(x=>x.trim()).filter(Boolean):v}
-  if(!Object.keys(answers).length){toast('I found no corrections in that text.','err');return false}
+  if(!Object.keys(answers).length){const seen=Object.keys(got);toast(seen.length?`This application has no question ${seen.slice(0,4).map(x=>'['+x+']').join(', ')} to change. Use Paste corrections on the card the text was written for.`:'I found no corrections in that text.','err');return false}
   const r=await apDo(()=>PATCH(WU('/applications/'+i.id),{answers}),`${plural(Object.keys(answers).length,'answer')} updated`);
   if(!r)return false;Object.keys(APD).filter(k=>k.startsWith(`a|${i.id}|`)).forEach(k=>delete APD[k]);ui.apOpen=i.id;rerender()}}]})};
 const apAsk=(title,sub,body,label,send)=>dialog({title,sub,wide:true,body,actions:[{label:'Cancel',kind:'ghost'},{label,fn:async d=>{const v=d.val('t').trim();if(!v){toast('Nothing to add yet.','err');return false}return (await apDo(()=>send(v)))!==false}}]});
