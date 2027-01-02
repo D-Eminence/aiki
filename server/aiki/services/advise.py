@@ -22,6 +22,7 @@ OWN = ("saved", "file", "application", "chat")
 SOURCES = (*OWN, "web", "advice")
 KEYS = ("suggest", "source", "from", "note", "sure", "tried", "looking")   # what stays on a question
 LIKELY = re.compile(r"deck|pitch|profile|about|cv|resume|fact|company|traction|business|plan|application|bio|background", re.I)
+LOOK = 2   # raise it when the search for answers gets better, and questions still waiting are looked into once more
 FILES_CHARS, FILE_CHARS, APPS_CHARS, CHAT_CHARS = 36000, 9000, 16000, 8000
 
 TOOL = {
@@ -39,7 +40,7 @@ TOOL = {
 
 SYSTEM = """{who} is being asked these questions to finish an application. Today is {today}. For every question give the answer you recommend, then call `suggest_answers`.
 - Look in their own material first: saved answers, earlier applications, their files and pitch deck, their chats. Search the web only for facts about the programme or the world, never for private details of a person.
-- Use only material about {who}. Never carry facts of another product or organisation into an answer.
+- You may be given two sides: {who}'s own material and the OTHER SIDE ({other}). An application in a person's name may ask about their organisation or venture, and an organisation's may ask about its founder: use the side the question is about. Never carry facts of one product or organisation into an answer about another.
 - sure is true only when their own material states it plainly.
 - When nothing settles a question, still recommend: the strongest honest answer, source "advice", with what to check in `note`. Never make up a fact about them (a number, registration, date, name or result): put [fill this in] where one belongs.
 - For a choice question, give the choice's exact words. Keep inside any limit the question states.
@@ -108,8 +109,8 @@ def _chats(db, ws_id: str, uid: str) -> str:
     return _cut("\n".join(out), CHAT_CHARS) or "(none)"
 
 
-def untried(item: ApplyItem) -> bool:
-    return any(not q.get("tried") for q in item.questions or [])
+def untried(questions: list[dict] | None) -> bool:
+    return any(q.get("tried") != LOOK for q in questions or [])
 
 
 def claim() -> str | None:
@@ -118,13 +119,13 @@ def claim() -> str | None:
         rows = db.scalars(select(ApplyItem).where(ApplyItem.status == "needs_info")
                           .order_by(case((ApplyItem.deadline == "", 1), else_=0), ApplyItem.deadline, ApplyItem.created_at).limit(400)).all()
         for item in rows:
-            if not untried(item):
+            if not untried(item.questions):
                 continue
             row = db.get(ApplyItem, item.id, with_for_update=True)
-            if not untried(row):
+            if not untried(row.questions):
                 continue
             now = utcnow().isoformat()
-            row.questions = [q if q.get("tried") else {**q, "tried": True, "looking": now} for q in row.questions]
+            row.questions = [q if q.get("tried") == LOOK else {**q, "tried": LOOK, "looking": now} for q in row.questions]
             return row.id
     return None
 
@@ -156,7 +157,9 @@ def _run(item_id: str) -> list[dict]:
             return []
         plans.check_actions(db, ws)
         plans.bump_usage(db, ws, 1)
-        who = (svc.public_settings(svc.prefs_row(db, ws.id, user.id).data)["orgName"] or "The organisation") if item.scope == "org" else (user.name or "The applicant")
+        org = svc.public_settings(svc.prefs_row(db, ws.id, user.id).data)["orgName"] or "their organisation"
+        person = user.name or "The applicant"
+        who, other, side = (org, f"{person}, personally", "me") if item.scope == "org" else (person, org, "org")
         fields = {f["id"]: f for f in (item.form or {}).get("fields") or []}
         lines = []
         for n, q in enumerate(asked, 1):
@@ -164,12 +167,16 @@ def _run(item_id: str) -> list[dict]:
             extra = (f" | choices: {' / '.join(f['options'])}" if f and f.get("options") else "") + (f" | note on the form: {f['help']}" if f and f.get("help") else "")
             lines.append(f"{n}. {q['q']}{extra}")
         check_ = (item.form or {}).get("check") or {}
-        material = (f"SAVED ANSWERS:\n{svc._facts_text(svc.facts_for(db, ws.id, user.id, item.scope))}\n\n"
+        own_facts = svc.facts_for(db, ws.id, user.id, item.scope)
+        theirs = [f for f in svc.facts_for(db, ws.id, user.id, side) if f.id not in {x.id for x in own_facts}]
+        material = (f"SAVED ANSWERS:\n{svc._facts_text(own_facts)}\n\n"
                     f"EARLIER APPLICATIONS:\n{_applications(db, ws.id, user.id, item.scope, item.id)}\n\n"
+                    f"OTHER SIDE ({other}), SAVED ANSWERS:\n{svc._facts_text(theirs)}\n\n"
+                    f"OTHER SIDE ({other}), EARLIER APPLICATIONS:\n{_applications(db, ws.id, user.id, side, item.id)}\n\n"
                     f"FILES:\n{_files(db, ws.id, user.id, rank)}\n\nTHEIR CHATS WITH AIKI:\n{_chats(db, ws.id, user.id)}")
         content = (f"THE CALL: {item.title}\nLINK: {item.url}\nWHAT ITS PAGES SAY: {json.dumps(check_.get('summary') or '', ensure_ascii=False)}\n\n"
                    f"{material}\n\nTHE QUESTIONS:\n" + "\n".join(lines))
-        system = SYSTEM.format(who=who, today=svc.today_for(user.tz).strftime("%Y-%m-%d"))
+        system = SYSTEM.format(who=who, other=other, today=svc.today_for(user.tz).strftime("%Y-%m-%d"))
         web = bool((ws.settings or {}).get("webSearch", True))
         user_id = user.id
 

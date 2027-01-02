@@ -220,7 +220,7 @@ Rules:
 - An earlier draft, if one is given, was written before the real questions were known. Use a sentence of it only where it answers the real question and the saved facts support it.
 - Copy choices exactly as the options are written.
 - Make every open answer unmistakably this applicant's: "we" and "our" for an organisation, "I" for a person, never "the applicant". No stock grant phrases, and no words such as innovative, robust or world-class without the proof beside them: name the number, place, date or result instead. If another organisation could put its name to a sentence, rewrite it from the facts or leave it out. Write each answer for this call and its question rather than pasting a saved paragraph whole. If a saved fact describes how they write, write that way.
-- Use only facts about this applicant. Never carry facts of another product or organisation into an answer.
+- Never carry facts of one product or organisation into an answer about another.
 - Never answer declarations, consents or agreements. Leave file uploads alone.
 - Ask as few questions as you can. Make each one short, plain and useful for later forms too, and list the field ids it would fill.
 - Give a fact only to a field that really asks for it.
@@ -825,7 +825,7 @@ def tick() -> int:
             waiting = any(((f or {}).get("deck") or {}).get("wanted") or ((f or {}).get("deck") or {}).get("making")
                           for f in db.scalars(select(ApplyItem.form).where(ApplyItem.status.in_(("needs_info", "ready", "manual"))).limit(300)))
         if not waiting:   # questions with no recommended answer yet
-            waiting = any(not x.get("tried") for qs in db.scalars(select(ApplyItem.questions).where(ApplyItem.status == "needs_info").limit(400)) for x in qs or [])
+            waiting = any(advise.untried(qs) for qs in db.scalars(select(ApplyItem.questions).where(ApplyItem.status == "needs_info").limit(400)))
     if waiting and not started:
         runtime.background(POOL, work)
     return started

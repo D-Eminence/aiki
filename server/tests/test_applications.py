@@ -799,6 +799,7 @@ def test_a_deck_left_for_later_is_made_on_the_next_pass(me, claude, web):
 
 def test_every_question_comes_with_a_recommendation(me, claude, web):
     me.c.post(me.url("/applications/facts/save"), json={"question": "Paying customers", "answer": "We have 3 paying customers.", "scope": "me"})
+    me.c.post(me.url("/applications/facts/save"), json={"question": "What the company does", "answer": "Acme keeps clinic records.", "scope": "org"})
     claude.fill = {**claude.fill, "questions": [{"question": "How many customers pay you today?", "field_ids": ["f4"]},
                                                 {"question": "How much will you ask for?", "field_ids": []},
                                                 {"question": "Have you applied before?", "field_ids": []},
@@ -818,6 +819,7 @@ def test_every_question_comes_with_a_recommendation(me, claude, web):
     assert "f4" not in i["answers"]                                            # nothing is used until they accept it
     sent = next(r for r in claude.requests if "suggest_answers" in [t["name"] for t in r.get("tools", [])])
     assert "We have 3 paying customers." in sent["messages"][0]["content"]
+    assert "Acme keeps clinic records." in sent["messages"][0]["content"].split("OTHER SIDE")[1]   # a person's form may ask about their venture
     assert "We sell to 12 clinics in Ilorin." in sent["messages"][0]["content"]
     asks = len(claude.requests)
     applications.tick()
