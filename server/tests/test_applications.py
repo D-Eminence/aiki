@@ -830,3 +830,22 @@ def test_every_question_comes_with_a_recommendation(me, claude, web):
     assert r.status_code == 200, r.text
     (i,) = wait(me)["items"]
     assert any(q.get("suggest") == "3" for q in i["questions"])
+
+
+def test_every_page_of_a_tally_form_is_read():
+    def block(kind, group="g", **payload):
+        return {"type": kind, "uuid": group + kind, "groupUuid": group, "payload": payload}
+    blocks = [block("FORM_TITLE", "t", title="Founder Grants"), block("TITLE", "a", safeHTMLSchema=[["Full "], ["name", [["font-weight", "bold"]]]]),
+              block("INPUT_TEXT", "b", isRequired=True), block("PAGE_BREAK", "p"), block("TITLE", "c", safeHTMLSchema=[["Stage"]]),
+              block("MULTIPLE_CHOICE_OPTION", "d", text="Idea", isRequired=True), block("MULTIPLE_CHOICE_OPTION", "d", text="Something else", isOtherOption=True),
+              block("TITLE", "e", safeHTMLSchema=[["I confirm that the information is accurate."]]),
+              block("CHECKBOX", "f", text="I confirm that the information is accurate.", isRequired=True),
+              block("TITLE", "h", safeHTMLSchema=[["Why this grant?"]]), block("TEXTAREA", "i", placeholder="Say why")]
+    page = '<script id="__NEXT_DATA__" type="application/json">' + json.dumps({"props": {"pageProps": {"blocks": blocks, "name": "Grants"}}}) + "</script>"
+    form = applyforms.parse_tally(page, "https://tally.so/r/abc")
+    assert applyforms.is_tally("https://tally.so/r/abc") and not applyforms.is_tally("https://tally.so.evil.example/r/abc")
+    assert form["title"] == "Founder Grants" and [(f["id"], f["title"], f["type"], f["page"]) for f in form["fields"]] == [
+        ("f1", "Full name", "short", 1), ("f2", "Stage", "choice", 2), ("f3", "I confirm that the information is accurate.", "checkbox", 2), ("f4", "Why this grant?", "long", 2)]
+    assert form["fields"][1]["options"] == ["Idea", "Something else"] and form["fields"][1]["other"] and applyforms.is_declaration(form["fields"][2])
+    with pytest.raises(applyforms.FormError):
+        applyforms.parse_tally("<html>no data</html>", "https://tally.so/r/abc")

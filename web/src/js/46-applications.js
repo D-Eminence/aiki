@@ -52,7 +52,7 @@ async function apCopy(text,ok){try{await navigator.clipboard.writeText(text);toa
 /* ---------- the second check: copy everything, ask Claude, paste the corrections back (optional) ---------- */
 function apPack(i){
   const lines=[`Please check this application before I submit it. Use what you know about me and ${i.scope==='org'?apOrg():'my background'}. Tell me anything that is wrong, weak or unproven, and do not invent anything.`,
-    'For each answer you change, give it back exactly like this, so I can paste it into Aiki:','[f1]','the new answer','[end]','',
+    'For each answer you change, give it back exactly like this, so I can paste it into Aiki:',`[${i.fields[0]?i.fields[0].id:'f1'}]`,'the new answer','[end]','',
     `Application: ${apTitle(i)}`,`Applying as: ${apName(i.scope)}`];
   if(i.deadline)lines.push(`Deadline: ${i.deadline}`);
   if(i.openLink)lines.push(i.prefilled?`Filled form (private, do not share): ${i.openLink}`:`Form page: ${i.openLink}`);

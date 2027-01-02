@@ -104,6 +104,85 @@ def fetch_form(url: str) -> dict:
     raise FormError("That link redirected too many times. Paste the questions here instead.")
 
 
+def is_tally(url: str) -> bool:
+    p, host, _ = _parts(url)
+    return host == "tally.so" and p.path.startswith("/r/")
+
+
+def fetch_tally(url: str) -> dict:
+    """Every page of a Tally form. The page carries all its questions for its own script, though it shows one page at a time."""
+    p = urlsplit(url)
+    url = urlunsplit(("https", "tally.so", p.path, "", ""))
+    try:
+        with web_client() as c, c.stream("GET", url) as r:
+            if r.status_code != 200:
+                raise FormError(f"That form did not open (error {r.status_code}). Check the link.")
+            raw = bytearray()
+            for chunk in r.iter_bytes():
+                raw += chunk
+                if len(raw) > MAX_PAGE:
+                    raise FormError("This form is too large to read. Paste the questions here instead.")
+    except httpx.HTTPError as e:
+        raise FormError("I could not reach this form. Try again in a moment.") from e
+    return parse_tally(raw.decode("utf-8", "replace"), url)
+
+
+_TALLY_INPUT = {"INPUT_TEXT": "short", "INPUT_EMAIL": "short", "INPUT_LINK": "short", "INPUT_NUMBER": "short", "INPUT_PHONE_NUMBER": "short",
+                "TEXTAREA": "long", "INPUT_DATE": "date", "INPUT_TIME": "time", "FILE_UPLOAD": "file", "SIGNATURE": "file"}
+_TALLY_OPTION = {"MULTIPLE_CHOICE_OPTION": "choice", "MULTI_SELECT_OPTION": "checkbox", "CHECKBOX": "checkbox", "DROPDOWN_OPTION": "dropdown"}
+
+
+def _tally_text(payload: dict) -> str:
+    """The words of a block, without the styling Tally stores beside them."""
+    parts = payload.get("safeHTMLSchema")
+    if not isinstance(parts, list):
+        return str(payload.get("text") or payload.get("title") or "")
+    return "".join(x[0] for x in parts if isinstance(x, list) and x and isinstance(x[0], str))
+
+
+def parse_tally(html: str, url: str) -> dict:
+    found = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
+    try:
+        props = json.loads(found.group(1))["props"]["pageProps"]
+        blocks = [b for b in props["blocks"] if isinstance(b, dict)]
+    except (AttributeError, ValueError, KeyError, TypeError) as e:
+        raise FormError("I could not read the questions on that page. Paste them here instead.") from e
+    if props.get("isClosed"):
+        raise FormError("This form is closed and no longer takes responses.")
+    fields: list[dict] = []
+    groups: dict[str, dict] = {}
+    title, page, name = "", 1, _text(props.get("name"), 200)
+    for b in blocks:
+        kind, data = b.get("type"), b.get("payload") if isinstance(b.get("payload"), dict) else {}
+        if kind == "FORM_TITLE":
+            name = _text(_tally_text(data), 200) or name
+        elif kind == "PAGE_BREAK":
+            page, title = page + 1, ""
+        elif kind in ("TITLE", "LABEL"):
+            title = _text(_tally_text(data), 500)
+        elif data.get("isHidden") or len(fields) >= MAX_FIELDS:
+            continue
+        elif kind in _TALLY_INPUT or kind in _TALLY_OPTION:
+            group = str(b.get("groupUuid") or b.get("uuid"))
+            f = groups.get(group)
+            if not f:
+                label = _text(data.get("text"), 300)
+                f = {"id": f"f{len(fields) + 1}", "entry": "", "title": title or label or "Question", "help": _text(data.get("placeholder"), 1000),
+                     "type": _TALLY_INPUT.get(kind) or _TALLY_OPTION[kind], "required": bool(data.get("isRequired")), "options": [], "other": False, "page": page}
+                groups[group] = f
+                fields.append(f)
+                title = ""
+            if kind in _TALLY_OPTION:
+                if data.get("isOtherOption"):
+                    f["other"] = True
+                label = _text(data.get("text"), 300)
+                if label and len(f["options"]) < 200:
+                    f["options"].append(label)
+    if not fields:
+        raise FormError("I did not find any questions on that page. Paste the questions here instead.")
+    return {"source": "web", "url": url, "title": name or "Application form", "about": "", "fields": fields}
+
+
 def _text(v, limit: int) -> str:
     return re.sub(r"[ \t]+", " ", v).strip()[:limit] if isinstance(v, str) else ""
 

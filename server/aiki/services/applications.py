@@ -417,6 +417,13 @@ def _draft(item_id: str, started: tuple[str, str]) -> None:
             return
         form = {**read, **{k: form[k] for k in KEPT if k in form}}
         title = read["title"]
+    elif applyforms.is_tally(url) and not form.get("fields") and form.get("source") not in ("pasted", "page"):
+        try:   # every page of it, where reading the web page alone only sees the first
+            read = applyforms.fetch_tally(url)
+            form = {**read, **{k: form[k] for k in KEPT if k in form}}
+            title = title or read["title"]
+        except applyforms.FormError as e:
+            log.warning("tally form not read: %s", e)
 
     # 1. read the call's own pages, once: rules, who may apply, what to send, the real questions
     def pay() -> str:
