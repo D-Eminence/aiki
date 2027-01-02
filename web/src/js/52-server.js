@@ -167,7 +167,7 @@ async function serverSendApproval(a){
     if(e.code==='needs_gmail'){connectDialog('gmail',{note:'Connect Gmail to send this email. When you come back, press Send again.'})}
     else errToast(e)}}
 async function serverRunRoutine(r){
-  try{await POST(WU('/routines/'+encodeURIComponent(r.id)+'/run'));toast(`Running “${r.name}”. The result will show up in your Inbox.`)}
+  try{await POST(WU('/routines/'+encodeURIComponent(r.id)+'/run'));toast(r.nudge?`“${r.name}” sent to your phone.`:`Running “${r.name}”. The result will show up in your Inbox.`)}
   catch(e){errToast(e,true)}}
 
 /* ---------- files: stored on the server ---------- */

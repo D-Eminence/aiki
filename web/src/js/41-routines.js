@@ -13,7 +13,9 @@ const RT_TPL=[
  {id:'meetprep',group:'Work',name:'Get me ready for tomorrow',prompt:'List my calls, meetings and due to-dos for tomorrow, and what I should prepare for each.',freq:'daily',time:'18:00',blurb:'Tomorrow on one page, the evening before'}
 ];
 const rtById=id=>W().routines.find(r=>r.id===id);
-const lastRun=r=>r.runs&&r.runs[0];
+/* Runs made on this device say ok/missed and are newest first; runs from the server say status and are oldest first. */
+const runsOf=r=>(r.runs||[]).map(e=>e.status?Object.assign({},e,{ok:e.status==='ok',missed:e.status==='missed',preview:String(e.preview||'').replace(/[*`#\[\]]/g,'')}):e).sort((a,b)=>b.at-a.at);
+const lastRun=r=>runsOf(r)[0];
 function runLabel(e){return e.missed?'Missed':e.ok?'Ran':'Failed'}
 
 /* ---------- running one routine ---------- */
@@ -67,7 +69,7 @@ V.routines={title:()=>'Routines',render(el){
 A.rtToggle=el=>{const r=rtById(el.dataset.id);if(!r)return;mut(()=>{r.on=!r.on;if(r.on)r.next=computeNext(r)});toast(r.on?`“${r.name}” is on`:`“${r.name}” is paused`)};
 A.rtRun=el=>{const r=rtById(el.dataset.id);if(!r)return;if(SRV.on){serverRunRoutine(r);return}toast('Running “'+r.name+'”…');runRoutine(r,{manual:true})};
 A.rtDelete=el=>{const r=rtById(el.dataset.id);if(!r)return;confirmDlg({title:'Delete this routine?',text:`“${r.name}” will stop running. Its past results stay in your Inbox.`,label:'Delete routine',danger:true,fn:()=>{mut(()=>{W().routines=W().routines.filter(x=>x.id!==r.id)});toast('Routine deleted')}})};
-A.rtHistory=el=>{const r=rtById(el.dataset.id);if(!r)return;dialog({title:r.name,sub:'Recent runs',body:r.runs.length?`<div class="ak-stack" style="gap:var(--space-2)">${r.runs.map(e=>`<div class="ak-row" style="align-items:flex-start"><span class="ak-chip ${e.ok?'ak-chip--done':e.missed?'ak-chip--review':'ak-chip--blocked'}">${runLabel(e)}</span><div class="ak-grow"><div style="font-size:14px">${fullDate(e.at)}${e.manual?' · run by you':''}</div>${e.note?`<div class="ak-help">${esc(e.note)}</div>`:e.preview?`<div class="ak-help">${esc(e.preview)}</div>`:''}</div>${e.inboxId?`<a class="linkbtn" href="#/inbox/${e.inboxId}" data-dclose>Open</a>`:''}</div>`).join('')}</div>`:'<p class="ak-muted" style="margin:0">It has not run yet. Use Run now to try it.</p>',actions:[{label:'Close',kind:'secondary'}]})};
+A.rtHistory=el=>{const r=rtById(el.dataset.id);if(!r)return;dialog({title:r.name,sub:'Recent runs',body:r.runs.length?`<div class="ak-stack" style="gap:var(--space-2)">${runsOf(r).map(e=>`<div class="ak-row" style="align-items:flex-start"><span class="ak-chip ${e.ok?'ak-chip--done':e.missed?'ak-chip--review':'ak-chip--blocked'}">${runLabel(e)}</span><div class="ak-grow"><div style="font-size:14px">${fullDate(e.at)}${e.manual?' · run by you':''}</div>${e.note?`<div class="ak-help">${esc(e.note)}</div>`:e.preview?`<div class="ak-help">${esc(e.preview)}</div>`:''}</div>${e.inboxId?`<a class="linkbtn" href="#/inbox/${e.inboxId}" data-dclose>Open</a>`:''}</div>`).join('')}</div>`:'<p class="ak-muted" style="margin:0">It has not run yet. Use Run now to try it.</p>',actions:[{label:'Close',kind:'secondary'}]})};
 
 /* ---------- create / edit dialog ---------- */
 A.swToggle=el=>{el.setAttribute('aria-checked',String(el.getAttribute('aria-checked')!=='true'))};
