@@ -129,7 +129,8 @@ function apReview(i){
     const tag=a?`<span class="ak-help">${a.source==='you'?'Your words':a.source==='saved'?'From your saved answers':'Drafted'}${(a.flags||[]).includes('check_numbers')?' · <strong style="color:var(--danger)">check the numbers</strong>':''}</span>`:'';
     const body=f.declaration?`<span class="ak-help">${ic('lock','ak-ic--sm')} A promise or consent: read it and tick it yourself on the form.</span>`:f.type==='file'?`<span class="ak-help">${ic('clip','ak-ic--sm')} Attach this file yourself on the form.</span>`:apInput(key,f,a?a.value:'');
     return `<div class="ak-field"><label for="${esc(key)}">${esc(f.title)}${f.required?' *':''}</label>${body}${tag}${apChange(i,f)}</div>`}).join('')}
-   <button type="button" class="ak-btn ak-btn--secondary" style="align-self:flex-start" data-act="apSaveEdits" data-id="${i.id}">Save changes</button></div>`}
+   <button type="button" class="ak-btn ak-btn--secondary" style="align-self:flex-start" data-act="apSaveEdits" data-id="${i.id}">Save changes</button>
+   <div style="position:sticky;bottom:var(--space-3);display:flex;justify-content:flex-end;pointer-events:none"><button type="button" class="ak-btn ak-btn--secondary ak-btn--sm" style="pointer-events:auto;box-shadow:var(--shadow-pop)" data-act="apOpen" data-id="${i.id}">Hide answers</button></div></div>`}
 /* what the call's own pages say: who may apply, what to send, any rule about AI */
 function apRules(i){
   const c=i.check;if(!c)return '';
@@ -217,7 +218,8 @@ IN.apType=el=>{APD[el.dataset.k]=el.value};
 A.apTick=el=>{const k=el.dataset.k;const box=el.closest('.ak-stack');APD[k]=[...box.querySelectorAll('input[type=checkbox]:checked')].map(x=>x.dataset.v)};
 A.apBoth=el=>{APD['both|'+el.dataset.id]=el.checked};
 A.apTab=el=>{ui.apScope=el.dataset.v;ui.apOpen=null;rerender()};
-A.apOpen=el=>{ui.apOpen=ui.apOpen===el.dataset.id?null:el.dataset.id;rerender()};
+A.apOpen=el=>{const id=el.dataset.id,closing=ui.apOpen===id;ui.apOpen=closing?null:id;rerender();
+  if(closing)document.querySelector(`[data-act="apOpen"][data-id="${id}"]`)?.closest('article')?.scrollIntoView({block:'nearest'})};   /* closed from far down: stay on that application */
 A.apAdd=async()=>{const text=(APD.add||'').trim();if(!text){toast('Paste a link or the questions first.','err');return}
   const r=await apDo(()=>POST(WU('/applications'),{text,scope:apScope()}));
   if(r){delete APD.add;toast(r.added.length?`${plural(r.added.length,'application')} added. Drafting now.`:'That one is already on your list.');rerender()}};

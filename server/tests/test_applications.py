@@ -451,6 +451,17 @@ def test_a_shared_google_form_is_drafted_at_once(me, claude, web):
     assert i["title"] == "Seed Fund 2027" and i["fields"] and i["answers"]
 
 
+def test_a_shared_tally_form_is_drafted_at_once(me, claude, web, monkeypatch):
+    blocks = [{"type": "FORM_TITLE", "uuid": "t", "groupUuid": "t", "payload": {"title": "Founder Grants"}},
+              {"type": "TITLE", "uuid": "a", "groupUuid": "a", "payload": {"safeHTMLSchema": [["Full name"]]}},
+              {"type": "INPUT_TEXT", "uuid": "b", "groupUuid": "a", "payload": {"isRequired": True}}]
+    page = '<script id="__NEXT_DATA__" type="application/json">' + json.dumps({"props": {"pageProps": {"blocks": blocks, "name": "Grants"}}}) + "</script>"
+    monkeypatch.setattr(applyforms, "fetch_tally", lambda url: applyforms.parse_tally(page, url))
+    assert send(me, b"Apply now https://tally.so/r/abc").status_code == 200
+    (i,) = wait(me)["items"]
+    assert i["title"] == "Founder Grants" and i["url"] == "https://tally.so/r/abc" and [f["title"] for f in i["fields"]] == ["Full name"]
+
+
 def test_the_phone_shortcut_key(me, claude, web):
     assert not listing(me)["settings"]["shareKey"]
     key = me.c.post(me.url("/applications/share-key")).json()["key"]

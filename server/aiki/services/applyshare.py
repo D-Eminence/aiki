@@ -66,7 +66,7 @@ def accept(db, ws: Workspace, user: User, data: bytes) -> str:
     if total >= svc.MAX_ITEMS:
         raise ValueError("Your list is full. Delete some old applications first.")
     links = [] if mime else applyforms.links_in(text)
-    form_link = next((u for u in links if applyforms.is_google_form(u)), "")
+    form_link = next((u for u in links if applyforms.is_google_form(u) or applyforms.is_tally(u)), "")
     post = not mime and only_a_post(text)
     item = ApplyItem(workspace_id=ws.id, user_id=user.id, scope="org", url=form_link or (links[0] if links else ""),
                      title="Shared screenshot" if mime else "Shared link", status="manual" if post else "working",
@@ -190,11 +190,11 @@ def _read(item_id: str, data: bytes, mime: str, text: str) -> None:
         return
     if d and d < today:
         _finish(item_id, status="skipped", note=f"This one closed on {d}. {summary}".strip(), **base)
-    elif applyforms.is_google_form(link):
+    elif applyforms.is_google_form(link) or applyforms.is_tally(link):
         _finish(item_id, status="working", note=summary, **base)
         svc.draft(item_id)
     elif link:
         _finish(item_id, status="manual", note=(summary + " Open the form and click Aiki Fill, or paste its questions here.").strip(), **base)
     else:
         _finish(item_id, status="manual", note=(summary + " I could not find its official page, so check the call yourself.").strip(), **base)
-    push.notify([user_id], "Applications", f"Added: {title}" + (f", due {d}" if d else ""), "/?app=1#/applications", tag="applications")
+    push.notify([user_id], "Applications", f"Added for {'you' if scope == 'me' else 'your organisation'}: {title}" + (f", due {d}" if d else ""), "/?app=1#/applications", tag="applications")

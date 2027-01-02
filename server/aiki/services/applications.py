@@ -421,7 +421,7 @@ def _draft(item_id: str, started: tuple[str, str]) -> None:
         try:   # every page of it, where reading the web page alone only sees the first
             read = applyforms.fetch_tally(url)
             form = {**read, **{k: form[k] for k in KEPT if k in form}}
-            title = title or read["title"]
+            title = read["title"] if title in ("", "Shared link") else title
         except applyforms.FormError as e:
             log.warning("tally form not read: %s", e)
 
