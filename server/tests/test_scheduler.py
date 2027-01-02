@@ -183,3 +183,38 @@ def test_owner_left_falls_back_to_workspace_owner(me, signup, claude):
     me.c.delete(me.url(f"/members/{eve.user['id']}"))
     scheduler.run_routine(me.wid, "r_e")
     assert "stretch" in me.snap()["inbox"][0]["thread"][0]["text"]  # delivered to the owner, not lost
+
+
+def test_prayer_times_match_a_published_ilorin_timetable():
+    lagos = ZoneInfo("Africa/Lagos")
+    table = {2: ("05:35", "12:46", "16:06", "18:35", "19:48"), 31: ("05:44", "12:55", "16:16", "18:48", "19:58")}
+    for day, times in table.items():
+        start = int(datetime(2027, 1, day, 0, 0, tzinfo=lagos).timestamp() * 1000)
+        for p, want in zip(store.PRAYERS, times):
+            got = datetime.fromtimestamp(store.compute_next({"freq": "daily", "tz": "Africa/Lagos", "solar": {"p": p, "lat": 8.4966, "lon": 4.5421}}, start) / 1000, lagos)
+            want_min = int(want[:2]) * 60 + int(want[3:])
+            assert got.day == day and abs(got.hour * 60 + got.minute - want_min) <= 2, (day, p, got, want)
+
+
+def test_a_prayer_routine_follows_the_sun_until_a_time_is_typed(me):
+    make(me, solar={"p": "maghrib", "lat": 8.4966, "lon": 4.5421, "after": 5}, prompt="Remind me to pray", time="00:01")
+    rt = me.snap()["routines"][0]
+    assert rt["solar"]["p"] == "maghrib" and rt["time"][:2] == "18"   # shows when it will really ring
+    me.push([{"k": "routine", "id": "r_1", "set": {"time": "17:00"}}])
+    rt = me.snap()["routines"][0]
+    assert "solar" not in rt and rt["time"] == "17:00"
+
+
+def test_a_nudge_goes_to_the_phone_and_not_to_the_inbox(me, monkeypatch):
+    from aiki.services import push as pushes
+    sent = []
+    monkeypatch.setattr(pushes, "notify", lambda ids, title, body="", url="", **kw: sent.append((title, body, kw.get("ttl"))) or 1)
+    make(me, prompt="Remind me to drink water, then start", name="Wake up", nudge=True)
+    make_due(me.wid)
+    scheduler.claim_due()
+    scheduler.run_routine(me.wid, "r_1")
+    s = me.snap()
+    assert sent == [("Wake up", "Drink water, then start", 3600)]
+    assert s["inbox"] == [] and s["routines"][0]["runs"][-1]["status"] == "ok"
+    scheduler.run_routine(me.wid, "r_1", missed=True)   # a missed nudge is simply gone
+    assert me.snap()["inbox"] == [] and len(sent) == 1

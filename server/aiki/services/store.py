@@ -128,6 +128,59 @@ def _zone(name: str | None) -> ZoneInfo:
         return ZoneInfo("Africa/Lagos")
 
 
+# ---------------------------------------------------------------- prayer times, for reminders that follow the sun
+PRAYERS = ("fajr", "dhuhr", "asr", "maghrib", "isha")
+
+
+def solar_box(s) -> dict | None:
+    """A routine's {"p": prayer, "lat", "lon", "after": minutes}, or None if it is not usable."""
+    if not isinstance(s, dict) or s.get("p") not in PRAYERS:
+        return None
+    try:
+        lat, lon, after = float(s["lat"]), float(s["lon"]), int(s.get("after") or 0)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (-60 <= lat <= 60 and -180 <= lon <= 180):   # nearer the poles the angles below are not reached every day
+        return None
+    return {"p": s["p"], "lat": lat, "lon": lon, "after": max(-180, min(180, after))}
+
+
+def prayer_minutes(day, lat: float, lon: float, utc_hours: float, which: str) -> float:
+    """Minutes after local midnight. Egyptian method (Fajr 19.5 degrees, Isha 17.5), Asr when a shadow equals the object plus its noon shadow."""
+    from math import acos, asin, atan, atan2, cos, degrees, radians, sin, tan
+    d = day.toordinal() - datetime(2000, 1, 1).toordinal() - lon / 360
+    g, q = radians(357.529 + 0.98560028 * d), 280.459 + 0.98564736 * d
+    ecl = radians(q + 1.915 * sin(g) + 0.020 * sin(2 * g))
+    tilt = radians(23.439 - 0.00000036 * d)
+    ra = (degrees(atan2(cos(tilt) * sin(ecl), cos(ecl))) / 15) % 24
+    eqt = ((q % 360) / 15 - ra + 12) % 24 - 12
+    decl = asin(sin(tilt) * sin(ecl))
+    noon = 12 + utc_hours - lon / 15 - eqt
+    phi = radians(lat)
+
+    def hours_to(altitude: float) -> float:
+        x = (sin(altitude) - sin(decl) * sin(phi)) / (cos(decl) * cos(phi))
+        return degrees(acos(max(-1.0, min(1.0, x)))) / 15
+
+    if which == "fajr":
+        h = noon - hours_to(radians(-19.5))
+    elif which == "isha":
+        h = noon + hours_to(radians(-17.5))
+    elif which == "maghrib":
+        h = noon + hours_to(radians(-0.833))
+    elif which == "asr":
+        h = noon + hours_to(atan(1 / (1 + tan(abs(phi - decl)))))
+    else:
+        h = noon
+    return h * 60
+
+
+def follow_sun(d: dict, next_ms: int):
+    """A routine that follows a prayer shows the time it will really ring next."""
+    if d.get("solar"):
+        d["time"] = datetime.fromtimestamp(next_ms / 1000, _zone(d.get("tz"))).strftime("%H:%M")
+
+
 def compute_next(r: dict, from_ms: int | None = None) -> int:
     from_ms = from_ms if from_ms is not None else now_ms()
     tz = _zone(r.get("tz"))
@@ -148,9 +201,14 @@ def compute_next(r: dict, from_ms: int | None = None) -> int:
         days = [1, 2, 3, 4, 5]
     else:
         days = [int(d) for d in (r.get("days") or [1]) if str(d).lstrip("-").isdigit()] or [1]
+    sun = solar_box(r.get("solar"))
     for i in range(9):
         d = start.date() + timedelta(days=i)
         t = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
+        if sun:
+            offset = datetime(d.year, d.month, d.day, 12, tzinfo=tz).utcoffset().total_seconds() / 3600
+            minutes = round(prayer_minutes(d, sun["lat"], sun["lon"], offset, sun["p"])) + sun["after"]
+            t = datetime(d.year, d.month, d.day, tzinfo=tz) + timedelta(minutes=minutes)
         js_wd = (d.weekday() + 1) % 7  # JS: Sunday = 0
         if js_wd in days and t.timestamp() * 1000 > from_ms:
             return int(t.timestamp() * 1000)
@@ -674,7 +732,14 @@ def _routine_fix(e: Entity, d: dict, user_tz: str, creating: bool, server: bool 
     d.setdefault("runs", [])
     d["name"] = str(d.get("name") or "Routine")[:80]
     d["prompt"] = str(d.get("prompt") or "")[:4000]
+    sun = solar_box(d.get("solar")) if d["freq"] != "hourly" else None
+    if sun:
+        d["solar"] = sun
+    else:
+        d.pop("solar", None)
+    d["nudge"] = bool(d.get("nudge"))
     nxt = compute_next(d)
+    follow_sun(d, nxt)
     d["next"] = nxt
     e.next_run_at = nxt if d["on"] else None
 
@@ -947,8 +1012,10 @@ def _one(db, ws, user, op, k, id_, change, ai_on, out, rank) -> bool:
     if k == "todo" and "key" in st:
         d["key"] = (row.data or {}).get("key")  # keys never change
     if k == "routine":
+        if "time" in st and st["time"] != (row.data or {}).get("time"):
+            d.pop("solar", None)   # a time typed by hand replaces following the sun
         _routine_fix(row, d, user_tz=ws.tz, creating=False)
-        out["patches"].append({"k": k, "id": id_, "set": {"next": d["next"]}})
+        out["patches"].append({"k": k, "id": id_, "set": {"next": d["next"], "time": d["time"]}})
     row.data = d
     if k in ("file", "folder") and "vis" in st and row.created_by in (uid, None):
         row.owner_id = _owner_for(k, d, row.created_by or uid)

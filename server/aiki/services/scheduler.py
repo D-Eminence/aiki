@@ -23,7 +23,7 @@ from .. import runtime
 from ..config import get_settings
 from ..db import session_scope
 from ..models import Entity, Membership, User, Workspace
-from . import access, agent, mailer, plans, store
+from . import access, agent, mailer, plans, push, store
 
 log = logging.getLogger("aiki.sched")
 POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="aiki-routine")
@@ -91,6 +91,7 @@ def claim_due(limit: int = 20) -> list[tuple[str, str, int]]:
             d = dict(e.data or {})
             nxt = store.compute_next(d, now)
             d["next"] = nxt
+            store.follow_sun(d, nxt)
             e.data = d
             e.next_run_at = nxt
             ws = db.get(Workspace, e.workspace_id)
@@ -215,6 +216,12 @@ def run_routine(ws_id: str, rid: str, *, missed: bool = False, manual: bool = Fa
             log.exception("routine run crashed")
             status, text = "failed", "Something went wrong while I was working on that."
     now = store.now_ms()
+    # a nudge is a tap on the shoulder at a time of day: it goes to the phone and nowhere else, so the Inbox does not fill with them
+    nudge = reminder and bool(d.get("nudge")) and status in ("ok", "missed")
+    if nudge and status == "ok":
+        text = text.removeprefix("Reminder: ")
+        text = text[:1].upper() + text[1:]
+        push.notify([owner_id], name, text, "/?app=1#/routines", tag="rt-" + rid[:24], urgent=True, ttl=3600)
     run = {"at": now, "status": status, "preview": " ".join(text.split())[:140], "manual": manual, "ms": now - t0}
     with session_scope() as db:
         ws = db.get(Workspace, ws_id)
@@ -223,6 +230,8 @@ def run_routine(ws_id: str, rid: str, *, missed: bool = False, manual: bool = Fa
             return run
         runs = (list((r.data or {}).get("runs") or []) + [run])[-20:]
         store.update_entity(db, ws, rid, set={"runs": runs, "last": now}, user_id=owner_id)
+        if nudge:
+            return run
         if status != "missed":
             title = f"{name}" if status == "ok" else f"{name} did not run"
             ib = store.inbox_item(db, ws, owner_id, title, text, helper=helper, kind="routine" if status == "ok" else "system", ref={"type": "routine", "id": rid})
