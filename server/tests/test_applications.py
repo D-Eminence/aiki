@@ -840,12 +840,13 @@ def test_every_page_of_a_tally_form_is_read():
               block("MULTIPLE_CHOICE_OPTION", "d", text="Idea", isRequired=True), block("MULTIPLE_CHOICE_OPTION", "d", text="Something else", isOtherOption=True),
               block("TITLE", "e", safeHTMLSchema=[["I confirm that the information is accurate."]]),
               block("CHECKBOX", "f", text="I confirm that the information is accurate.", isRequired=True),
-              block("TITLE", "h", safeHTMLSchema=[["Why this grant?"]]), block("TEXTAREA", "i", placeholder="Say why")]
+              block("TITLE", "h", safeHTMLSchema=[["Why this grant?"]]), block("TEXTAREA", "i", placeholder="Say why"),
+              block("CONDITIONAL_LOGIC", "j"), block("TITLE", "k", safeHTMLSchema=[["How many?"]]), block("INPUT_NUMBER", "l", isHidden=True, isRequired=True)]
     page = '<script id="__NEXT_DATA__" type="application/json">' + json.dumps({"props": {"pageProps": {"blocks": blocks, "name": "Grants"}}}) + "</script>"
     form = applyforms.parse_tally(page, "https://tally.so/r/abc")
     assert applyforms.is_tally("https://tally.so/r/abc") and not applyforms.is_tally("https://tally.so.evil.example/r/abc")
     assert form["title"] == "Founder Grants" and [(f["id"], f["title"], f["type"], f["page"]) for f in form["fields"]] == [
-        ("f1", "Full name", "short", 1), ("f2", "Stage", "choice", 2), ("f3", "I confirm that the information is accurate.", "checkbox", 2), ("f4", "Why this grant?", "long", 2)]
+        ("f1", "Full name", "short", 1), ("f2", "Stage", "choice", 2), ("f3", "I confirm that the information is accurate.", "checkbox", 2), ("f4", "Why this grant?", "long", 2), ("f5", "How many?", "short", 2)]
     assert form["fields"][1]["options"] == ["Idea", "Something else"] and form["fields"][1]["other"] and applyforms.is_declaration(form["fields"][2])
     with pytest.raises(applyforms.FormError):
         applyforms.parse_tally("<html>no data</html>", "https://tally.so/r/abc")

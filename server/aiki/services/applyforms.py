@@ -149,7 +149,9 @@ def parse_tally(html: str, url: str) -> dict:
         raise FormError("I could not read the questions on that page. Paste them here instead.") from e
     if props.get("isClosed"):
         raise FormError("This form is closed and no longer takes responses.")
+    reveals = any(b.get("type") == "CONDITIONAL_LOGIC" for b in blocks)   # a hidden question may be one that some answer brings up
     fields: list[dict] = []
+    hidden: list[dict] = []
     groups: dict[str, dict] = {}
     title, page, name = "", 1, _text(props.get("name"), 200)
     for b in blocks:
@@ -160,15 +162,18 @@ def parse_tally(html: str, url: str) -> dict:
             page, title = page + 1, ""
         elif kind in ("TITLE", "LABEL"):
             title = _text(_tally_text(data), 500)
-        elif data.get("isHidden") or len(fields) >= MAX_FIELDS:
+        elif len(fields) >= MAX_FIELDS or (data.get("isHidden") and not reveals):
             continue
         elif kind in _TALLY_INPUT or kind in _TALLY_OPTION:
             group = str(b.get("groupUuid") or b.get("uuid"))
             f = groups.get(group)
             if not f:
                 label = _text(data.get("text"), 300)
-                f = {"id": f"f{len(fields) + 1}", "entry": "", "title": title or label or "Question", "help": _text(data.get("placeholder"), 1000),
+                f = {"id": "", "entry": "", "title": title or label or "Question", "help": _text(data.get("placeholder"), 1000),
                      "type": _TALLY_INPUT.get(kind) or _TALLY_OPTION[kind], "required": bool(data.get("isRequired")), "options": [], "other": False, "page": page}
+                if data.get("isHidden"):
+                    f["help"], f["required"] = "Only shown for some earlier answers.", False
+                    hidden.append(f)
                 groups[group] = f
                 fields.append(f)
                 title = ""
@@ -180,6 +185,8 @@ def parse_tally(html: str, url: str) -> dict:
                     f["options"].append(label)
     if not fields:
         raise FormError("I did not find any questions on that page. Paste the questions here instead.")
+    for n, f in enumerate([f for f in fields if f not in hidden] + hidden, 1):   # the ones always shown are numbered first
+        f["id"] = f"f{n}"
     return {"source": "web", "url": url, "title": name or "Application form", "about": "", "fields": fields}
 
 
